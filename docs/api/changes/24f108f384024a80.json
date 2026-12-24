@@ -1,0 +1,67 @@
+{
+  "acceptedAt": "2026-12-24T14:21:32.009Z",
+  "automaticClassification": "breaking",
+  "baselineDigest": "24f108f384024a80111a0eabcc014833b92628cda8eb73a077ceaefa9774e2dc",
+  "changes": [
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "CleanupPlan changed from interface CleanupPlan { files: PlannedFile[]; declarations: PlannedDeclaration[]; loc: number; } to interface CleanupPlan { files: PlannedFile[]; declarations: PlannedDeclaration[]; loc: number; openPackages: string[]; }.",
+      "target": "./queries:CleanupPlan"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export UnusedReport.",
+      "target": "./queries:UnusedReport"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "dead changed from declare function dead(db: ScipDatabase, { scope, minLoc }?: DeadOptions): UnusedCode; to declare function dead(db: ScipDatabase, { scope, minLoc }?: DeadOptions): UnusedReport;.",
+      "target": "./queries:dead"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "CleanupPlan changed from interface CleanupPlan { files: PlannedFile[]; declarations: PlannedDeclaration[]; loc: number; } to interface CleanupPlan { files: PlannedFile[]; declarations: PlannedDeclaration[]; loc: number; openPackages: string[]; }.",
+      "target": "./queries/cleanup-plan:CleanupPlan"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "dead changed from declare function dead(db: ScipDatabase, { scope, minLoc }?: DeadOptions): UnusedCode; to declare function dead(db: ScipDatabase, { scope, minLoc }?: DeadOptions): UnusedReport;.",
+      "target": "./queries/dead:dead"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "CleanupPlan changed from interface CleanupPlan { files: PlannedFile[]; declarations: PlannedDeclaration[]; loc: number; } to interface CleanupPlan { files: PlannedFile[]; declarations: PlannedDeclaration[]; loc: number; openPackages: string[]; }.",
+      "target": "./queries/index:CleanupPlan"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export UnusedReport.",
+      "target": "./queries/index:UnusedReport"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "dead changed from declare function dead(db: ScipDatabase, { scope, minLoc }?: DeadOptions): UnusedCode; to declare function dead(db: ScipDatabase, { scope, minLoc }?: DeadOptions): UnusedReport;.",
+      "target": "./queries/index:dead"
+    },
+    {
+      "classification": "additive",
+      "kind": "referenced-export-added",
+      "message": "Added referenced declaration c.",
+      "target": "unused-<hash>.d.ts:c"
+    }
+  ],
+  "classification": "compatible-correction",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "5aa591a0e48b1bbb0625d9cc1222330127aa7b1ad6d95bc3fe94e6e9a72f9c66",
+  "reason": "dead and cleanupPlan also name the published packages without exports that unused code ships in; no field was removed or changed",
+  "schemaVersion": 1
+}

@@ -1,6 +1,6 @@
 import { count } from '../../domain/wording.js';
 import { cleanupPlan, dead } from '../../queries/index.js';
-import type { CleanupPlan, UnusedCode, UnusedDeclaration, UnusedFile } from '../../queries/index.js';
+import type { CleanupPlan, UnusedDeclaration, UnusedFile, UnusedReport } from '../../queries/index.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { cleanupPatch, verifyCleanup, type CleanupVerification } from '../cleanup/verify.js';
 import type { FileEdits } from '../cleanup/removal-edits.js';
@@ -46,7 +46,14 @@ const declarationRows = (declarations: readonly UnusedDeclaration[], full: boole
     ({ startLine, endLine, name }) => `${displayRange(startLine, endLine)} ${name}`,
   );
 
-const deadCommandDescriptor = queryCommand<UnusedCode>(
+const openRows = (packages: readonly string[]): string[] =>
+  packages.length > 0
+    ? [
+        `Other packages may load any file of ${fewNames(packages, USERS)} by path, for lack of "exports" in package.json`,
+      ]
+    : [];
+
+const deadCommandDescriptor = queryCommand<UnusedReport>(
   {
     id: 'dead',
     command: 'dead [scope]',
@@ -62,9 +69,10 @@ const deadCommandDescriptor = queryCommand<UnusedCode>(
   {
     query: ({ db, args, opts }) =>
       dead(db, { scope: optionalStringArg(args, 0), minLoc: numberOptionValue(opts, 'minLoc') }),
-    toJson: ({ needlessExports, ...result }, { opts }) =>
+    toJson: ({ needlessExports, openPackages, ...result }, { opts }) =>
       linesFromOne({
         ...result,
+        openPackages,
         ...(booleanOptionValue(opts, 'exports') ? { needlessExports } : {}),
         totals: Object.fromEntries(
           Object.entries({ ...result, needlessExports }).map(([part, rows]) => [
@@ -73,7 +81,7 @@ const deadCommandDescriptor = queryCommand<UnusedCode>(
           ]),
         ),
       }),
-    text: ({ files, declarations, testOnlyFiles, testOnlyDeclarations, needlessExports }, { opts }) => {
+    text: ({ files, declarations, testOnlyFiles, testOnlyDeclarations, needlessExports, openPackages }, { opts }) => {
       const full = booleanOptionValue(opts, 'full');
       const exports = booleanOptionValue(opts, 'exports');
       const size = (rows: ReadonlyArray<{ loc: number }>): string => count(linesOf(rows), 'line');
@@ -102,6 +110,7 @@ const deadCommandDescriptor = queryCommand<UnusedCode>(
           : [],
       );
       const notes = [
+        ...openRows(openPackages),
         ...(needlessExports.length > 0 && !exports
           ? [`${count(needlessExports.length, 'export')} used only by their own file (--exports)`]
           : []),
@@ -154,6 +163,7 @@ const cleanupPlanCommandDescriptor = queryCommand<CleanupReport>(
       if (isEmpty(plan)) return [NOTHING_TO_CLEAN_UP];
       return sections(
         planRows(plan, booleanOptionValue(opts, 'full')),
+        openRows(plan.openPackages),
         verified
           ? verificationRows(verified.verification)
           : ['Check it and get it as a patch: scip-query cleanup-plan --patch | git apply'],
@@ -166,7 +176,7 @@ const cleanupPlanCommandDescriptor = queryCommand<CleanupReport>(
 function printPatch(plan: CleanupPlan, verified: CleanupReport['verified']): void {
   if (!verified) return console.error(NOTHING_TO_CLEAN_UP);
   if (!verified.verification.ok) return console.error(verificationRows(verified.verification).join('\n'));
-  console.error(`${summary(plan)} ${verdict(verified.verification)}`);
+  console.error([`${summary(plan)} ${verdict(verified.verification)}`, ...openRows(plan.openPackages)].join('\n'));
   process.stdout.write(cleanupPatch(verified.db, verified.edits));
 }
 

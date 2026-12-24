@@ -28,6 +28,7 @@ This version replaces most of the tool. It has 28 commands instead of 81, a new 
 - `health` and `review` no longer call imports of stylesheets and other assets broken.
 - `cleanup-plan` finds everything that can go once the unused code is gone, checks it with the compiler (`--verify`) and prints a patch (`--patch`). It no longer suggests the public methods of classes, what frameworks load by name, or what the configured `entryRoots` use.
 - `dead` lists code that only tests use separately.
+- `dead` follows what a package publishes: `exports` with its patterns, `main`, `files`, and compiled paths back to their source. A `"./*"` in `exports` no longer hides everything. Where a published package has no `exports`, `dead` and `cleanup-plan` say that others may load its files by path.
 - `refs` names the lines that call a method of the same name on a value of unknown type, and `dead` does not report such a method.
 - Files that a path put together leads to count as used: ``import(`./pages/${name}.js`)``, `require('./' + name)`, `import.meta.glob` and `require.context`.
 - `outline` nests declarations as the file does.

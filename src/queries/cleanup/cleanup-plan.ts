@@ -3,6 +3,7 @@
  * needs, and what only those needed. It follows the uses from all code that
  * stays, so two functions that only call each other go together.
  */
+import { openPackages } from '../../analysis/package-files.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { pathScope } from '../../storage/scip-documents.js';
 import { unusedByReference } from './unused-by-reference.js';
@@ -25,6 +26,8 @@ export interface CleanupPlan {
   /** Outside those files, by file and line. */
   declarations: PlannedDeclaration[];
   loc: number;
+  /** Published packages that some of it ships in and that have no `exports`, so that others can load it by path. */
+  openPackages: string[];
 }
 
 /** `scope` limits what the plan starts from. What only that needed goes with it, wherever it is. */
@@ -58,11 +61,13 @@ export function cleanupPlan(db: ScipDatabase, { scope }: { scope?: string } = {}
       pieces.filter((piece) => !going.has(piece)),
     );
   }
-  return planOf(
+  const plan = planOf(
     project,
     graph,
     pieces.filter((piece) => !live.has(piece)),
   );
+  const places = [...plan.files, ...plan.declarations].map(({ file }) => file);
+  return { ...plan, openPackages: openPackages(db, places) };
 }
 
 const wholeLines = ({ startLine, endLine }: UnusedDeclaration): SourceRange => ({
@@ -92,7 +97,7 @@ function keepIntended(project: ProjectUse, graph: UseGraph, live: Set<Piece>): v
   }
 }
 
-function planOf(project: ProjectUse, graph: UseGraph, gone: readonly Piece[]): CleanupPlan {
+function planOf(project: ProjectUse, graph: UseGraph, gone: readonly Piece[]): Omit<CleanupPlan, 'openPackages'> {
   const isGone = new Set(gone);
   const partly = new Set(graph.pieces.flatMap((piece) => (isGone.has(piece) ? [] : piece.file)));
   const files = new Map<string, PlannedFile>();

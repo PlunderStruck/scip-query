@@ -17,7 +17,7 @@ export { codeBatch } from './navigation/code.js';
 export type { RefResult } from './navigation/refs.js';
 export type { DepResult } from './navigation/deps.js';
 export type { SystemLink, SystemMap, SystemPart } from './navigation/system.js';
-export type { UnusedCode, UnusedDeclaration, UnusedFile } from './cleanup/unused.js';
+export type { UnusedCode, UnusedDeclaration, UnusedFile, UnusedReport } from './cleanup/unused.js';
 export type { OutlineNode } from './navigation/outline.js';
 export type { CycleStep, DependencyCycle } from './graph/cycles.js';
 export type {

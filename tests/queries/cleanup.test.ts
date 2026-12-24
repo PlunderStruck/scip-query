@@ -6,8 +6,9 @@ import { dead } from '../../src/queries/cleanup/dead.js';
 import { removalEdits } from '../../src/runtime/cleanup/removal-edits.js';
 import { verifyCleanup } from '../../src/runtime/cleanup/verify.js';
 import { resolveSymbol } from '../../src/symbols/symbol-lookup.js';
-import { checkProgramsWith, type IndexedProgram, unitsIn } from '../support/check-programs.js';
+import { checkPrograms, checkProgramsWith, type IndexedProgram, unitsIn } from '../support/check-programs.js';
 import { complaints } from '../support/compiler.js';
+import { javascriptPrograms } from '../support/javascript.js';
 import { MAIN, programs, type Unit } from '../support/program.js';
 import { withProject } from '../support/project.js';
 import { RUNS } from '../support/runs.js';
@@ -175,4 +176,44 @@ test('dead reports nothing that runs, and everything nobody calls', async () => 
     const called = new Set(program.calls.filter(({ from, to }) => from !== to).map(({ to }) => to));
     for (const unit of program.units) if (!called.has(unit) && !live.has(unit)) expect(reported.has(unit)).toBe(true);
   });
+});
+
+test('dead calls an export needless exactly when only its own file uses it', async () => {
+  await checkPrograms((program) => {
+    const { db, units, calls, imports, unitOf, files } = program;
+    const { needlessExports, files: unused } = dead(db);
+    const inUse = (unit: Unit): boolean => !unused.some(({ file }) => file === unit.file);
+    const usedElsewhere = (unit: Unit): boolean =>
+      calls.some(({ to, file }) => to === unit && file !== unit.file) || imports.some((one) => one.unit === unit);
+    const usedAtHome = (unit: Unit): boolean =>
+      calls.some(({ from, to, file }) => to === unit && from !== unit && file === unit.file);
+    expect(needlessExports.flatMap(({ symbol }) => unitOf(symbol)?.selector ?? []).sort()).toEqual(
+      units
+        .filter(({ kind }) => kind === 'function' || kind === 'arrow')
+        .filter((unit) => unit.exported && !unit.isDefault)
+        .filter((unit) => inUse(unit) && usedAtHome(unit) && !usedElsewhere(unit))
+        .map(({ selector }) => selector)
+        .sort(),
+    );
+
+    const after = { ...files };
+    for (const { file, startLine } of needlessExports) {
+      const lines = after[file]!.split('\n');
+      lines[startLine] = lines[startLine]!.replace(/^export /, '');
+      after[file] = lines.join('\n');
+    }
+    expect(complaints(after, { checkJs: true })).toEqual([]);
+  });
+});
+
+test('dead asks nobody to take the export off a type in a comment, which has none', async () => {
+  await fc.assert(
+    fc.asyncProperty(javascriptPrograms, ({ files }) =>
+      withProject(files, (db) => {
+        for (const { file, startLine } of dead(db).needlessExports)
+          if (!file.endsWith('.ts')) expect(files[file]!.split('\n')[startLine]).toMatch(/^\w/);
+      }),
+    ),
+    { numRuns: Math.ceil(RUNS / 3) },
+  );
 });

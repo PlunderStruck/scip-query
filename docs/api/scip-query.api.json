@@ -1,5 +1,5 @@
 {
-  "digest": "5aa591a0e48b1bbb0625d9cc1222330127aa7b1ad6d95bc3fe94e6e9a72f9c66",
+  "digest": "24f108f384024a80111a0eabcc014833b92628cda8eb73a077ceaefa9774e2dc",
   "kind": "scip-query-api-manifest",
   "schemaVersion": 1,
   "surface": {
@@ -36,7 +36,7 @@
         "types": "dist/index.d.ts"
       },
       "./queries": {
-        "declaration": "export { RefResult, refs } from \"./refs.js\";\n\nexport { DepResult, deps, rdeps } from \"./deps.js\";\n\nexport { system, SystemLink, SystemMap, SystemPart } from \"./system.js\";\n\nexport { dead } from \"./dead.js\";\n\nexport { outline, OutlineNode } from \"./outline.js\";\n\nexport { cycles, CycleStep, DependencyCycle } from \"./cycles.js\";\n\nexport { analyzeArchitectureGraph, architecture, ArchitectureAmbiguousFile, ArchitectureBoundaryEdge, ArchitectureBoundarySummary, ArchitectureCoverage, ArchitectureCycle, ArchitectureFileEdge, architectureFindingIdentities, ArchitecturePolicyStatus, ArchitectureReciprocalPair, ArchitectureReport } from \"./architecture.js\";\n\nexport { CallEdge, callGraph, CallGraphResult } from \"./call-graph.js\";\n\nexport { affected, AffectedResult } from \"./affected.js\";\n\nexport { cleanupPlan, CleanupPlan, PlannedDeclaration, PlannedFile } from \"./cleanup-plan.js\";\n\nexport { coChange, CoChange, CoChangeOptions, CoChangePair } from \"./co-change.js\";\n\nexport { ContextEdge, ContextExport, ContextOptions, FileContext, ModuleContext, repositoryContext, RepositoryContext, SymbolContext } from \"./context.js\";\n\nexport { diffImpact, diffImpactPlan, DiffImpactPlan, DiffImpactResult } from \"./diff-impact.js\";\n\nexport { i as codeBatch, C as CodeBatchEntry, a as CodeBatchResult, b as CodeFileCoverage, c as CodeFileDefinitionLedgerEntry, d as CodeFileMemberMode, e as CodeResolutionCandidate, f as CodeResult, g as CodeSelectorKind, h as CodeSelectorStatus, L as LiteralValue } from \"../code-<hash>.js\";\n\nexport { U as UnusedCode, a as UnusedDeclaration, b as UnusedFile } from \"../unused-<hash>.js\";\n\nexport { health, HealthOptions, HealthReport } from \"./health.js\";\n\nexport { FunctionChange, review, ReviewFinding, ReviewOptions, ReviewReport } from \"./review.js\";\n\nexport { F as Finding, a as FindingRule, b as FindingSite } from \"../suppressions-<hash>.js\";\n\nexport { C as ComparedFunction, a as ComparedLine, f as compareFunctions, b as Comparison, c as Copy, d as CopyGroup, n as nearCopies, R as Resemblance, S as SharedCalls, e as SimilarOptions, s as similarTo } from \"../similar-<hash>.js\";\n\nimport \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\nimport \"../symbol-types-<hash>.js\";\n\nimport \"../git-history-<hash>.js\";\n\nimport \"../source-roles-<hash>.js\";\n\nimport \"../function-rows-<hash>.js\";\n\ntype BaseContentResult = {\n    state: 'present';\n    content: string;\n} | {\n    state: 'absent';\n} | {\n    state: 'unavailable';\n    reason: string;\n};\n\ntype BaseContentReader = (relativePath: string) => BaseContentResult;\n\ninterface BaseContentsLookupOptions {\n    projectRoot: string;\n    base: string;\n    relativePaths: readonly string[];\n}\n\ndeclare function readBaseContents({ projectRoot, base, relativePaths, }: BaseContentsLookupOptions): Map<string, BaseContentResult>;\n\ndeclare function createBaseContentReader({ preloadPaths, ...revision }: Omit<BaseContentsLookupOptions, 'relativePaths'> & {\n    preloadPaths?: readonly string[];\n}): BaseContentReader;\n\nexport { type BaseContentReader, type BaseContentResult, type BaseContentsLookupOptions, createBaseContentReader, readBaseContents };\n",
+        "declaration": "export { RefResult, refs } from \"./refs.js\";\n\nexport { DepResult, deps, rdeps } from \"./deps.js\";\n\nexport { system, SystemLink, SystemMap, SystemPart } from \"./system.js\";\n\nexport { dead } from \"./dead.js\";\n\nexport { outline, OutlineNode } from \"./outline.js\";\n\nexport { cycles, CycleStep, DependencyCycle } from \"./cycles.js\";\n\nexport { analyzeArchitectureGraph, architecture, ArchitectureAmbiguousFile, ArchitectureBoundaryEdge, ArchitectureBoundarySummary, ArchitectureCoverage, ArchitectureCycle, ArchitectureFileEdge, architectureFindingIdentities, ArchitecturePolicyStatus, ArchitectureReciprocalPair, ArchitectureReport } from \"./architecture.js\";\n\nexport { CallEdge, callGraph, CallGraphResult } from \"./call-graph.js\";\n\nexport { affected, AffectedResult } from \"./affected.js\";\n\nexport { cleanupPlan, CleanupPlan, PlannedDeclaration, PlannedFile } from \"./cleanup-plan.js\";\n\nexport { coChange, CoChange, CoChangeOptions, CoChangePair } from \"./co-change.js\";\n\nexport { ContextEdge, ContextExport, ContextOptions, FileContext, ModuleContext, repositoryContext, RepositoryContext, SymbolContext } from \"./context.js\";\n\nexport { diffImpact, diffImpactPlan, DiffImpactPlan, DiffImpactResult } from \"./diff-impact.js\";\n\nexport { i as codeBatch, C as CodeBatchEntry, a as CodeBatchResult, b as CodeFileCoverage, c as CodeFileDefinitionLedgerEntry, d as CodeFileMemberMode, e as CodeResolutionCandidate, f as CodeResult, g as CodeSelectorKind, h as CodeSelectorStatus, L as LiteralValue } from \"../code-<hash>.js\";\n\nexport { U as UnusedCode, a as UnusedDeclaration, b as UnusedFile, c as UnusedReport } from \"../unused-<hash>.js\";\n\nexport { health, HealthOptions, HealthReport } from \"./health.js\";\n\nexport { FunctionChange, review, ReviewFinding, ReviewOptions, ReviewReport } from \"./review.js\";\n\nexport { F as Finding, a as FindingRule, b as FindingSite } from \"../suppressions-<hash>.js\";\n\nexport { C as ComparedFunction, a as ComparedLine, f as compareFunctions, b as Comparison, c as Copy, d as CopyGroup, n as nearCopies, R as Resemblance, S as SharedCalls, e as SimilarOptions, s as similarTo } from \"../similar-<hash>.js\";\n\nimport \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\nimport \"../symbol-types-<hash>.js\";\n\nimport \"../git-history-<hash>.js\";\n\nimport \"../source-roles-<hash>.js\";\n\nimport \"../function-rows-<hash>.js\";\n\ntype BaseContentResult = {\n    state: 'present';\n    content: string;\n} | {\n    state: 'absent';\n} | {\n    state: 'unavailable';\n    reason: string;\n};\n\ntype BaseContentReader = (relativePath: string) => BaseContentResult;\n\ninterface BaseContentsLookupOptions {\n    projectRoot: string;\n    base: string;\n    relativePaths: readonly string[];\n}\n\ndeclare function readBaseContents({ projectRoot, base, relativePaths, }: BaseContentsLookupOptions): Map<string, BaseContentResult>;\n\ndeclare function createBaseContentReader({ preloadPaths, ...revision }: Omit<BaseContentsLookupOptions, 'relativePaths'> & {\n    preloadPaths?: readonly string[];\n}): BaseContentReader;\n\nexport { type BaseContentReader, type BaseContentResult, type BaseContentsLookupOptions, createBaseContentReader, readBaseContents };\n",
         "exports": [
           {
             "kind": "function",
@@ -146,7 +146,7 @@
           {
             "kind": "type",
             "name": "CleanupPlan",
-            "signature": "interface CleanupPlan {\n    files: PlannedFile[];\n    declarations: PlannedDeclaration[];\n    loc: number;\n}"
+            "signature": "interface CleanupPlan {\n    files: PlannedFile[];\n    declarations: PlannedDeclaration[];\n    loc: number;\n    openPackages: string[];\n}"
           },
           {
             "kind": "function",
@@ -281,7 +281,7 @@
           {
             "kind": "function",
             "name": "dead",
-            "signature": "declare function dead(db: ScipDatabase, { scope, minLoc }?: DeadOptions): UnusedCode;"
+            "signature": "declare function dead(db: ScipDatabase, { scope, minLoc }?: DeadOptions): UnusedReport;"
           },
           {
             "kind": "type",
@@ -502,6 +502,11 @@
             "kind": "type",
             "name": "UnusedFile",
             "signature": "interface UnusedFile {\n    file: string;\n    loc: number;\n    importedBy: string[];\n}"
+          },
+          {
+            "kind": "type",
+            "name": "UnusedReport",
+            "signature": "interface UnusedReport extends UnusedCode {\n    openPackages: string[];\n}"
           }
         ],
         "types": "dist/queries/index.d.ts"
@@ -625,7 +630,7 @@
         "types": "dist/queries/call-graph.d.ts"
       },
       "./queries/cleanup-plan": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { a as UnusedDeclaration } from \"../unused-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface PlannedFile {\n    file: string;\n    loc: number;\n    usedBy: string[];\n}\n\ninterface PlannedDeclaration extends UnusedDeclaration {\n    usedBy: string[];\n}\n\ninterface CleanupPlan {\n    files: PlannedFile[];\n    declarations: PlannedDeclaration[];\n    loc: number;\n}\n\ndeclare function cleanupPlan(db: ScipDatabase, { scope }?: {\n    scope?: string;\n}): CleanupPlan;\n\nexport { cleanupPlan, type CleanupPlan, type PlannedDeclaration, type PlannedFile };\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { a as UnusedDeclaration } from \"../unused-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface PlannedFile {\n    file: string;\n    loc: number;\n    usedBy: string[];\n}\n\ninterface PlannedDeclaration extends UnusedDeclaration {\n    usedBy: string[];\n}\n\ninterface CleanupPlan {\n    files: PlannedFile[];\n    declarations: PlannedDeclaration[];\n    loc: number;\n    openPackages: string[];\n}\n\ndeclare function cleanupPlan(db: ScipDatabase, { scope }?: {\n    scope?: string;\n}): CleanupPlan;\n\nexport { cleanupPlan, type CleanupPlan, type PlannedDeclaration, type PlannedFile };\n",
         "exports": [
           {
             "kind": "function",
@@ -635,7 +640,7 @@
           {
             "kind": "type",
             "name": "CleanupPlan",
-            "signature": "interface CleanupPlan {\n    files: PlannedFile[];\n    declarations: PlannedDeclaration[];\n    loc: number;\n}"
+            "signature": "interface CleanupPlan {\n    files: PlannedFile[];\n    declarations: PlannedDeclaration[];\n    loc: number;\n    openPackages: string[];\n}"
           },
           {
             "kind": "type",
@@ -820,12 +825,12 @@
         "types": "dist/queries/cycles.d.ts"
       },
       "./queries/dead": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { U as UnusedCode } from \"../unused-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface DeadOptions {\n    scope?: string;\n    minLoc?: number;\n}\n\ndeclare function dead(db: ScipDatabase, { scope, minLoc }?: DeadOptions): UnusedCode;\n\nexport { dead };\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { c as UnusedReport } from \"../unused-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface DeadOptions {\n    scope?: string;\n    minLoc?: number;\n}\n\ndeclare function dead(db: ScipDatabase, { scope, minLoc }?: DeadOptions): UnusedReport;\n\nexport { dead };\n",
         "exports": [
           {
             "kind": "function",
             "name": "dead",
-            "signature": "declare function dead(db: ScipDatabase, { scope, minLoc }?: DeadOptions): UnusedCode;"
+            "signature": "declare function dead(db: ScipDatabase, { scope, minLoc }?: DeadOptions): UnusedReport;"
           }
         ],
         "types": "dist/queries/dead.d.ts"
@@ -929,7 +934,7 @@
         "types": "dist/queries/health.d.ts"
       },
       "./queries/index": {
-        "declaration": "export { RefResult, refs } from \"./refs.js\";\n\nexport { DepResult, deps, rdeps } from \"./deps.js\";\n\nexport { system, SystemLink, SystemMap, SystemPart } from \"./system.js\";\n\nexport { dead } from \"./dead.js\";\n\nexport { outline, OutlineNode } from \"./outline.js\";\n\nexport { cycles, CycleStep, DependencyCycle } from \"./cycles.js\";\n\nexport { analyzeArchitectureGraph, architecture, ArchitectureAmbiguousFile, ArchitectureBoundaryEdge, ArchitectureBoundarySummary, ArchitectureCoverage, ArchitectureCycle, ArchitectureFileEdge, architectureFindingIdentities, ArchitecturePolicyStatus, ArchitectureReciprocalPair, ArchitectureReport } from \"./architecture.js\";\n\nexport { CallEdge, callGraph, CallGraphResult } from \"./call-graph.js\";\n\nexport { affected, AffectedResult } from \"./affected.js\";\n\nexport { cleanupPlan, CleanupPlan, PlannedDeclaration, PlannedFile } from \"./cleanup-plan.js\";\n\nexport { coChange, CoChange, CoChangeOptions, CoChangePair } from \"./co-change.js\";\n\nexport { ContextEdge, ContextExport, ContextOptions, FileContext, ModuleContext, repositoryContext, RepositoryContext, SymbolContext } from \"./context.js\";\n\nexport { diffImpact, diffImpactPlan, DiffImpactPlan, DiffImpactResult } from \"./diff-impact.js\";\n\nexport { i as codeBatch, C as CodeBatchEntry, a as CodeBatchResult, b as CodeFileCoverage, c as CodeFileDefinitionLedgerEntry, d as CodeFileMemberMode, e as CodeResolutionCandidate, f as CodeResult, g as CodeSelectorKind, h as CodeSelectorStatus, L as LiteralValue } from \"../code-<hash>.js\";\n\nexport { U as UnusedCode, a as UnusedDeclaration, b as UnusedFile } from \"../unused-<hash>.js\";\n\nexport { health, HealthOptions, HealthReport } from \"./health.js\";\n\nexport { FunctionChange, review, ReviewFinding, ReviewOptions, ReviewReport } from \"./review.js\";\n\nexport { F as Finding, a as FindingRule, b as FindingSite } from \"../suppressions-<hash>.js\";\n\nexport { C as ComparedFunction, a as ComparedLine, f as compareFunctions, b as Comparison, c as Copy, d as CopyGroup, n as nearCopies, R as Resemblance, S as SharedCalls, e as SimilarOptions, s as similarTo } from \"../similar-<hash>.js\";\n\nimport \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\nimport \"../symbol-types-<hash>.js\";\n\nimport \"../git-history-<hash>.js\";\n\nimport \"../source-roles-<hash>.js\";\n\nimport \"../function-rows-<hash>.js\";\n\ntype BaseContentResult = {\n    state: 'present';\n    content: string;\n} | {\n    state: 'absent';\n} | {\n    state: 'unavailable';\n    reason: string;\n};\n\ntype BaseContentReader = (relativePath: string) => BaseContentResult;\n\ninterface BaseContentsLookupOptions {\n    projectRoot: string;\n    base: string;\n    relativePaths: readonly string[];\n}\n\ndeclare function readBaseContents({ projectRoot, base, relativePaths, }: BaseContentsLookupOptions): Map<string, BaseContentResult>;\n\ndeclare function createBaseContentReader({ preloadPaths, ...revision }: Omit<BaseContentsLookupOptions, 'relativePaths'> & {\n    preloadPaths?: readonly string[];\n}): BaseContentReader;\n\nexport { type BaseContentReader, type BaseContentResult, type BaseContentsLookupOptions, createBaseContentReader, readBaseContents };\n",
+        "declaration": "export { RefResult, refs } from \"./refs.js\";\n\nexport { DepResult, deps, rdeps } from \"./deps.js\";\n\nexport { system, SystemLink, SystemMap, SystemPart } from \"./system.js\";\n\nexport { dead } from \"./dead.js\";\n\nexport { outline, OutlineNode } from \"./outline.js\";\n\nexport { cycles, CycleStep, DependencyCycle } from \"./cycles.js\";\n\nexport { analyzeArchitectureGraph, architecture, ArchitectureAmbiguousFile, ArchitectureBoundaryEdge, ArchitectureBoundarySummary, ArchitectureCoverage, ArchitectureCycle, ArchitectureFileEdge, architectureFindingIdentities, ArchitecturePolicyStatus, ArchitectureReciprocalPair, ArchitectureReport } from \"./architecture.js\";\n\nexport { CallEdge, callGraph, CallGraphResult } from \"./call-graph.js\";\n\nexport { affected, AffectedResult } from \"./affected.js\";\n\nexport { cleanupPlan, CleanupPlan, PlannedDeclaration, PlannedFile } from \"./cleanup-plan.js\";\n\nexport { coChange, CoChange, CoChangeOptions, CoChangePair } from \"./co-change.js\";\n\nexport { ContextEdge, ContextExport, ContextOptions, FileContext, ModuleContext, repositoryContext, RepositoryContext, SymbolContext } from \"./context.js\";\n\nexport { diffImpact, diffImpactPlan, DiffImpactPlan, DiffImpactResult } from \"./diff-impact.js\";\n\nexport { i as codeBatch, C as CodeBatchEntry, a as CodeBatchResult, b as CodeFileCoverage, c as CodeFileDefinitionLedgerEntry, d as CodeFileMemberMode, e as CodeResolutionCandidate, f as CodeResult, g as CodeSelectorKind, h as CodeSelectorStatus, L as LiteralValue } from \"../code-<hash>.js\";\n\nexport { U as UnusedCode, a as UnusedDeclaration, b as UnusedFile, c as UnusedReport } from \"../unused-<hash>.js\";\n\nexport { health, HealthOptions, HealthReport } from \"./health.js\";\n\nexport { FunctionChange, review, ReviewFinding, ReviewOptions, ReviewReport } from \"./review.js\";\n\nexport { F as Finding, a as FindingRule, b as FindingSite } from \"../suppressions-<hash>.js\";\n\nexport { C as ComparedFunction, a as ComparedLine, f as compareFunctions, b as Comparison, c as Copy, d as CopyGroup, n as nearCopies, R as Resemblance, S as SharedCalls, e as SimilarOptions, s as similarTo } from \"../similar-<hash>.js\";\n\nimport \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\nimport \"../symbol-types-<hash>.js\";\n\nimport \"../git-history-<hash>.js\";\n\nimport \"../source-roles-<hash>.js\";\n\nimport \"../function-rows-<hash>.js\";\n\ntype BaseContentResult = {\n    state: 'present';\n    content: string;\n} | {\n    state: 'absent';\n} | {\n    state: 'unavailable';\n    reason: string;\n};\n\ntype BaseContentReader = (relativePath: string) => BaseContentResult;\n\ninterface BaseContentsLookupOptions {\n    projectRoot: string;\n    base: string;\n    relativePaths: readonly string[];\n}\n\ndeclare function readBaseContents({ projectRoot, base, relativePaths, }: BaseContentsLookupOptions): Map<string, BaseContentResult>;\n\ndeclare function createBaseContentReader({ preloadPaths, ...revision }: Omit<BaseContentsLookupOptions, 'relativePaths'> & {\n    preloadPaths?: readonly string[];\n}): BaseContentReader;\n\nexport { type BaseContentReader, type BaseContentResult, type BaseContentsLookupOptions, createBaseContentReader, readBaseContents };\n",
         "exports": [
           {
             "kind": "function",
@@ -1039,7 +1044,7 @@
           {
             "kind": "type",
             "name": "CleanupPlan",
-            "signature": "interface CleanupPlan {\n    files: PlannedFile[];\n    declarations: PlannedDeclaration[];\n    loc: number;\n}"
+            "signature": "interface CleanupPlan {\n    files: PlannedFile[];\n    declarations: PlannedDeclaration[];\n    loc: number;\n    openPackages: string[];\n}"
           },
           {
             "kind": "function",
@@ -1174,7 +1179,7 @@
           {
             "kind": "function",
             "name": "dead",
-            "signature": "declare function dead(db: ScipDatabase, { scope, minLoc }?: DeadOptions): UnusedCode;"
+            "signature": "declare function dead(db: ScipDatabase, { scope, minLoc }?: DeadOptions): UnusedReport;"
           },
           {
             "kind": "type",
@@ -1395,6 +1400,11 @@
             "kind": "type",
             "name": "UnusedFile",
             "signature": "interface UnusedFile {\n    file: string;\n    loc: number;\n    importedBy: string[];\n}"
+          },
+          {
+            "kind": "type",
+            "name": "UnusedReport",
+            "signature": "interface UnusedReport extends UnusedCode {\n    openPackages: string[];\n}"
           }
         ],
         "types": "dist/queries/index.d.ts"
@@ -1679,7 +1689,7 @@
         "module": "symbol-types-<hash>.d.ts"
       },
       {
-        "declaration": "interface UnusedFile {\n    file: string;\n    loc: number;\n    importedBy: string[];\n}\n\ninterface UnusedDeclaration {\n    file: string;\n    startLine: number;\n    endLine: number;\n    loc: number;\n    symbol: string;\n    symbolId: number;\n    name: string;\n    exported: boolean;\n}\n\ninterface UnusedCode {\n    files: UnusedFile[];\n    declarations: UnusedDeclaration[];\n    testOnlyFiles: UnusedFile[];\n    testOnlyDeclarations: UnusedDeclaration[];\n    needlessExports: UnusedDeclaration[];\n}\n\nexport type { UnusedDeclaration as a, UnusedFile as b, UnusedCode as U };\n",
+        "declaration": "interface UnusedFile {\n    file: string;\n    loc: number;\n    importedBy: string[];\n}\n\ninterface UnusedDeclaration {\n    file: string;\n    startLine: number;\n    endLine: number;\n    loc: number;\n    symbol: string;\n    symbolId: number;\n    name: string;\n    exported: boolean;\n}\n\ninterface UnusedCode {\n    files: UnusedFile[];\n    declarations: UnusedDeclaration[];\n    testOnlyFiles: UnusedFile[];\n    testOnlyDeclarations: UnusedDeclaration[];\n    needlessExports: UnusedDeclaration[];\n}\n\ninterface UnusedReport extends UnusedCode {\n    openPackages: string[];\n}\n\nexport type { UnusedDeclaration as a, UnusedFile as b, UnusedReport as c, UnusedCode as U };\n",
         "module": "unused-<hash>.d.ts"
       }
     ],

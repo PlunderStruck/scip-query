@@ -10,15 +10,20 @@ const ALIASES: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
 ];
 
 export class SourcePaths {
-  /** Files by their path without its ending. */
-  readonly #files = new Map<string, string>();
+  /** Files by their path without its ending, which `index.js` and `index.mjs` share. */
+  readonly #files = new Map<string, string[]>();
   /** The same paths by their last part. */
   readonly #stems = new Map<string, string[]>();
 
   constructor(files: readonly string[]) {
     for (const file of files) {
       const stem = file.replace(ENDING, '');
-      this.#files.set(stem, file);
+      const twins = this.#files.get(stem);
+      if (twins) {
+        twins.push(file);
+        continue;
+      }
+      this.#files.set(stem, [file]);
       const name = stem.slice(stem.lastIndexOf('/') + 1);
       const known = this.#stems.get(name);
       if (known) known.push(stem);
@@ -26,15 +31,14 @@ export class SourcePaths {
     }
   }
 
-  /** The file a relative path leads to, with or without its ending. */
+  /** What a relative path leads to, with or without its ending. */
   at(path: string, folder: string): string[] {
     const stem = join(folder, path);
     if (stem === null) return [];
-    const file =
-      this.#files.get(stem.replace(ENDING, '')) ??
-      this.#files.get(stem) ??
-      this.#files.get(stem ? `${stem}/index` : 'index');
-    return file === undefined ? [] : [file];
+    const twins = this.#files.get(stem.replace(ENDING, ''));
+    const kind = moduleKind(stem);
+    if (kind !== undefined && twins) return twins.filter((file) => moduleKind(file) === kind);
+    return twins ?? this.#files.get(stem) ?? this.#files.get(stem ? `${stem}/index` : 'index') ?? [];
   }
 
   /** The file an import in a component leads to. */
@@ -44,7 +48,7 @@ export class SourcePaths {
       if (alias.test(specifier))
         for (const place of places) {
           const found = this.#fromAbove(specifier.replace(alias, place), folder);
-          if (found) return [found];
+          if (found.length > 0) return found;
         }
     return [];
   }
@@ -59,51 +63,85 @@ export class SourcePaths {
     const alike = this.#stems.get(rest.slice(rest.lastIndexOf('/') + 1).replace(ENDING, '')) ?? [];
     for (;;) {
       const found = this.#compiledFrom(rest, folder);
-      if (found) return [found];
+      if (found.length > 0) return found;
       const ending = `/${rest.replace(ENDING, '')}`;
       const same = alike.filter((stem) => stem.endsWith(ending)).map((stem) => this.#files.get(stem)!);
       // A bare name such as `index.js` says too little when many files have it.
-      if (bare) return same.length === 1 ? same : [];
-      if (same.length > 0) return same;
+      if (bare) return same.length === 1 ? same[0]! : [];
+      if (same.length > 0) return same.flat();
       rest = rest.slice(rest.indexOf('/') + 1);
       if (!rest.includes('/')) return [];
     }
   }
 
-  /** The files a target in package.json publishes, whose path may be that of the compiled file and may hold a `*`. */
-  published(target: string, folder: string): string[] {
+  /**
+   * The files a target in package.json publishes, whose path may be that of the compiled file and may hold a `*`.
+   * A target like `./*` opens the whole package, which is no more than what npm ships of it.
+   */
+  published(target: string, folder: string, shipped?: readonly string[]): string[] {
     const path = target.replace(/^\.\//, '');
-    const variants = OUTPUT.test(path) ? [path, path.replace(OUTPUT, 'src/'), path.replace(OUTPUT, '')] : [path];
     const prefix = folder && `${folder}/`;
-    if (path.includes('*')) {
-      const starts = variants.map((variant) => prefix + variant.slice(0, variant.indexOf('*')));
-      return [...this.#files]
-        .filter(([stem]) => starts.some((start) => start !== '' && stem.startsWith(start)))
-        .map(([, file]) => file);
-    }
-    for (const variant of variants) {
+    if (path.includes('*')) return this.#matching(path, prefix, path.startsWith('*') ? within(shipped) : () => true);
+    for (const variant of [path, ...sourcesOf(path)]) {
       const found = this.at(variant, folder);
       if (found.length > 0) return found;
     }
     // A bundler may name its output after a file deeper in the source.
     const name = path.slice(path.lastIndexOf('/') + 1).replace(ENDING, '');
     const alike = (this.#stems.get(name) ?? []).filter((stem) => stem.startsWith(`${prefix}src/`));
-    return OUTPUT.test(path) && alike.length === 1 ? [this.#files.get(alike[0]!)!] : [];
+    return OUTPUT.test(path) && alike.length === 1 ? this.#files.get(alike[0]!)! : [];
   }
 
-  #compiledFrom(path: string, folder: string): string | undefined {
-    const found = this.#fromAbove(path, folder);
-    if (found || !OUTPUT.test(path)) return found;
-    return this.#fromAbove(path.replace(OUTPUT, 'src/'), folder) ?? this.#fromAbove(path.replace(OUTPUT, ''), folder);
+  /** Files of a package that a path with a `*` fits, which stands for one character or more. */
+  #matching(path: string, prefix: string, isOpen: (file: string) => boolean): string[] {
+    const end = path.slice(path.indexOf('*') + 1);
+    const ending = end.replace(ENDING, '');
+    if (/\.[^./]+$/.test(ending)) return [];
+    const find = (start: string, isRight: (file: string) => boolean): string[] =>
+      [...this.#files].flatMap(([stem, files]) =>
+        stem.startsWith(prefix + start) && stem.slice(prefix.length + start.length + 1).endsWith(ending)
+          ? files.filter((file) => isOpen(file.slice(prefix.length)) && isRight(file))
+          : [],
+      );
+    const startOf = (variant: string): string => variant.slice(0, variant.indexOf('*'));
+    const exact = find(startOf(path), (file) => end === ending || moduleKind(file) === moduleKind(end));
+    if (exact.length > 0) return exact;
+    const sources = sourcesOf(path).map(startOf).filter(Boolean);
+    return sources.map((start) => find(start, () => true)).find((found) => found.length > 0) ?? [];
+  }
+
+  #compiledFrom(path: string, folder: string): string[] {
+    for (const place of [path, ...sourcesOf(path)]) {
+      const found = this.#fromAbove(place, folder);
+      if (found.length > 0) return found;
+    }
+    return [];
   }
 
   /** The path seen from the folder and from each folder above it, nearest first. */
-  #fromAbove(path: string, folder: string): string | undefined {
+  #fromAbove(path: string, folder: string): string[] {
     for (let at = folder; ; at = at.slice(0, Math.max(0, at.lastIndexOf('/')))) {
-      const [found] = this.at(path, at);
-      if (found || at === '') return found;
+      const found = this.at(path, at);
+      if (found.length > 0 || at === '') return found;
     }
   }
+}
+
+/** Where the source of a compiled file may be. A bundler makes `.mjs` and `.cjs` from the same one. */
+function sourcesOf(path: string): string[] {
+  if (!OUTPUT.test(path)) return [];
+  const name = path.replace(ENDING, '');
+  return [name.replace(OUTPUT, 'src/'), name.replace(OUTPUT, '')];
+}
+
+/** `m` for `.mjs` and what compiles to it, `c` for `.cjs`, else nothing. */
+const moduleKind = (path: string): string | undefined => /\.([cm]?)[jt]sx?$/.exec(path)?.[1];
+
+/** Whether npm puts a file of the package into it. Without a list, it takes them all. */
+export function within(shipped: readonly string[] | undefined): (file: string) => boolean {
+  if (!shipped) return () => true;
+  const places = shipped.map((place) => place.replace(/^(?:\.?\/)+/, '').replace(/[/*]+$/, ''));
+  return (file) => places.some((place) => place === '' || file === place || file.startsWith(`${place}/`));
 }
 
 /** `path` from `folder`, or null when it leaves the project. */

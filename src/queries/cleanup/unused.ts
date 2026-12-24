@@ -46,6 +46,12 @@ export interface UnusedCode {
   needlessExports: UnusedDeclaration[];
 }
 
+/** What nobody in the project needs, and who else may. */
+export interface UnusedReport extends UnusedCode {
+  /** Published packages that some of it ships in and that have no `exports`, so that others can load it by path. */
+  openPackages: string[];
+}
+
 /** Helpers for tests that live next to the code. Only tests using them is as it should be. */
 const TEST_SUPPORT =
   /(?:^|[/._-])(?:fixtures?|mocks?|stubs?|fakes?|testing|storybook|test-?(?:helpers?|utils?|support|setup|harness|data|kit|cases?))(?:$|[/._-])/i;
@@ -347,10 +353,17 @@ export class ProjectUse {
     );
     return candidates(
       rows.filter(
-        ({ symbol, fileSymbol }) =>
-          TOP_LEVEL.test(symbol.slice(fileSymbol.length)) && !constructed.has(constructorOf(symbol)),
+        (row) =>
+          TOP_LEVEL.test(row.symbol.slice(row.fileSymbol.length)) &&
+          !constructed.has(constructorOf(row.symbol)) &&
+          !this.#isInComment(row),
       ),
     ).sort(byPlace);
+  }
+
+  /** Whether it is a `@typedef`. All of those are exported, without a way to keep one to its file. */
+  #isInComment({ file, startLine }: DeclarationRow): boolean {
+    return !TYPED_FILE.test(file) && /^\s*(?:\/\*\*|\*)/.test(getSourceLines(this.db, file)[startLine] ?? '');
   }
 
   /** Whether something the index does not show may use it. */

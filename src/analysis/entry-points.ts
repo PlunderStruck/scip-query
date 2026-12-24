@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { projectFiles } from '../platform/project-listing.js';
 import type { ScipDatabase } from '../storage/db.js';
 import { entryRoots } from './entry-roots.js';
+import { folderOf, PACKAGE_FILE, type PackageFile, readPackages } from './package-files.js';
 import { SourcePaths } from './source-paths.js';
 
 /**
@@ -23,6 +24,8 @@ const TOOL_CONFIG =
 /** Dot folders tools and services read. Others hold notes and state. */
 const TOOL_FOLDER =
   /(?:^|\/)\.(?:github|gitlab|circleci|husky|buildkite|vscode|devcontainer|docker|storybook|ladle|vitepress|vuepress|changeset|yarn)\//;
+/** What is written for people there. It names files and runs none. */
+const PROSE = /(?:\.(?:md|txt|rst)|(?:^|\/)CODEOWNERS)$/;
 const LAUNCHES =
   /(?:^|\/)(?:(?:Docker|Container)file[^/]*|Makefile|Procfile|Justfile|Taskfile\.ya?ml|crontab|(?:wrangler|vercel|netlify|serverless|deno|app|project|firebase|turbo|nx|docker-compose[\w.-]*|compose)\.(?:jsonc?|ya?ml)|[^/]+\.(?:sh|bash|zsh|ps1|cmd|bat|toml|tf|hcl|html|vue|svelte|astro|mdx|service|plist|ipynb|py|rb|go|rs))$/i;
 /** Data and settings count as launching only at the root of a package, and not when a tool wrote them down for itself. */
@@ -31,6 +34,9 @@ const PACKAGE_SETTINGS = /(?:^|\/)[^/]+\.(?:json[c5]?|ya?ml)$/;
 const POLICIES = /(?:^|\/)(?:\.scipquery|\.eslintrc|\.dependency-cruiser|[jt]sconfig[\w.-]*)\.json$/;
 const RECORDS =
   /(?:^|[/._-])(?:lock|baseline|snapshot|report|cache|history|results?|coverage|manifest-?lock)s?(?:$|[._-])/i;
+const IS_FILE = /\.[cm]?[jt]sx?$/;
+/** What `package.json` says about its files without naming one: `"./button": {` and `"./src/*.js"` in `exports`, and what npm ships. */
+const NOT_NAMED = /"\.\/[^"\n]*"(?=\s*:)|"\.\/[^"\s]*\*[^"\s]*"|"files"\s*:\s*\[[^\]]*\]/g;
 const COMPONENT = /\.(?:vue|svelte|astro|mdx)$/;
 const MAX_LAUNCH_BYTES = 1_000_000;
 
@@ -39,7 +45,7 @@ const IN_PATH = /[\w@./()[\]+-]/;
 /** `"plugins": ["./plugins/with-icon"]` */
 const NAMED_MODULE = /(?<=["'`])\.{1,2}\/[\w@./()[\]+-]+(?=["'`])/g;
 /** `deploy "$HERE/resizer"` for a folder with an index file. */
-const NAMED_FOLDER = /(?<=\/)[\w@.-]+(?=["'`\s,;)]|$)/gm;
+const NAMED_FOLDER = /(?<=(?:\$\w+|\$\{[^}\n]*\}|\))["']?\/)[\w@.-]+(?=["'`\s,;)]|$)/gm;
 const COMPONENT_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(["'])([^"'\n]+)\1/g;
 
 const CODE = String.raw`\.[cm]?[jt]sx?$`;
@@ -113,7 +119,7 @@ export function entryPoints(db: ScipDatabase, files: readonly string[]): Map<str
   const configured = entryRoots(db.config);
   const all = projectFiles(root);
   const paths = new SourcePaths(files);
-  const packages = all.filter((file) => /(?:^|\/)package\.json$/.test(file)).flatMap((file) => readPackage(root, file));
+  const packages = readPackages(root, all);
   const reasons = new Map<string, EntryReason>();
   const add = (reason: EntryReason, found: Iterable<string>): void => {
     for (const file of found) if (!reasons.has(file)) reasons.set(file, reason);
@@ -127,8 +133,9 @@ export function entryPoints(db: ScipDatabase, files: readonly string[]): Map<str
     'test',
     files.filter((file) => TEST_ENTRY.test(file)),
   );
-  for (const { folder, published } of packages)
-    for (const target of published) add('package', paths.published(target, folder));
+  for (const { folder, published, shipped } of packages)
+    for (const target of [...published, ...(shipped?.filter((place) => IS_FILE.test(place)) ?? [])])
+      add('package', paths.published(target, folder, shipped));
   for (const framework of FRAMEWORKS) add('framework', frameworkFiles(root, framework, packages, files, all));
   add(
     'framework',
@@ -139,24 +146,38 @@ export function entryPoints(db: ScipDatabase, files: readonly string[]): Map<str
     files.filter((file) => TOOL_CONFIG.test(file) || TOOL_FOLDER.test(file)),
   );
 
+  add('launch', launchedFiles(root, all, packages, paths, new Set(files)));
+  return reasons;
+}
+
+/** What scripts, workflows, pages, components and settings name. */
+function* launchedFiles(
+  root: string,
+  all: readonly string[],
+  packages: readonly PackageFile[],
+  paths: SourcePaths,
+  code: ReadonlySet<string>,
+): Iterable<string> {
   const packageFolders = new Set(packages.map(({ folder }) => folder));
   const launches = (file: string): boolean =>
     LAUNCHES.test(file) ||
-    TOOL_FOLDER.test(file) ||
+    (TOOL_FOLDER.test(file) && !PROSE.test(file)) ||
     (PACKAGE_SETTINGS.test(file) && packageFolders.has(folderOf(file)) && !RECORDS.test(file) && !POLICIES.test(file));
-  const code = new Set(files);
   for (const file of all) {
-    if (code.has(file) || !launches(file)) continue;
-    const text = readSmall(join(root, file));
-    if (text === null) continue;
-    const folder = folderOf(file);
-    for (const name of namedFiles(text)) add('launch', paths.named(name, folder));
-    for (const [name] of [...text.matchAll(NAMED_MODULE), ...text.matchAll(NAMED_FOLDER)])
-      add('launch', paths.at(name, folder));
-    if (COMPONENT.test(file))
-      for (const [, , name] of text.matchAll(COMPONENT_IMPORT)) add('launch', paths.imported(name!, folder));
+    const text = !code.has(file) && launches(file) ? readSmall(join(root, file)) : null;
+    if (text !== null) yield* leadingFrom(file, PACKAGE_FILE.test(file) ? text.replace(NOT_NAMED, '') : text, paths);
   }
-  return reasons;
+}
+
+function leadingFrom(file: string, text: string, paths: SourcePaths): string[] {
+  const folder = folderOf(file);
+  const modules = [...text.matchAll(NAMED_MODULE), ...text.matchAll(NAMED_FOLDER)];
+  const imports = COMPONENT.test(file) ? [...text.matchAll(COMPONENT_IMPORT)] : [];
+  return [
+    ...namedFiles(text).flatMap((name) => paths.named(name, folder)),
+    ...modules.flatMap(([name]) => paths.at(name, folder)),
+    ...imports.flatMap(([, , name]) => paths.imported(name!, folder)),
+  ];
 }
 
 /** Runs of path characters up to the last source file ending in each. Looked for from the ending, because some texts are one long run. */
@@ -173,33 +194,6 @@ function namedFiles(text: string): string[] {
   }
   return [...ends].map(([from, to]) => text.slice(from, to));
 }
-
-interface PackageFile {
-  folder: string;
-  dependencies: ReadonlySet<string>;
-  /** Paths and patterns others can import or run. */
-  published: readonly string[];
-}
-
-function readPackage(root: string, file: string): PackageFile[] {
-  let manifest: Record<string, unknown>;
-  try {
-    manifest = JSON.parse(readFileSync(join(root, file), 'utf8')) as Record<string, unknown>;
-  } catch {
-    return [];
-  }
-  if (manifest === null || typeof manifest !== 'object') return [];
-  const named = ['dependencies', 'devDependencies', 'peerDependencies'].flatMap((field) =>
-    Object.keys(manifest[field] ?? {}),
-  );
-  const published = ['main', 'module', 'types', 'typings', 'browser', 'react-native', 'exports', 'bin'].flatMap(
-    (field) => strings(manifest[field]),
-  );
-  return [{ folder: folderOf(file), dependencies: new Set(named), published }];
-}
-
-const strings = (value: unknown): string[] =>
-  typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : [];
 
 function frameworkFiles(
   root: string,
@@ -255,5 +249,3 @@ function readSmall(path: string): string | null {
     return null;
   }
 }
-
-const folderOf = (file: string): string => file.slice(0, Math.max(0, file.lastIndexOf('/')));
