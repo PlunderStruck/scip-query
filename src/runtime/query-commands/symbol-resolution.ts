@@ -1,4 +1,6 @@
+import { count } from '../../domain/wording.js';
 import type { ScipDatabase } from '../../storage/db.js';
+import { handedCalled } from '../../symbols/place-lookup.js';
 import { librarySymbols, nearestNames, nothingFits, resolveSymbol } from '../../symbols/symbol-lookup.js';
 import { lookupName, nameInFile } from '../../symbols/symbol-parser.js';
 import type { SymbolMatch, SymbolResolution } from '../../domain/types.js';
@@ -47,6 +49,19 @@ export function failIfUnknown(db: ScipDatabase, query: string): void {
 export function symbolNotice(db: ScipDatabase, query: string): string[] {
   const resolution = resolveSymbol(db, query);
   return resolution.match ? choiceNotice(query, resolution) : libraryNotice(db, query);
+}
+
+/** The same for a place, which may be code that only a text such as `router.post('/pay')` names. */
+export function placeNotice(
+  db: ScipDatabase,
+  asked: string,
+  { symbol, name, file, startLine }: { symbol: string | null; name: string; file: string; startLine: number },
+): string[] {
+  if (symbol !== null) return symbolNotice(db, asked);
+  const others = handedCalled(db, asked).filter((one) => one.file !== file || one.startLine !== startLine);
+  if (others.length === 0 || name === file) return [];
+  const places = others.slice(0, 3).map((one) => `${one.name} (${one.file}:${displayLine(one.startLine)})`);
+  return [`${count(others.length + 1, 'call')} fit '${asked}'. Others: ${places.join('; ')}. Name one by its line.`];
 }
 
 function libraryNotice(db: ScipDatabase, query: string): string[] {

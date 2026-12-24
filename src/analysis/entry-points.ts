@@ -21,6 +21,8 @@ export type EntryReason = 'test' | 'framework' | 'tool' | 'package' | 'launch' |
 const TEST_ENTRY = /\.(?:test|spec|bench|benchmark|stories|story|e2e|cy|test-d)\.[cm]?[jt]sx?$/;
 /** Not below `src`, where such a folder is part of the program. */
 const EXAMPLE = /^(?:(?!src\/)[^/]+\/)*?(?:examples?|demos?|samples?|playgrounds?)\//;
+/** Whether a file is there for people to read and run. */
+export const isExample = (file: string): boolean => EXAMPLE.test(file);
 const TOOL_CONFIG =
   /(?:^|\/)(?:\.[^/]+|[^/]+\.(?:config|setup|workspace|conf)(?:\.[\w-]+)?|gulpfile|gruntfile|jakefile)\.[cm]?[jt]s$/i;
 /** Compiled JSX imports these by itself. */
@@ -151,10 +153,7 @@ export function entryPoints(db: ScipDatabase, files: readonly string[]): Map<str
     'tool',
     files.filter((file) => TOOL_CONFIG.test(file) || TOOL_FOLDER.test(file) || JSX_RUNTIME.test(file)),
   );
-  add(
-    'example',
-    files.filter((file) => EXAMPLE.test(file)),
-  );
+  add('example', files.filter(isExample));
   add('launch', launchedFiles(root, all, packages, paths, new Set(files)));
   return reasons;
 }

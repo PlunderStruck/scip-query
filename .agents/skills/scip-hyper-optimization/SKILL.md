@@ -45,12 +45,10 @@ An output contract is the externally observable result and safety behavior that 
 Use scip-query for repository evidence:
 
 ```bash
-scip-query status
-scip-query context src/reindex/index.ts
-scip-query call-graph <symbol>
-scip-query affected <symbol>
+scip-query map src/reindex
+scip-query map src/reindex/index.ts
+scip-query trace <symbol>
 scip-query review
-scip-query diff-impact
 scip-query architecture
 ```
 
@@ -108,6 +106,6 @@ Make the smallest reversible change that can falsify one hypothesis. Record reje
 
 ### 5. Verify and close
 
-Run narrow correctness tests, benchmark scenarios, full routed checks proportional to the change, `scip-query diff-impact`, and `scip-query architecture`. Compare output identity and failure/recovery behavior, not just wall time.
+Run narrow correctness tests, benchmark scenarios, full routed checks proportional to the change, `scip-query review`, and `scip-query architecture`. Compare output identity and failure/recovery behavior, not just wall time.
 
 End with a scoreboard containing starting value, current value, delta, scenario, corpus, revision, peak memory, output identity, accepted changes, rejected ideas, remaining bottlenecks, and next target.

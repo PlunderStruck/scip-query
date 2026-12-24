@@ -2,7 +2,7 @@
 
 `scip-query` works without any configuration. It finds the languages, reads the `tsconfig.json` files and follows `.gitignore`.
 
-A file `.scipquery.json` in the root of the project holds what it cannot find out: rules for the architecture, code that something outside uses, and a few settings. `scip-query init` creates one, and `scip-query config-validate` checks it. An editor that knows JSON schemas completes the keys when `$schema` is set.
+A file `.scipquery.json` in the root of the project holds what it cannot find out: rules for the architecture, code that something outside uses, and a few settings. You write it by hand, and `scip-query doctor` checks it. An editor that knows JSON schemas completes the keys when `$schema` is set.
 
 ```json
 {
@@ -88,7 +88,7 @@ export function onResume() {}
 
 ## Files that change together on purpose
 
-`co-change` lists files that commits keep changing together although no import connects them. Declare a pair that is meant to be like that, and the list says so:
+`health` lists files that commits keep changing together although no import connects them. Declare a pair that is meant to be like that, and it leaves the pair out:
 
 ```json
 {
@@ -113,7 +113,7 @@ export function onResume() {}
 | `indexer.clojure.configPath` | The configuration for the Clojure indexer                                                                          |
 | `suppressions`               | Accepted findings. `scip-query suppress` writes them to [files of their own](FINDINGS.md#accept-a-finding) instead |
 
-`watch`, `semantic`, `locality`, `coverageContracts` and `docs` belonged to features that no longer exist. A file that has them still works, and `config-validate` names them.
+`watch`, `semantic`, `locality`, `coverageContracts` and `docs` belonged to features that no longer exist. A file that has them still works, and `doctor` names them.
 
 ## Environment variables
 

@@ -21,7 +21,9 @@ export function resolveSymbol(db: ScipDatabase, pattern: string): SymbolResoluti
     const exact = declarationsOf(db, 'symbol', [pattern.trim()]);
     const placed = exact.length > 0 ? exact : declaredAtLine(db, pattern);
     if (placed.length > 0) return resolutionOf(placed);
-    const equals = bestNamed(db, pattern);
+    const [, made] = /^new ([\w$.]+)\(.*\)$/.exec(pattern.trim()) ?? [];
+    const constructed = made ? bestNamed(db, `${made}.constructor`) : [];
+    const equals = constructed.length > 0 ? constructed : bestNamed(db, made ?? pattern);
     // What tests declare is mostly stand-ins, so `useState` means the library's.
     if (equals[0] && isTest(equals[0]) && usedLibrarySymbols(db, pattern).length > 0) return NOTHING;
     const first = equals
@@ -35,6 +37,14 @@ export function resolveSymbol(db: ScipDatabase, pattern: string): SymbolResoluti
 
 export const findFirstSymbolMatch = (db: ScipDatabase, pattern: string): SymbolMatch | null =>
   resolveSymbol(db, pattern).match;
+
+/** The first declaration of each of these symbols. Those of packages have none. */
+export const declarationsNamed = (db: ScipDatabase, symbols: readonly string[]): Map<string, SymbolMatch> =>
+  new Map(
+    declarationsOf(db, 'symbol', symbols)
+      .reverse()
+      .map((match) => [match.symbol, match]),
+  );
 
 /** The first declaration of each symbol. */
 export const symbolsById = (db: ScipDatabase, ids: readonly number[]): Map<number, SymbolMatch> =>
@@ -119,7 +129,9 @@ function parsePattern(pattern: string): NamePattern {
   const parts = trimmed
     .replace(/\([^()]*\)\.?$/, '')
     .split(/[\s/\\.:#`]+/)
-    .filter(Boolean);
+    .filter(Boolean)
+    // As in `Store.<get>size` and `Store.<constructor>()`.
+    .map((part) => part.replace(/^<[gs]et>/, '').replace(/^<(constructor)>$/, '$1'));
   return { name: parts.at(-1) ?? '', around: parts.slice(0, -1), callable: /\(\)\.?$/.test(trimmed) };
 }
 
@@ -194,7 +206,7 @@ function usedLibrarySymbols(db: ScipDatabase, text: string): LibrarySymbol[] {
 }
 
 /** The package people install, whose types may come from `@types`. */
-function packageOf(symbol: string): string {
+export function packageOf(symbol: string): string {
   const parsed = parseSymbol(symbol);
   const name = 'packageName' in parsed ? parsed.packageName : '';
   return name.replace(/^@types\/(?:([^_]+)__)?/, (_, scope?: string) => (scope ? `@${scope}/` : ''));

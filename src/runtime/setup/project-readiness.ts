@@ -40,7 +40,7 @@ export function describeIndexer({
 }: IndexerDependencyStatus): string {
   const state = runnable ? 'OK' : installed ? 'BROKEN' : 'MISSING';
   const installs = !isEngineLanguage(language) && getIndexerConfig(language).installMethods?.length;
-  const source = installs ? 'scip-query reindex --install-missing' : installUrl;
+  const source = installs ? 'scip-query setup --install-missing' : installUrl;
   const details = [resolvedBinary, note, !runnable && source && `install: ${source}`].filter(Boolean);
   return `${state} ${language}: ${binaryLabel}${details.length ? ` (${details.join('; ')})` : ''}`;
 }

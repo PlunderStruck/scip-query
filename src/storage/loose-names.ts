@@ -1,7 +1,7 @@
 import type { ScipDatabase } from './db.js';
 
 /** A line that uses a member of some value whose type nothing tells, as in `it.run()` where `it` can be anything. */
-export interface LooseUse {
+interface LooseUse {
   file: string;
   /** Zero-based. */
   line: number;

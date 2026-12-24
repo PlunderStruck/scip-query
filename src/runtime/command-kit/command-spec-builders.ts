@@ -5,17 +5,12 @@ const NUMBER_VALUE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u;
 
 export const collectValues = ((value: string, previous: string[]) => [...previous, value]) as CommandOptionParser;
 
-const integerFrom =
-  (least: number, expected: string): CommandOptionParser =>
-  (value) => {
-    const parsed = /^[+-]?\d+$/u.test(value) ? Number(value) : NaN;
-    if (!(Number.isSafeInteger(parsed) && parsed >= least))
-      throw new InvalidArgumentError(`Expected ${expected}, got "${value}".`);
-    return parsed;
-  };
-
-export const parseNonNegativeInteger = integerFrom(0, 'a non-negative integer');
-export const parsePositiveInteger = integerFrom(1, 'a positive integer');
+export const parsePositiveInteger: CommandOptionParser = (value) => {
+  const parsed = /^[+-]?\d+$/u.test(value) ? Number(value) : NaN;
+  if (!(Number.isSafeInteger(parsed) && parsed >= 1))
+    throw new InvalidArgumentError(`Expected a positive integer, got "${value}".`);
+  return parsed;
+};
 
 /** A share of a whole, such as 0.8. */
 export const parseShare: CommandOptionParser = (value) => {

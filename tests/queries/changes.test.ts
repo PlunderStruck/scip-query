@@ -1,13 +1,13 @@
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
-import { coChange } from '../../src/queries/cleanup/co-change.js';
-import { diffImpact } from '../../src/queries/impact/diff-impact.js';
+import { health } from '../../src/queries/health/health.js';
 import { review } from '../../src/queries/health/review.js';
+import { fileMap } from '../../src/queries/map/file-map.js';
 import type { ScipDatabase } from '../../src/storage/db.js';
 import { checkProgramsWith, type IndexedProgram } from '../support/check-programs.js';
 import { RUNS } from '../support/runs.js';
 import { withProject } from '../support/project.js';
-import type { Unit } from '../support/program.js';
+import { isInClass, type Unit } from '../support/program.js';
 
 type Edit = 'comment' | 'statement' | 'tangle';
 
@@ -53,8 +53,8 @@ const filesOf = (edits: ReadonlyMap<Unit, Edit>): string[] =>
   [...new Set([...edits.keys()].map(({ file }) => file))].sort();
 const placeOf = ({ file, name }: { file: string; name: string }): string => `${file} ${name.replace(/^.*\./, '')}`;
 
-test('review names every function whose code changed, and complains only about those that got worse', async () => {
-  await checkEdits((db, { imports }, edits) => {
+test('review names every function whose code changed and who uses it, and complains only about those that got worse', async () => {
+  await checkEdits((db, { imports, calls }, edits) => {
     const report = review(db);
     expect(report.files).toEqual(filesOf(edits));
     const changed = [...edits].filter(([, edit]) => edit !== 'comment').map(([unit]) => placeOf(unit));
@@ -70,55 +70,53 @@ test('review names every function whose code changed, and complains only about t
     expect([...report.blocking].sort()).toEqual(complex.map(({ id }) => id).sort());
 
     const touched = new Set(filesOf(edits));
-    const importers = imports
-      .filter(({ file, target }) => touched.has(target) && !touched.has(file))
-      .map(({ file }) => file);
-    expect(report.importers).toEqual([...new Set(importers)].sort());
+    const users = new Map<string, Set<string>>();
+    const use = (file: string, { name, kind }: Unit): unknown =>
+      touched.has(file) ||
+      (users.get(file) ?? users.set(file, new Set()).get(file)!).add(
+        isInClass({ kind }) ? `${name[0]!.toUpperCase()}${name.slice(1)}Box.${name}` : name,
+      );
+    const isChanged = (unit: Unit | null): unit is Unit =>
+      unit !== null && (edits.get(unit) ?? 'comment') !== 'comment';
+    for (const { to, file } of calls) if (isChanged(to)) use(file, to);
+    // What imports a class names none of its methods.
+    for (const { unit, file } of imports) if (isChanged(unit) && !isInClass(unit)) use(file, unit);
+    // A function `render()` and a constant `render` are two rows with one name.
+    const names = (uses: readonly string[]): string[] =>
+      [...new Set(uses.map((name) => name.replace('()', '')))].sort();
+    expect(report.affected.map(({ file, uses }) => [file, names(uses)])).toEqual(
+      [...users]
+        .map(([file, uses]) => [file, [...uses].sort()] as const)
+        .sort(([one], [other]) => (one < other ? -1 : 1)),
+    );
+    expect(report.affected.flatMap(({ mayUse }) => mayUse)).toEqual([]);
   });
 });
 
-test('diff-impact names every edited declaration and every other file that uses one', async () => {
-  await checkEdits((db, { calls, imports, unitOf }, edits) => {
-    const impact = diffImpact(db);
-    const touched = new Set(filesOf(edits));
-    expect([...impact.changedFiles].sort()).toEqual([...touched].sort());
-    const found = impact.changedSymbols.flatMap(({ symbol }) => unitOf(symbol)?.selector ?? []);
-    expect(found.sort()).toEqual([...edits.keys()].map(({ selector }) => selector).sort());
-    expect(impact.outsideSymbols).toEqual([]);
-
-    const users = [
-      ...calls.filter(({ to }) => edits.has(to)).map(({ file }) => file),
-      ...imports.filter(({ unit }) => unit && edits.has(unit)).map(({ file }) => file),
-    ].filter((file) => !touched.has(file));
-    expect(impact.affectedConsumers.map(({ file }) => file).sort()).toEqual([...new Set(users)].sort());
-  });
-});
-
-test('co-change lists the files that commits keep changing together', async () => {
+test('files that commits keep changing together are named, unless the code connects them', async () => {
   const FILES = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'];
   await fc.assert(
     fc.asyncProperty(
-      fc.array(fc.uniqueArray(fc.constantFrom(...FILES), { minLength: 1 }), { minLength: 4, maxLength: 12 }),
-      async (edits) => {
+      fc.array(fc.uniqueArray(fc.constantFrom(...FILES), { minLength: 1 }), { minLength: 20, maxLength: 26 }),
+      fc.boolean(),
+      async (edits, isConnected) => {
+        const textOf = (file: string, value: number): string =>
+          (isConnected && file === 'src/a.ts' ? "import './b';\n" : '') + `export const value = ${value};\n`;
         // The first commit also holds package.json and tsconfig.json.
         const commits = [[...FILES, 'package.json', 'tsconfig.json'], ...edits];
         const together = (one: string, other: string): string[][] =>
           commits.filter((commit) => commit.includes(one) && commit.includes(other));
         const changes = (file: string): number => commits.filter((commit) => commit.includes(file)).length;
         await withProject(
-          Object.fromEntries(FILES.map((file) => [file, 'export const value = 0;\n'])),
+          Object.fromEntries(FILES.map((file) => [file, textOf(file, 0)])),
           (db) => {
             for (const file of FILES) {
-              const partners = FILES.filter((other) => other !== file && together(file, other).length > 1);
-              const found = coChange(db, file);
-              expect(found.commits).toBe(changes(file));
-              const first = coChange(db, file, { limit: 1 });
-              expect([first.pairs, first.omitted]).toEqual([
-                found.pairs.slice(0, 1),
-                Math.max(0, found.pairs.length - 1),
-              ]);
-              expect(found.pairs.map((pair) => [...pair.files, pair.together].join(' ')).sort()).toEqual(
-                partners.map((other) => [...[file, other].sort(), together(file, other).length].join(' ')).sort(),
+              const { history } = fileMap(db, file);
+              expect([history!.changes, history!.fixChanges]).toEqual([changes(file), 0]);
+              expect(history!.partners.map((one) => `${one.file} ${one.together}`).sort()).toEqual(
+                FILES.filter((other) => other !== file && together(file, other).length > 1).map(
+                  (other) => `${other} ${together(file, other).length}`,
+                ),
               );
             }
             const wanted = FILES.flatMap((one, at) =>
@@ -126,19 +124,22 @@ test('co-change lists the files that commits keep changing together', async () =
                 const shared = together(one, other);
                 const weight = shared.reduce((sum, commit) => sum + 1 / (commit.length - 1), 0);
                 const isMost = shared.length >= 0.6 * Math.min(changes(one), changes(other));
-                return shared.length >= 4 && weight >= 1 && isMost ? [`${one} ${other}`] : [];
+                const isKnown = isConnected && `${one} ${other}` === 'src/a.ts src/b.ts';
+                return shared.length >= 4 && weight >= 1 && isMost && !isKnown
+                  ? [`${one} ${other} ${shared.length}`]
+                  : [];
               }),
             );
-            expect(
-              coChange(db)
-                .pairs.map(({ files }) => files.join(' '))
-                .sort(),
-            ).toEqual(wanted);
+            const report = health(db);
+            expect(report.commits).toBe(commits.length);
+            expect(report.hiddenCouplings.map((pair) => [...pair.files, pair.together].join(' ')).sort()).toEqual(
+              wanted,
+            );
           },
           (project) => {
             project.commitAll();
             edits.forEach((commit, at) => {
-              project.write(Object.fromEntries(commit.map((file) => [file, `export const value = ${at + 1};\n`])));
+              project.write(Object.fromEntries(commit.map((file) => [file, textOf(file, at + 1)])));
               project.git('commit', '-qam', `change ${at}`);
             });
           },

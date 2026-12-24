@@ -69,6 +69,19 @@ const FUNCTIONS: str = "CREATE TABLE functions (
   sketch BLOB,
   FOREIGN KEY (document_id) REFERENCES documents(id)
 )"
+/// Calls that hand something on under a text, such as `router.post('/pay', …)`, or at the top level of a file.
+const KEYED_CALLS: str = "CREATE TABLE keyed_calls (
+  id INTEGER PRIMARY KEY,
+  document_id INTEGER NOT NULL,
+  start_line INTEGER NOT NULL,
+  start_char INTEGER NOT NULL,
+  end_line INTEGER NOT NULL,
+  end_char INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  key TEXT,
+  hands INTEGER NOT NULL,
+  FOREIGN KEY (document_id) REFERENCES documents(id)
+)"
 const IMPORTS_TABLE: str = "CREATE TABLE imports (
   id INTEGER PRIMARY KEY,
   document_id INTEGER NOT NULL,
@@ -101,6 +114,7 @@ struct Part {
     mentions: store.Branch
     bodies: Vec<(u64, u32)>
     functions: Vec<(u64, u32)>
+    keyed: Vec<(u64, u32)>
     imports: Vec<(u64, u32)>
     spans: store.Branch
     /// `symbol, role, chunk` of each mention and `symbol, body`, sorted.
@@ -116,11 +130,11 @@ struct Part {
 struct Slice { symbols: Vec<(u64, u32)>, names: store.Branch, called: Vec<Called>, mentions: store.Branch, spare: Vec<u32>, failed: bool }
 
 /// What went into a database.
-pub struct Saved { documents: u64, symbols: u64, names: u64, chunks: u64, mentions: u64, bodies: u64, functions: u64, imports: u64, overrides: u64, pages: u64, failed: bool }
+pub struct Saved { documents: u64, symbols: u64, names: u64, chunks: u64, mentions: u64, bodies: u64, functions: u64, keyed: u64, imports: u64, overrides: u64, pages: u64, failed: bool }
 
 /// Documents from `from` up to `to`, and the ids their first rows get.
 @derive(Copy)
-struct Run { from: u64, to: u64, chunk: u64, body: u64, function: u64, import_: u64, last: bool }
+struct Run { from: u64, to: u64, chunk: u64, body: u64, function: u64, keyed: u64, import_: u64, last: bool }
 
 /// Hash of everything the index says about a file.
 pub fn Doc.hash(d: Doc, p: project.Program, names: Names) -> u64 {
@@ -161,11 +175,12 @@ pub fn save(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, 
     let made = std.tasks.par_map(slices) { s => slice(p, names, parts, disk, s, symbols) }
 
     let w = store.Pages.new()
-    let saved = Saved { documents: docs.len(), symbols, names: 0, chunks: 0, mentions: 0, bodies: 0, functions: 0, imports: 0, overrides: 0, pages: 0, failed: false }
+    let saved = Saved { documents: docs.len(), symbols, names: 0, chunks: 0, mentions: 0, bodies: 0, functions: 0, keyed: 0, imports: 0, overrides: 0, pages: 0, failed: false }
     let documents: Vec<(u64, u32)> = []
     let chunks: Vec<(u64, u32)> = []
     let bodies: Vec<(u64, u32)> = []
     let functions: Vec<(u64, u32)> = []
+    let keyed: Vec<(u64, u32)> = []
     let imported: Vec<(u64, u32)> = []
     let by_target: Vec<u64> = []
     let lines: Vec<store.Branch> = []
@@ -178,6 +193,7 @@ pub fn save(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, 
         for e in x.chunks { chunks.push(e) }
         for e in x.bodies { bodies.push(e) }
         for e in x.functions { functions.push(e) }
+        for e in x.keyed { keyed.push(e) }
         for e in x.imports { imported.push(e) }
         by_target.append_copy(x.by_target)
         saved.mentions += x.by_symbol.len()
@@ -201,7 +217,7 @@ pub fn save(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, 
         called.push(move x.called)
         users.push(move x.mentions)
     }
-    for d in docs { saved.chunks += d.chunks.len(); saved.bodies += d.bodies.len(); saved.functions += d.functions.len(); saved.imports += d.imports.len() }
+    for d in docs { saved.chunks += d.chunks.len(); saved.bodies += d.bodies.len(); saved.functions += d.functions.len(); saved.keyed += d.keyed.len(); saved.imports += d.imports.len() }
 
     let schema: Vec<(str, str, str, u32, str)> = []
     let documents_root = store.table_root(mut w, disk, documents)
@@ -231,11 +247,13 @@ pub fn save(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, 
     let functions_root = store.table_root(mut w, disk, functions)
     schema.push(("table", "functions", "functions", functions_root, FUNCTIONS.clone()))
     let functions_by_document: Vec<u64> = []
+    let keyed_by_document: Vec<u64> = []
     let imports_by_document: Vec<u64> = []
     let probed: Vec<u64> = []
     let modules: Vec<u64> = []
     for i in 0..docs.len() {
         for _k in 0..docs[i].functions.len() { functions_by_document.push((i + 1) << 32 | (functions_by_document.len() + 1)) }
+        for _k in 0..docs[i].keyed.len() { keyed_by_document.push((i + 1) << 32 | (keyed_by_document.len() + 1)) }
         for m in docs[i].imports {
             imports_by_document.push((i + 1) << 32 | (imports_by_document.len() + 1))
             if m.probed.len() != 0 { probed.push((i + 1) << 32 | imports_by_document.len()) }
@@ -243,6 +261,9 @@ pub fn save(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, 
         modules.push(names.of(docs[i].unit, 0).to_u64() << 32 | (i + 1))
     }
     schema.push(("index", "idx_functions_document", "functions", pair_index(functions_by_document, mut w, disk), "CREATE INDEX idx_functions_document ON functions(document_id)"))
+    let keyed_root = store.table_root(mut w, disk, keyed)
+    schema.push(("table", "keyed_calls", "keyed_calls", keyed_root, KEYED_CALLS.clone()))
+    schema.push(("index", "idx_keyed_calls_document", "keyed_calls", pair_index(keyed_by_document, mut w, disk), "CREATE INDEX idx_keyed_calls_document ON keyed_calls(document_id)"))
     let imports_root = store.table_root(mut w, disk, imported)
     schema.push(("table", "imports", "imports", imports_root, IMPORTS_TABLE.clone()))
     schema.push(("index", "idx_imports_document", "imports", pair_index(imports_by_document, mut w, disk), "CREATE INDEX idx_imports_document ON imports(document_id)"))
@@ -281,7 +302,7 @@ fn divide(docs: Vec<Doc>, parts: u64) -> Vec<Run> {
     for d in docs { total += d.spots.len() }
     let count = std.num.min(parts, docs.len() / 4 + 1)
     let out: Vec<Run> = []
-    let r = Run { from: 0, to: 0, chunk: 1, body: 1, function: 1, import_: 1, last: false }
+    let r = Run { from: 0, to: 0, chunk: 1, body: 1, function: 1, keyed: 1, import_: 1, last: false }
     let next = r
     let seen: u64 = 0
     for i in 0..docs.len() {
@@ -289,6 +310,7 @@ fn divide(docs: Vec<Doc>, parts: u64) -> Vec<Run> {
         next.chunk += docs[i].chunks.len()
         next.body += docs[i].bodies.len()
         next.function += docs[i].functions.len()
+        next.keyed += docs[i].keyed.len()
         next.import_ += docs[i].imports.len()
         if seen * count >= total * (out.len() + 1) && i + 1 - r.from >= 2 && docs.len() - i > 2 {
             r.to = i + 1
@@ -310,9 +332,11 @@ fn fill(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, disk
     let chunks = store.Rows.new()
     let bodies = store.Rows.new()
     let functions = store.Rows.new()
+    let keyed = store.Rows.new()
     let imported = store.Rows.new()
     let by_target: Vec<u64> = []
     let function = r.function
+    let keyed_id = r.keyed
     let import_ = r.import_
     let lines = store.Keys.new()
     let mentions = store.Keys.new()
@@ -427,6 +451,23 @@ fn fill(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, disk
             functions.add(mut w, disk, function, out)
             function += 1
         }
+        for k in d.keyed {
+            let a = d.lines.at(u.src, k.lo)
+            let z = d.lines.at(u.src, k.hi)
+            row.clear()
+            row.none()
+            row.int(id)
+            row.int(a.line.to_u64())
+            row.int(a.column.to_u64())
+            row.int(z.line.to_u64())
+            row.int(z.column.to_u64())
+            row.text(k.name)
+            if k.key.len() == 0 { row.none() } else { row.text(k.key) }
+            row.int(k.hands.to_u64())
+            row.into(mut out)
+            keyed.add(mut w, disk, keyed_id, out)
+            keyed_id += 1
+        }
         for m in d.imports {
             let target = if m.target == NO_UNIT { 0 } else { names.of(m.target, 0).to_u64() }
             row.clear()
@@ -449,7 +490,7 @@ fn fill(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, disk
     let open = !r.last
     Part {
         documents: documents.finish(mut w, disk), chunks: chunks.finish(mut w, disk), bodies: bodies.finish(mut w, disk),
-        functions: functions.finish(mut w, disk), imports: imported.finish(mut w, disk),
+        functions: functions.finish(mut w, disk), keyed: keyed.finish(mut w, disk), imports: imported.finish(mut w, disk),
         lines: lines.finish(mut w, disk, open), mentions: mentions.finish(mut w, disk, open), spans: spans.finish(mut w, disk, open),
         by_symbol, bodies_by_symbol, by_target, spare: w.drain(disk), failed: w.failed,
     }
@@ -671,6 +712,7 @@ fn statistics(s: Saved, mut w: store.Pages, disk: store.Disk) -> u32 needs { std
         ("mentions", "mentions", "${s.mentions} ${s.mentions / chunks + 1} 1 1"),
         ("mentions", "idx_mentions_symbol_id_role", "${s.mentions} ${s.mentions / symbols + 1} ${s.mentions / symbols + 1}"),
         ("functions", "idx_functions_document", "${s.functions} ${s.functions / docs + 1}"),
+        ("keyed_calls", "idx_keyed_calls_document", "${s.keyed} ${s.keyed / docs + 1}"),
         ("imports", "idx_imports_document", "${s.imports} ${s.imports / docs + 1}"),
         ("imports", "idx_imports_target", "${s.imports} ${s.imports / docs + 1}"),
         ("documents", "idx_documents_symbol", "$docs 1"),

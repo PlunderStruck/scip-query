@@ -1,95 +1,54 @@
 import { SUPPRESSION_REASON_CODES } from '../../domain/config-types.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
-import { collectValues, option, parsePositiveInteger, withJsonOptions } from '../command-kit/command-spec-builders.js';
+import { collectValues, option, withJsonOptions } from '../command-kit/command-spec-builders.js';
 import { cleanupCommandDescriptors } from '../query-commands/cleanup.js';
-import { contextCommandDescriptor } from '../query-commands/context.js';
-import { directNavigationCommandDescriptors } from '../query-commands/direct-navigation.js';
+import { codeCommandDescriptor } from '../query-commands/code.js';
+import { refsCommandDescriptor } from '../query-commands/refs.js';
 import { architectureCommandDescriptor } from '../query-commands/architecture.js';
-import { callGraphCommandDescriptor, cyclesCommandDescriptor } from '../query-commands/graph.js';
+import { traceCommandDescriptor } from '../query-commands/trace.js';
 import { healthCommandDescriptor, reviewCommandDescriptor } from '../query-commands/health.js';
-import { impactCommandDescriptors } from '../query-commands/impact.js';
-import { dependencyCommandDescriptors } from '../query-commands/navigation.js';
 import { similarCommandDescriptor } from '../query-commands/similar.js';
-import { systemCommandDescriptor } from '../query-commands/system.js';
+import { mapCommandDescriptor } from '../query-commands/map.js';
 import * as handlers from './command-handlers.js';
 
 /** Every command, in the order the help lists them. */
 export const commandDescriptors: readonly CommandDescriptor[] = [
-  systemCommandDescriptor,
-  ...directNavigationCommandDescriptors,
-  callGraphCommandDescriptor,
-  ...dependencyCommandDescriptors,
+  mapCommandDescriptor,
+  traceCommandDescriptor,
+  refsCommandDescriptor,
+  codeCommandDescriptor,
 
-  contextCommandDescriptor,
-  ...impactCommandDescriptors,
   reviewCommandDescriptor,
 
   healthCommandDescriptor,
   similarCommandDescriptor,
   ...cleanupCommandDescriptors,
-  cyclesCommandDescriptor,
   architectureCommandDescriptor,
 
   {
     id: 'setup',
     command: 'setup',
     group: 'Index and setup',
-    description: 'Everything at once: a skill for agents, project instructions, an index, and what is still missing',
+    description: 'Tell the agents of this project about scip-query, build the index, and say what is missing',
     options: withJsonOptions([
-      option('--guided', 'Ask what to do, which it also does in a terminal without --yes'),
-      option('--yes', 'Do what is recommended without asking'),
-      option('--no-skills', 'Leave the skill out, which belongs to the user and not to the project'),
-      option('--install-missing', 'Also install missing indexers, at reviewed versions'),
+      option('--yes', 'Do what is recommended without asking, which it also does outside a terminal'),
+      option('--install-missing', 'Also install missing indexers of other languages, at reviewed versions'),
+      option('--global', 'Instead install a skill, which tells your agents about it in every project'),
     ]),
-    examples: ['scip-query setup', 'scip-query setup --yes --install-missing'],
+    examples: ['scip-query setup', 'scip-query setup --yes', 'scip-query setup --global'],
     handler: handlers.handleSetup,
-  },
-  {
-    id: 'reindex',
-    command: 'reindex',
-    group: 'Index and setup',
-    description: 'Update the index now; every query also does this itself',
-    options: withJsonOptions([
-      option('-l, --language <lang>', 'Index only this language; can be repeated', collectValues, []),
-      option('--force', 'Rebuild everything instead of updating what changed'),
-      option('--allow-partial', 'Also write the index when a language fails'),
-      option('--trust-project-tools', 'Allow indexers installed inside this project'),
-      option('--install-missing', 'Install missing indexers, at reviewed versions'),
-      option('--indexer-concurrency <n>', 'Languages to index at the same time', parsePositiveInteger),
-    ]),
-    examples: ['scip-query reindex', 'scip-query reindex --force'],
-    handler: handlers.handleReindex,
-  },
-  {
-    id: 'status',
-    command: 'status',
-    group: 'Index and setup',
-    description: 'Whether the index is up to date, when it was updated, and what it leaves out',
-    options: withJsonOptions(),
-    handler: handlers.handleStatus,
   },
   {
     id: 'doctor',
     command: 'doctor',
     group: 'Index and setup',
-    description: 'What is wrong with the configuration, the indexers or the index',
-    options: withJsonOptions(),
+    description: 'What the index covers and leaves out, and what is wrong with it, the configuration or the indexers',
+    options: withJsonOptions([
+      option('--rebuild', 'First build the index anew; every query updates it by itself'),
+      option('--trust-project-tools', 'Rebuild, and allow indexers installed inside this project'),
+    ]),
+    examples: ['scip-query doctor', 'scip-query doctor --rebuild'],
     handler: handlers.handleDoctor,
-  },
-  {
-    id: 'init',
-    command: 'init',
-    group: 'Index and setup',
-    description: 'Create a .scipquery.json for this project',
-    handler: handlers.handleInit,
-  },
-  {
-    id: 'config-validate',
-    command: 'config-validate',
-    group: 'Index and setup',
-    description: 'Check .scipquery.json and the recorded suppressions',
-    options: withJsonOptions(),
-    handler: handlers.handleConfigValidate,
   },
   {
     id: 'suppress',
@@ -113,20 +72,6 @@ export const commandDescriptors: readonly CommandDescriptor[] = [
       'scip-query suppress complexity:src/parse.ts:parse --reason "One branch per token; splitting it hides the grammar"',
     ],
     handler: handlers.handleSuppress,
-  },
-  {
-    id: 'setup-agent',
-    command: 'setup-agent',
-    group: 'Index and setup',
-    description: 'Write how to use scip-query into AGENTS.md and CLAUDE.md',
-    handler: handlers.handleSetupAgent,
-  },
-  {
-    id: 'install-skills',
-    command: 'install-skills',
-    group: 'Index and setup',
-    description: 'Install the skill for Claude Code, Codex and other agents',
-    handler: handlers.handleInstallSkills,
   },
   {
     id: 'uninstall',

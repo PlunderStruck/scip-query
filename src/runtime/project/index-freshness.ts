@@ -29,7 +29,7 @@ export async function getIndexFreshness(
       state: 'missing',
       checkedAt,
       reason: 'There is no index yet, or another version of scip-query wrote it.',
-      remedy: 'The next query builds it. To build it now, run: scip-query reindex',
+      remedy: 'The next query builds it.',
     };
   const { record } = published;
   const backlog = await indexBacklog(projectRoot, published, indexSettings(configuredIndexSelection(config)));
@@ -41,7 +41,7 @@ export async function getIndexFreshness(
     state: outdated ? 'stale' : 'fresh',
     checkedAt,
     reason: outdated ?? 'The index matches the current files.',
-    ...(outdated && { remedy: 'The next query updates it. To update it now, run: scip-query reindex' }),
+    ...(outdated && { remedy: 'The next query updates it.' }),
     updatedAt: record.updatedAt,
     lastRefresh: record.lastRefresh,
     ...(incomplete.length && { incomplete }),

@@ -20,7 +20,7 @@ interface Word {
 }
 
 /** Commands that write to the project or to the home folder, or install something. */
-const WRITERS = new Set(['setup', 'setup-agent', 'init', 'install-skills', 'uninstall', 'suppress', 'reindex']);
+const WRITERS = new Set(['setup', 'uninstall', 'suppress']);
 
 export const readers = commandDescriptors.filter(({ id, group }) => group !== undefined && !WRITERS.has(id));
 

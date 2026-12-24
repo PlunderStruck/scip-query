@@ -6,7 +6,7 @@ Every command, as `scip-query <command> --help` shows it.
 [What to ask when](AGENT_GUIDE.md) says which one answers which question, and
 [JSON output](CLI_JSON_OUTPUT.md) what the JSON looks like.
 
-Every command but `init`, `setup-agent` and `install-skills` also takes:
+Every command also takes:
 
 | Option                 | What it does                                           |
 | ---------------------- | ------------------------------------------------------ |
@@ -16,35 +16,38 @@ Every command but `init`, `setup-agent` and `install-skills` also takes:
 
 ## Find your way
 
-### `system [folder]`
+### `map [target]`
 
-The parts of a project or folder, and which part depends on which.
+The parts of the project or a folder and how they connect, or what a file declares and who uses it.
 
-| Option   | What it does                                              |
-| -------- | --------------------------------------------------------- |
-| `--full` | Print every part and dependency, not the 40 and 5 largest |
+| Option   | What it does                                                |
+| -------- | ----------------------------------------------------------- |
+| `--full` | Print everything, not the largest parts and the first files |
 
 ```bash
-scip-query system
-scip-query system src/queries
+scip-query map
+scip-query map src/queries
+scip-query map src/service.ts
 ```
 
-### `outline <file>`
+### `trace <target> [to]`
 
-What a file declares, nested as in the file, with line ranges.
+What leads to some code and what it sets off, step by step across files, or the way from it to another.
 
-| Option         | What it does                                              |
-| -------------- | --------------------------------------------------------- |
-| `--signatures` | Also the start of each signature                          |
-| `--full`       | Print every declaration, also in files with more than 200 |
+| Option        | What it does                                                                             |
+| ------------- | ---------------------------------------------------------------------------------------- |
+| `--depth <n>` | Steps to follow each way (default: as many as fit)                                       |
+| `--full`      | Follow every call, not the nearest 40 each way, also into helpers the whole project uses |
 
 ```bash
-scip-query outline src/service.ts
+scip-query trace parseConfig
+scip-query trace '/api/pay'
+scip-query trace src/routes/pay.ts chargeCard
 ```
 
 ### `refs <symbol>`
 
-Every line that uses a symbol, and how.
+Every line that uses a symbol, with its code when there are at most 40.
 
 | Option   | What it does                        |
 | -------- | ----------------------------------- |
@@ -56,120 +59,20 @@ scip-query refs src/config.ts:42
 scip-query refs react/useEffect
 ```
 
-### `code <selectors...>`
+### `code <what...>`
 
-The source of symbols, line ranges, or what files export.
+The source of functions, types and other declarations by their names, or of lines.
 
-| Option                      | What it does                                                                    |
-| --------------------------- | ------------------------------------------------------------------------------- |
-| `-C, --context <n>`         | Lines to add above and below (default 0)                                        |
-| `--bindings`                | Also constants the source uses and does not show                                |
-| `--local-calls`             | For a line range, also the functions of the same file that it calls             |
-| `--members <exported\|all>` | For a file, what it exports and needs for that, or all of it (default exported) |
-| `--full`                    | Print symbols and files whole, also beyond 400 lines                            |
+| Option   | What it does                                  |
+| -------- | --------------------------------------------- |
+| `--full` | Print everything whole, also beyond 400 lines |
 
 ```bash
-scip-query code parseRequest handleRequest
-scip-query code src/api.ts src/web.ts:10-40
-```
-
-### `call-graph <symbol>`
-
-What calls a function and what it calls, with the line of each call.
-
-| Option   | What it does                      |
-| -------- | --------------------------------- |
-| `--full` | Print every row, not the first 60 |
-
-```bash
-scip-query call-graph parseConfig
-```
-
-### `deps <file>`
-
-The files of the project that a file depends on.
-
-| Option   | What it does                       |
-| -------- | ---------------------------------- |
-| `--full` | Print every file, not the first 60 |
-
-```bash
-scip-query deps src/api.ts
-```
-
-### `rdeps <file>`
-
-The files of the project that depend on a file.
-
-| Option   | What it does                       |
-| -------- | ---------------------------------- |
-| `--full` | Print every file, not the first 60 |
-
-```bash
-scip-query rdeps src/api.ts
+scip-query code parseRequest Store.load
+scip-query code '/api/pay' src/web.ts:10-40
 ```
 
 ## Before and after a change
-
-### `context <target>`
-
-What to know before changing a symbol, file or folder: its source, who uses it and what it uses.
-
-| Option               | What it does                                       |
-| -------------------- | -------------------------------------------------- |
-| `--impact-depth <n>` | How many steps of indirect users to follow         |
-| `-s, --scope <path>` | Only indirect users in files at or below this path |
-| `--full`             | Print every row and all of the source              |
-
-```bash
-scip-query context parseSymbol
-scip-query context src/service.ts
-scip-query context src/queries
-```
-
-### `affected <symbol>`
-
-Everything that could notice a change to a symbol: its users, their users, and so on.
-
-| Option               | What it does                                     |
-| -------------------- | ------------------------------------------------ |
-| `--max-depth <n>`    | How many steps to follow (default 5)             |
-| `--full`             | Follow every step, and print every file and name |
-| `-s, --scope <path>` | Only files at or below this path                 |
-
-```bash
-scip-query affected parseConfig
-scip-query affected parseConfig --scope src/api
-```
-
-### `diff-impact`
-
-The symbols the current changes touch, and the files that use them.
-
-| Option         | What it does                                           |
-| -------------- | ------------------------------------------------------ |
-| `--base <ref>` | Commit to compare the working tree with (default HEAD) |
-| `--full`       | Print every file and name, not the first 60 files      |
-
-```bash
-scip-query diff-impact
-scip-query diff-impact --base main
-```
-
-### `co-change [file]`
-
-Files that commits keep changing together although nothing in the code connects them.
-
-| Option               | What it does                                                          |
-| -------------------- | --------------------------------------------------------------------- |
-| `--min-together <n>` | Commits that must have changed both files (default 4, for one file 2) |
-| `-n, --limit <n>`    | Pairs to report (default 20)                                          |
-| `--all`              | Also pairs that a dependency already connects                         |
-
-```bash
-scip-query co-change
-scip-query co-change src/runtime/config.ts
-```
 
 ### `review`
 
@@ -195,7 +98,7 @@ scip-query review --base main
 
 ### `health`
 
-Broken imports, import circles, architecture violations, complex functions and repeated code.
+Where the project is a mess and what to fix first: complex files, import circles, repeated code, broken rules.
 
 | Option                | What it does                                                                        |
 | --------------------- | ----------------------------------------------------------------------------------- |
@@ -246,20 +149,6 @@ scip-query dead
 scip-query dead src/legacy --patch | git apply
 ```
 
-### `cycles`
-
-Files that import each other in a circle, with the shortest way around and its import lines.
-
-| Option               | What it does                                                            |
-| -------------------- | ----------------------------------------------------------------------- |
-| `-s, --scope <path>` | Only circles with a file at or below this path                          |
-| `--include-tests`    | Also circles with tests, fixtures and benchmarks                        |
-| `--full`             | Also circles that do nothing while modules load, and every file of each |
-
-```bash
-scip-query cycles
-```
-
 ### `architecture`
 
 Whether the project keeps the boundaries and dependency rules in its .scipquery.json.
@@ -277,53 +166,33 @@ scip-query architecture
 
 ### `setup`
 
-Everything at once: a skill for agents, project instructions, an index, and what is still missing.
+Tell the agents of this project about scip-query, build the index, and say what is missing.
 
-| Option              | What it does                                                          |
-| ------------------- | --------------------------------------------------------------------- |
-| `--guided`          | Ask what to do, which it also does in a terminal without --yes        |
-| `--yes`             | Do what is recommended without asking                                 |
-| `--no-skills`       | Leave the skill out, which belongs to the user and not to the project |
-| `--install-missing` | Also install missing indexers, at reviewed versions                   |
+| Option              | What it does                                                                 |
+| ------------------- | ---------------------------------------------------------------------------- |
+| `--yes`             | Do what is recommended without asking, which it also does outside a terminal |
+| `--install-missing` | Also install missing indexers of other languages, at reviewed versions       |
+| `--global`          | Instead install a skill, which tells your agents about it in every project   |
 
 ```bash
 scip-query setup
-scip-query setup --yes --install-missing
+scip-query setup --yes
+scip-query setup --global
 ```
-
-### `reindex`
-
-Update the index now; every query also does this itself.
-
-| Option                      | What it does                                        |
-| --------------------------- | --------------------------------------------------- |
-| `-l, --language <lang>`     | Index only this language; can be repeated           |
-| `--force`                   | Rebuild everything instead of updating what changed |
-| `--allow-partial`           | Also write the index when a language fails          |
-| `--trust-project-tools`     | Allow indexers installed inside this project        |
-| `--install-missing`         | Install missing indexers, at reviewed versions      |
-| `--indexer-concurrency <n>` | Languages to index at the same time                 |
-
-```bash
-scip-query reindex
-scip-query reindex --force
-```
-
-### `status`
-
-Whether the index is up to date, when it was updated, and what it leaves out.
 
 ### `doctor`
 
-What is wrong with the configuration, the indexers or the index.
+What the index covers and leaves out, and what is wrong with it, the configuration or the indexers.
 
-### `init`
+| Option                  | What it does                                                 |
+| ----------------------- | ------------------------------------------------------------ |
+| `--rebuild`             | First build the index anew; every query updates it by itself |
+| `--trust-project-tools` | Rebuild, and allow indexers installed inside this project    |
 
-Create a .scipquery.json for this project.
-
-### `config-validate`
-
-Check .scipquery.json and the recorded suppressions.
+```bash
+scip-query doctor
+scip-query doctor --rebuild
+```
 
 ### `suppress <id>`
 
@@ -341,14 +210,6 @@ Accept a finding of health or review, with a reason, in .scipquery/suppressions.
 ```bash
 scip-query suppress complexity:src/parse.ts:parse --reason "One branch per token; splitting it hides the grammar"
 ```
-
-### `setup-agent`
-
-Write how to use scip-query into AGENTS.md and CLAUDE.md.
-
-### `install-skills`
-
-Install the skill for Claude Code, Codex and other agents.
 
 ### `uninstall`
 

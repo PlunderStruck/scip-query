@@ -34,7 +34,7 @@ export function resolveCliProjectContext(projectRoot = resolveProjectRoot()): Cl
 
 export function openProjectDb(projectRoot: string): ScipDatabase {
   const { config, paths } = resolveCliProjectContext(projectRoot);
-  if (!existsSync(paths.dbPath)) throw new Error('There is no index yet. Run: scip-query reindex');
+  if (!existsSync(paths.dbPath)) throw new Error('There is no index yet. Run: scip-query doctor --rebuild');
   const dbConfig: ScipQueryConfig = {
     dbPath: paths.dbPath,
     projectRoot,

@@ -6,8 +6,8 @@
 </h1>
 
 <p align="center">
-  <strong>Tells AI agents how your TypeScript and JavaScript fits together.</strong><br>
-  Who uses this, what breaks if I change it, does it exist already, can it go?
+  <strong>Shows AI agents how your TypeScript and JavaScript fits together, and where it is a mess.</strong><br>
+  What is here, what sets this off, what breaks if I change it, what can go?
 </p>
 
 <p align="center">
@@ -16,34 +16,35 @@
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/npm/l/scip-query.svg"></a>
 </p>
 
-An agent that searches for `parse(` finds every `parse` in the project, and none of the places that call it by another name. `scip-query` resolves names and types as the TypeScript compiler does. One command gives the agent the code, everyone who uses it, and what it uses itself:
+A text search gives an agent names. How they are connected it has to find out by opening one file after another. `scip-query` resolves names and types as the TypeScript compiler does, and prints the connections, from one end of a system to the other:
 
 ```console
-$ scip-query context queueJob
+$ scip-query trace queueJob
 
 queueJob()  packages/runtime-core/src/scheduler.ts:115-133
 115  export function queueJob(job: SchedulerJob): void {
-116    if (!(job.flags! & SchedulerJobFlags.QUEUED)) {
-117      const jobId = getId(job)
      …
 
-Used by 6 in 6 files
-  packages/runtime-core/src/
-    apiWatch.ts:236 doWatch()  queueJob(job)
-    componentPublicInstance.ts:421 publicPropertiesMap  queueJob(i.update)
-    hmr.ts:177 reload()  queueJob(update)
-    renderer.ts:1654 baseCreateRenderer()  effect.scheduler = () => queueJob(job)
-  packages/runtime-core/src/components/BaseTransition.ts:240 BaseTransitionImpl  queueJob(job)
-  packages/runtime-core/__tests__/scheduler.spec.ts:41  queueJob(job1)
+What leads to it, besides 90 uses in tests
+  doWatch()  packages/runtime-core/src/apiWatch.ts:149
+    watchEffect()  :59
+    watchSyncEffect()  :79
+      useModel()  packages/runtime-core/src/helpers/useModel.ts:20
+    watch()  :134
+      createWatcher()  packages/runtime-core/src/componentOptions.ts:849
+     …
 
-Calls, first at line
-  packages/runtime-core/src/scheduler.ts  getId 117, findInsertionIndex() 126, queueFlush() 131
-
-Used through those by 110 more symbols in 34 files (scip-query affected queueJob)
-  packages/runtime-core/src/: apiWatch.ts, component.ts, componentPublicInstance.ts, hmr.ts, …
+What it sets off, in the order of the code
+  findInsertionIndex()  :89
+  queueFlush()  :135
+    flushJobs() (passed on)  :294
+      checkRecursiveUpdates()  :350
+      callWithErrorHandling()  packages/runtime-core/src/errorHandling.ts:70
+      flushPostFlushCbs()  :207
+     …
 ```
 
-That took 75 ms in the repository of Vue.
+That took 0.1 seconds in the repository of Vue, and no file had to be opened.
 
 ## Install
 
@@ -55,27 +56,31 @@ cd your-project
 scip-query setup
 ```
 
-`setup` builds the index, installs a [skill](docs/SETUP.md) for Claude Code, Codex and other agents, and writes a short note into `AGENTS.md` that says when to use which command. From then on the agent knows what to do. `scip-query uninstall` takes it all out again.
+`setup` builds the index and writes a short note into `AGENTS.md` that says when to use which command. From then on the agents in this project know what to do. `scip-query uninstall` takes it out again.
 
 There is nothing to configure and nothing to keep running. Every command first brings the index up to date with the files as they are.
 
 ## What it answers
 
-| Question                                             | Command                                |
-| ---------------------------------------------------- | -------------------------------------- |
-| What do I need to know before I change this?         | `scip-query context chargeCard`        |
-| Who uses it, and how?                                | `scip-query refs chargeCard`           |
-| Who notices in the end, through any number of steps? | `scip-query affected chargeCard`       |
-| What parts does this project have?                   | `scip-query system`                    |
-| What is in this file?                                | `scip-query outline src/pay.ts`        |
-| Does a function like this exist already?             | `scip-query similar src/pay.ts`        |
-| What did my change make worse?                       | `scip-query review`                    |
-| Which files does my change reach?                    | `scip-query diff-impact`               |
-| What does nobody use?                                | `scip-query dead`                      |
-| Remove it, with everything only it needed            | `scip-query dead --patch \| git apply` |
-| Does the code keep our dependency rules?             | `scip-query architecture`              |
+| To find your way                                                | Command                             |
+| --------------------------------------------------------------- | ----------------------------------- |
+| What parts does this have, how are they connected?              | `scip-query map`                    |
+| What does this file declare, and who uses that?                 | `scip-query map src/pay.ts`         |
+| What leads to this code, and what does it set off?              | `scip-query trace chargeCard`       |
+| How does this route get to that function?                       | `scip-query trace '/pay' sendMoney` |
+| Which lines use it?                                             | `scip-query refs chargeCard`        |
+| What did my change make worse, and which files could it affect? | `scip-query review`                 |
 
-There are [27 commands](docs/COMMAND_REFERENCE.md). [What to ask when](docs/AGENT_GUIDE.md) goes through them by situation. All of them print short text for agents and people, and [JSON](docs/CLI_JSON_OUTPUT.md) for programs.
+| To untangle it                                                              | Command                                |
+| --------------------------------------------------------------------------- | -------------------------------------- |
+| Where is the mess, and what do I fix first?                                 | `scip-query health`                    |
+| Which imports do I cut, so that files stop importing each other in circles? | `scip-query health`                    |
+| What is written twice?                                                      | `scip-query similar`                   |
+| What does nobody use?                                                       | `scip-query dead`                      |
+| Remove it, with everything only it needed                                   | `scip-query dead --patch \| git apply` |
+| Does the code keep our dependency rules?                                    | `scip-query architecture`              |
+
+There are [13 commands](docs/COMMAND_REFERENCE.md). [What to ask when](docs/AGENT_GUIDE.md) goes through them by situation. All of them print short text for agents and people, and [JSON](docs/CLI_JSON_OUTPUT.md) for programs.
 
 ## Fast enough to use on every edit
 

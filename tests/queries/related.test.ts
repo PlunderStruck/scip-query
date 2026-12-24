@@ -1,7 +1,8 @@
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
-import { repositoryContext } from '../../src/queries/impact/context.js';
+import { fileMap, type Declared } from '../../src/queries/map/file-map.js';
 import { refs, relatedMembers } from '../../src/queries/navigation/refs.js';
+import type { ScipDatabase } from '../../src/storage/db.js';
 import { complaints } from '../support/compiler.js';
 import { families, familyFiles, type Type } from '../support/families.js';
 import { withProject } from '../support/project.js';
@@ -35,11 +36,22 @@ function standsFor(types: readonly Type[], member: string): Map<Type, Set<Type>>
   return pairs;
 }
 
-test('refs and context name every other type that declares the member, and nothing used is called unused', async () => {
+/** Other places than an import that name something. */
+const filesUsing = (db: ScipDatabase, name: string): string[] =>
+  [...new Set(refs(db, name).flatMap(({ use, relativePath }) => (use ? [relativePath] : [])))].sort();
+
+const leafOf = (name: string): string => name.slice(name.lastIndexOf('.') + 1).replace(/\(\)$|^<get>/g, '');
+
+test('refs and map name every other type that declares the member, and nothing used is called unused', async () => {
   await fc.assert(
     fc.asyncProperty(families, async (types) => {
       const files = familyFiles(types);
       await withProject(files, (db) => {
+        const declared = new Map(
+          [...new Set(types.map(({ file }) => file))]
+            .flatMap((file) => fileMap(db, file).declarations)
+            .map((node): [string, Declared] => [node.shortName, node]),
+        );
         for (const type of types.filter(({ isHidden }) => !isHidden)) {
           for (const member of type.members.keys()) {
             const asked = `${type.name}.${member}`;
@@ -58,15 +70,17 @@ test('refs and context name every other type that declares the member, and nothi
               ].sort(),
             );
           }
-          const context = repositoryContext(db, type.name)!;
-          if (context.kind !== 'symbol') throw new Error(`${type.name} is a ${context.kind}`);
-          const used = refs(db, type.name).filter(({ use }) => use && use !== 'import' && use !== 'export');
-          expect(new Set(context.callers.map(({ file }) => file))).toEqual(
-            new Set(used.map(({ relativePath }) => relativePath)),
-          );
-          expect(context.callers.length > 0).toBe(
-            type.uses > 0 || types.some(({ parents, decoy }) => decoy === type || parents.includes(type)),
-          );
+          const row = declared.get(type.name)!;
+          expect(row.usedBy).toEqual(filesUsing(db, type.name).filter((file) => file !== type.file));
+          for (const [member, form] of type.members) {
+            const { usedBy, usedThroughBase } = row.children.find(({ shortName }) => leafOf(shortName) === member)!;
+            // The lines that `refs` puts beside the member it was asked about are of the members above it.
+            const above = [...standsFor(types, member).get(type)!].some(({ uses }) => uses > 0);
+            expect([usedBy, form && usedThroughBase]).toEqual([
+              type.uses > 0 ? ['src/uses.ts'] : [],
+              type.uses === 0 && above ? ['src/uses.ts'] : [],
+            ]);
+          }
         }
       });
       // What the generator writes is what it says, except for a class with another form of a member than its base.

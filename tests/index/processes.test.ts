@@ -51,7 +51,7 @@ test('processes killed at any moment leave an index that is whole, and the next 
         for (const { callers, force, after } of plan) {
           const config = { 'tsconfig.json': project.files()['tsconfig.json']!, 'package.json': '{"name":"example"}' };
           project.become({ ...config, ...withCallers(callers) });
-          const { child, done } = startCli(project, force ? ['reindex', '--force'] : ['reindex']);
+          const { child, done } = startCli(project, force ? ['doctor', '--rebuild'] : ['map']);
           await wait(after);
           child.kill('SIGKILL');
           await done;
@@ -73,7 +73,7 @@ test('processes killed at any moment leave an index that is whole, and the next 
 });
 
 test('any number of processes may ask and index at the same time, and all of them are right', async () => {
-  const asked = fc.constantFrom(['refs', 'sound', '--json'], ['reindex'], ['reindex', '--force'], ['cycles', '--json']);
+  const asked = fc.constantFrom(['refs', 'sound', '--json'], ['map'], ['doctor', '--rebuild'], ['health', '--json']);
   const rounds = fc.array(
     fc.record({
       callers: someCallers,

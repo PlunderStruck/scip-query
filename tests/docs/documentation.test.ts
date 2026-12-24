@@ -100,8 +100,10 @@ describe.each(PAGES)('%s', (page) => {
     await withProject({ 'src/a.ts': '' }, async (_, project) => {
       for (const config of configs) {
         project.write({ '.scipquery.json': config });
-        const { code, out } = await runCli(project, ['config-validate']);
-        expect({ code, out, config }).toMatchObject({ code: 0 });
+        const { out } = await runCli(project, ['doctor', '--json', '--result-only']);
+        const { problems } = JSON.parse(out) as { problems: { level: string }[] };
+        // The files that a configuration names do not exist here.
+        expect({ config, wrong: problems.filter(({ level }) => level === 'error') }).toEqual({ config, wrong: [] });
       }
     });
   });
@@ -110,6 +112,11 @@ describe.each(PAGES)('%s', (page) => {
 test('the command reference says what the commands say', async () => {
   const written = await format(renderCommandReferenceMarkdown(commandDescriptors), { parser: 'markdown' });
   expect(read('docs/COMMAND_REFERENCE.md'), 'run `npm run docs:commands`').toBe(written);
+});
+
+test('every command that people see prints JSON, as the reference says', () => {
+  const without = [...COMMANDS.values()].filter(({ options }) => !options?.some(({ flags }) => flags === '--json'));
+  expect(without.map(({ id }) => id)).toEqual([]);
 });
 
 test('the readme counts the commands', () => {
@@ -151,7 +158,6 @@ test('the examples for programs have no type errors', () => {
     paths: {
       'scip-query': entry('index.ts'),
       'scip-query/queries': entry('queries/index.ts'),
-      'scip-query/queries/*': entry('queries/*.ts'),
       'scip-query/reindex': entry('reindex/index.ts'),
       'scip-query/runtime': entry('runtime/index.ts'),
     },
@@ -170,30 +176,30 @@ test('the examples for programs have no type errors', () => {
 });
 
 test('the JSON page names the fields that results have', async () => {
-  const rows = [...read('docs/CLI_JSON_OUTPUT.md').matchAll(/^\| ((?:`[a-z-]+`(?:, )?)+) +\| (.*) \|$/gm)].map(
-    ([, ids, text]) => ({
-      ids: ids!.match(/[a-z-]+/g)!,
+  const rows = [...read('docs/CLI_JSON_OUTPUT.md').matchAll(/^\| `([a-z]+)((?: <\w+>)*)` +\| (.*) \|$/gm)]
+    .filter(([, id]) => COMMANDS.has(id!))
+    .map(([, id, parameters, text]) => ({
+      id: id!,
+      parameters: parameters!.match(/\w+/g) ?? [],
       fields: topFields(text!.replaceAll('`', '')),
-    }),
-  );
-  expect(new Set(rows.flatMap(({ ids }) => ids)).size).toBeGreaterThan(15);
+    }));
+  const answering = [...COMMANDS.keys()].filter((id) => !['setup', 'suppress', 'uninstall'].includes(id));
+  expect([...new Set(rows.map(({ id }) => id))].sort()).toEqual(answering.sort());
   const files = {
     '.scipquery.json': '{"schemaVersion":2,"architecture":{"boundaries":[{"name":"all","paths":["src"]}]}}',
     'src/a.ts': "import { twice } from './b.js';\nexport const four = (): number => twice(2);\nconsole.log(four());\n",
     'src/b.ts': 'export function twice(n: number): number {\n  return n * 2;\n}\n',
   };
   await withProject(files, async (_, project) => {
-    const target: Record<string, string> = { deps: 'src/a.ts', rdeps: 'src/b.ts', outline: 'src/b.ts' };
+    const example: Record<string, string> = { file: 'src/b.ts', from: 'four', to: 'twice' };
     project.commitAll();
-    for (const { ids, fields } of rows) {
-      for (const id of ids.filter((name) => COMMANDS.has(name))) {
-        const needs = /[<[]/.test(COMMANDS.get(id)!.command) && !/\[/.test(COMMANDS.get(id)!.command);
-        const args = [id, ...(target[id] ? [target[id]] : needs ? ['twice'] : [])];
-        const { out, err } = await runCli(project, [...args, '--json', '--result-only']);
-        const result = JSON.parse(out || JSON.stringify(err)) as object;
-        const row = Array.isArray(result) ? (result[0] as object | undefined) : result;
-        if (row) expect(Object.keys(row), id).toEqual(expect.arrayContaining(fields));
-      }
+    for (const { id, parameters, fields } of rows) {
+      const required = parameters.length === 0 && /</.test(COMMANDS.get(id)!.command) ? ['twice'] : [];
+      const args = [id, ...parameters.map((name) => example[name]!), ...required];
+      const { out, err } = await runCli(project, [...args, '--json', '--result-only']);
+      const result = JSON.parse(out || JSON.stringify(err)) as object;
+      const row = Array.isArray(result) ? (result[0] as object | undefined) : result;
+      if (row) expect(Object.keys(row), args.join(' ')).toEqual(expect.arrayContaining(fields));
     }
   });
 });

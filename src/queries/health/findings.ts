@@ -3,6 +3,7 @@ import type { ArchitectureConfig } from '../../domain/config-types.js';
 import type { FileImport } from '../../storage/file-imports.js';
 import { FUNCTION_TRAITS, type ComplexityPoint, type FunctionRow } from '../../storage/function-rows.js';
 import { analyzeArchitectureGraph, testFiles, type ArchitectureReport } from '../graph/architecture.js';
+import type { CircleCut } from '../graph/circle-cuts.js';
 import { importGraph, type DependencyCycle } from '../graph/cycles.js';
 import { nameInFile } from '../../symbols/symbol-parser.js';
 import { architectureBoundaryForFile } from '../../domain/architecture-config.js';
@@ -127,17 +128,16 @@ export function groupByShape(functions: Iterable<FunctionRow>): Map<number, Func
   return groups;
 }
 
-export const cycleFinding = ({ files, steps }: DependencyCycle): Finding => ({
+export const cycleFinding = ({ files, steps }: DependencyCycle, cuts?: readonly CircleCut[]): Finding => ({
   id: `dependency-cycle:${files.length > 4 ? `${files[0]}+${files.length - 1}` : files.join('+')}`,
   rule: 'dependency-cycle',
   evidence: 'derived',
-  summary:
-    files.length > steps.length
-      ? `${files.length} files import each other in circles; the smallest has ${steps.length}`
-      : `${files.length} files import each other in a circle`,
-  sites: steps.map(({ from, line }) => ({ file: from, line: line! + 1 })),
+  summary: `${files.length} files import each other in ${files.length > steps.length ? 'circles' : 'a circle'}`,
+  sites: steps.map(({ from, line }) => ({ file: from, line: line + 1 })),
   score: files.length,
-  details: files.length > steps.length ? files : [],
+  details: [],
+  files,
+  ...(cuts ? { cuts: cuts.map((cut) => ({ ...cut, line: cut.line + 1 })) } : {}),
 });
 
 export function brokenImportFindings(imports: readonly FileImport[]): Finding[] {

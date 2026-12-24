@@ -18,6 +18,8 @@ pub const FIXED: u32 = 128
 pub const SHARED: u32 = 256
 /// A function whose members are those of what `new` makes of it.
 pub const MAKER: u32 = 512
+/// An import whose name some code uses, and not only types.
+pub const NEEDED: u32 = 1024
 
 /// A piece of `Bound.names`.
 @derive(Copy)
@@ -430,8 +432,27 @@ fn Binder.resolve(mut b: Binder, s: Source) {
             if best != 0 && b.is_its_own(s, best, m.node) { best = 0 }
         }
         b.b.of[m.node.to_u64()] = best
+        if (b.b.symbols[best.to_u64()].flags & (ALIAS | NEEDED)) == ALIAS && b.needs_it(s, m) { b.b.symbols[best.to_u64()].flags |= NEEDED }
         if best == 0 { b.b.free.push(Free { node: m.node, name: m.name, meaning: m.meaning }) }
     }
+}
+
+/// Whether a name stands in code that runs, rather than in a type, or is handed on.
+fn Binder.needs_it(b: Binder, s: Source, m: Mention) -> bool {
+    let at = m.node
+    let up = b.b.parent[at.to_u64()]
+    while s.nodes[up.to_u64()].kind is .Access | .QualifiedName { at = up; up = b.b.parent[at.to_u64()] }
+    let kind = s.nodes[up.to_u64()].kind
+    if kind is .ImportEquals { return true }
+    if (m.meaning & VALUE) == 0 || kind is .TypeQuery | .TypePredicate { return false }
+    // Nothing is left of `declare class` and `export type { … }`.
+    while up != 0 {
+        let n = s.nodes[up.to_u64()]
+        if n.has(DECLARE) && n.kind is .VarStatement | .Function | .Class | .Enum | .Module { return false }
+        if n.has(TYPE_ONLY) && n.kind is .ExportSpecifier | .Export { return false }
+        up = b.b.parent[up.to_u64()]
+    }
+    true
 }
 
 /// Whether a name in the type of a parameter is that parameter's, as in `@param {token} token`.

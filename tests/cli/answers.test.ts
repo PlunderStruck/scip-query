@@ -1,12 +1,12 @@
 import { setImmediate } from 'node:timers/promises';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
-import { nameInFile } from '../../src/domain/scip-symbol.js';
 import { leftOut, readAnswer, type Row } from '../support/answers.js';
 import { runCli } from '../support/cli.js';
-import { TestProject } from '../support/project.js';
+import { TestProject, withProject } from '../support/project.js';
 import { RUNS } from '../support/runs.js';
 import { HUB, MAIN, type Sizes, sizes, sprawl, worked } from '../support/sprawl.js';
+import { typedPrograms } from '../support/typed-program.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the shape of each JSON result is what the test reads */
 
@@ -24,7 +24,6 @@ interface Answer {
 const at = ({ file, line }: Row): string => `${file}:${line}`;
 const filesOf = (rows: readonly Row[]): string[] => rows.flatMap(({ file }) => file ?? []);
 const placed = (rows: readonly Row[]): Row[] => rows.filter(({ line }) => line !== undefined);
-const leaf = (name: string): string => name.slice(name.lastIndexOf('.') + 1);
 const list = (text: string): string[] => text.split(', ').filter((name) => name && !name.startsWith('… '));
 
 /** `12-40 name` below a file, or beside it. */
@@ -35,20 +34,76 @@ const declared = ({ file, startLine, endLine, name }: any): string =>
 const unused = (rows: readonly Row[]): string[] => [
   ...rows
     .filter(({ file, line, text }) => file && !line && /^\d/.test(text))
-    .map(({ file, text }) => `${file} ${text}`),
+    .map(({ file, text }) => `${file} ${/^\d+/.exec(text)}`),
   ...declarations(rows),
 ];
-const edges = ({ callers, callees }: any): string[] => [
-  ...callers.map(({ file, site }: any) => `${file}:${site.line}`),
-  ...callees.map(({ file, shortName, site }: any) => `${file} ${shortName} ${site.line}`),
-];
-const edgesIn = (rows: readonly Row[]): string[] =>
-  rows.flatMap((row) => {
-    if (!row.file) return [];
-    if (/^Used by \d/.test(row.below)) return row.line ? [at(row)] : [];
-    if (!/^Calls\b/.test(row.below)) return [];
-    return list(row.text).map((call) => `${row.file} ${call}`);
-  });
+/** `use()  src/a.ts:12` below what it calls, or `use()  :12` when it is in the same file, and a last row of names. */
+function traced(text: string): string[] {
+  const [, up = '', down = ''] =
+    /^What leads to it.*\n([^]*?)(?:^What it sets off.*\n([^]*))?$(?![^])/m.exec(text) ?? [];
+  const found: string[] = [];
+  const around: { indent: number; file: string }[] = [];
+  for (const [side, rows] of [
+    ['up', up],
+    ['down', down],
+  ] as const) {
+    around.length = 0;
+    for (const line of rows.split('\n')) {
+      const indent = line.length - line.trimStart().length;
+      if (indent === 0 || line.trim().startsWith('… ')) continue;
+      while (around.length > 0 && around.at(-1)!.indent >= indent) around.pop();
+      const [, name, file, at] = /^ +(\S.*?) {2}(\S*):(\d+)(?: |$)/.exec(line) ?? [];
+      if (name === undefined) found.push(...list(line.trim()).map((one) => `${side} ${unmarked(one)}`));
+      else {
+        const place = file || (around.at(-1)?.file ?? HUB);
+        found.push(`${side} ${unmarked(name)} ${place}:${at}`);
+        around.push({ indent, file: place });
+      }
+    }
+  }
+  return found;
+}
+const unmarked = (name: string): string =>
+  name.replace(/(?: \((?:passed on|a circle, back at the start)\)| \?\w*| [\^*]| \+\d+)+$/, '');
+const tracedIn = ({ callers, callees }: any): string[] => {
+  const all = (nodes: any[], side: string): string[] =>
+    nodes.flatMap(({ name, file, line, next, omitted, packages, values }) => [
+      `${side} ${name}${side === 'down' && next.length + omitted + packages.length + values.length === 0 ? '' : ` ${file}:${line}`}`,
+      ...all(next, side),
+    ]);
+  return [...all(callers, 'up'), ...all(callees, 'down')];
+};
+
+/** The name of a part and how many files it has, which goes without saying for one file. */
+const sized = (part: string): string => part.replace(/(\.\w+) 1$/, '$1');
+const parts = (text: string): string[] =>
+  text
+    .split('\n\n')[0]!
+    .split('\n')
+    .slice(2)
+    .flatMap((line) => {
+      const [, alone] = /^ {2}Connected to nothing: (.*)$/.exec(line) ?? [];
+      return alone ? alone.split(', ').map(sized) : (/^ {2}([^\s…]+(?: \d+)?)/.exec(line)?.slice(1) ?? []);
+    });
+
+/** `12-40 function read()` in rows of their own, and `name 12, other 13-14 (2)` together in one. */
+const ranges = (text: string): string[] =>
+  text
+    .split('\n\n')[0]!
+    .split('\n')
+    .slice(2)
+    .flatMap((line) =>
+      /^ +\d/.test(line)
+        ? /\d+(?:-\d+)?/.exec(line)!.slice()
+        : line.includes('…')
+          ? []
+          : line.split(', ').map((one) => / (\d+(?:-\d+)?)(?: \([^)]*\))?$/.exec(one)![1]!),
+    );
+const rangesIn = (nodes: any[]): string[] =>
+  nodes.flatMap(({ startLine, endLine, children }) => [
+    startLine === endLine ? `${startLine}` : `${startLine}-${endLine}`,
+    ...rangesIn(children),
+  ]);
 
 /** `src/a.ts:12 name` anywhere in a line, and `src/: a.ts:12 name, b.ts:4 other`. */
 function places(text: string): string[] {
@@ -71,76 +126,78 @@ const findingsIn = (rows: readonly Row[]): string[] =>
           ? []
           : row.text,
   );
-/** The places a finding leaves out are not findings. */
-const PLACES = /… \d+ more places? \(--full\)$/gm;
-
 const ANSWERS: Answer[] = [
   {
     argv: ['refs', 'hub'],
+    // `12  hub(1);` with its code, and `call 12, 40` where there are many.
     said: (rows) =>
-      rows.flatMap(({ file, text }) =>
-        file
-          ? text.split('; ').flatMap((part) => {
-              const [, use, lines] = /^(?:\S+: )?(\w+) (.*)$/.exec(part) ?? [];
-              return use ? list(lines!).map((line) => `${file}:${line} ${use}`) : [];
-            })
-          : [],
-      ),
+      rows.flatMap((row) => {
+        if (!row.file || row.line) return row.file ? at(row) : [];
+        const lines = row.text.split('; ').flatMap((part) => /^(?:\S+: )?\w+ (\d+(?:, \d+)*)$/.exec(part)?.[1] ?? []);
+        return lines.flatMap(list).map((line) => `${row.file}:${line}`);
+      }),
     known: ({ references }) =>
-      references.map(
-        ({ relativePath, line, use, evidence }: any) =>
-          `${relativePath}:${line} ${evidence === 'indexed-definition' ? 'definition' : (use ?? 'reference')}`,
-      ),
+      references
+        .filter(({ evidence }: any) => evidence !== 'indexed-definition')
+        .map(({ relativePath, line }: any) => `${relativePath}:${line}`),
     // The files whose lines are left out have a list of their own.
     besides: / more files? \(--full\)$/gm,
   },
   {
-    argv: ['affected', 'hub'],
-    said: (rows) => rows.flatMap(({ file, below }) => (file ? [`${file}, ${/^\d+/.exec(below)}`] : [])),
-    known: ({ affected }) => [...new Set<string>(affected.map(({ file, depth }: any) => `${file}, ${depth}`))],
+    argv: ['trace', 'hub', '--depth', '1'],
+    said: (_rows, text) => traced(text),
+    known: ({ trace }) => tracedIn(trace),
   },
-  { argv: ['deps', MAIN], said: filesOf, known: (rows) => rows.map((row: any) => row.relativePath) },
-  { argv: ['rdeps', HUB], said: filesOf, known: (rows) => rows.map((row: any) => row.relativePath) },
-  { argv: ['call-graph', 'hub'], said: edgesIn, known: ({ callGraph }) => edges(callGraph) },
   {
-    argv: ['outline', HUB],
-    said: (rows) => rows.filter(({ line }) => line).map(({ text }) => text.replace(/\s+\(\d+ inside\)$/, '')),
-    known: (roots) => {
-      const all = (nodes: any[]): string[] =>
-        nodes.flatMap(({ symbol, startLine, endLine, shortName, children }) => [
-          ...(symbol.endsWith('/')
-            ? []
-            : [`${startLine === endLine ? startLine : `${startLine}-${endLine}`}  ${leaf(shortName)}`]),
-          ...all(children),
-        ]);
-      return all(roots);
-    },
+    argv: ['trace', 'hub', '--full'],
+    full: [],
+    said: (_rows, text) => traced(text),
+    known: ({ trace }) => tracedIn(trace),
+  },
+  {
+    argv: ['map'],
+    said: (_rows, text) => parts(text),
+    known: (found) => found.parts.map(({ name, files }: any) => sized(`${name} ${files}`)),
+    besides: / more(?:; ← \d+)?$| more pairs? \(--full\)$/gm,
+  },
+  {
+    argv: ['map', 'src/parts'],
+    said: (_rows, text) => parts(text),
+    known: (found) => found.parts.map(({ name, files }: any) => sized(`${name.replace('src/parts/', '')} ${files}`)),
+  },
+  {
+    argv: ['map', HUB],
+    said: (_rows, text) => ranges(text),
+    known: ({ declarations: all }) => rangesIn(all),
+    besides: / more files? \(--full\)$/gm,
+  },
+  {
+    argv: ['map', HUB],
+    said: (rows) => rows.flatMap(({ file, below }) => (/^(?:Depends|Imported)/.test(below) ? (file ?? []) : [])),
+    known: ({ imports, importedBy }) => [...imports, ...importedBy].map(({ file }: any) => file),
+    besides: / more declarations? \(--full\)$/gm,
   },
   {
     argv: ['dead', '--exports'],
     said: unused,
-    known: ({ files, testOnlyFiles, declarations: own, testOnlyDeclarations, needlessExports }) => [
-      ...[...files, ...testOnlyFiles].map(({ file, loc }: any) => `${file} ${loc}`),
-      ...[...own, ...testOnlyDeclarations, ...needlessExports].map(declared),
+    known: ({ files, mentionedFiles, testOnlyFiles, unread, testOnlyDeclarations, needlessExports, ...rest }) => [
+      ...[...files, ...mentionedFiles, ...testOnlyFiles].map(({ file, loc }: any) => `${file} ${loc}`),
+      ...[...rest.declarations, ...unread, ...testOnlyDeclarations, ...needlessExports].map(declared),
     ],
   },
   {
-    argv: ['cycles'],
-    said: (rows) =>
-      rows.flatMap(({ text }) => {
-        const [, amount, folder = '', way] = /^(\d+) files(?: in (\S+))?: (.*) → \S+$/.exec(text) ?? [];
-        return way ? [`${amount}: ${way.split(' → ').map((step) => folder + step)}`] : [];
-      }),
-    known: (circles) =>
-      circles.map(
-        ({ files, steps }: any) => `${files.length}: ${steps.map(({ from, line }: any) => `${from}:${line}`)}`,
-      ),
-  },
-  {
     argv: ['health'],
-    said: findingsIn,
-    known: ({ findings }) => findings.map(findingOf),
-    besides: PLACES,
+    said: (rows) =>
+      findingsIn(rows).map((row) => {
+        const [, amount, folder = '', way] =
+          /^(\d+) files(?: in (\S+))?(?:, the shortest way around)?: (.*) → \S+$/.exec(row) ?? [];
+        return way ? `${amount} files: ${way.split(' → ').map((step) => folder + step)}` : row;
+      }),
+    known: ({ findings }) =>
+      findings.map((one: any) =>
+        one.rule === 'dependency-cycle' ? `${one.files.length} files: ${one.sites.map(siteOf)}` : findingOf(one),
+      ),
+    besides: /… \d+ more(?: (?:places?|files?|imports?) \(--full\)$|\))/gm,
   },
   {
     argv: ['review'],
@@ -154,65 +211,15 @@ const ANSWERS: Answer[] = [
         ...filesOf(under(/^Unchanged files/)),
       ];
     },
-    known: ({ findings, functions, importers }) => [
+    known: ({ findings, functions, affected }) => [
       ...findings.filter(({ change }: any) => change !== 'same').map(findingOf),
       ...functions
         .map(({ before, after }: any) => after ?? before)
         .filter(({ name }: any) => !/^\(/.test(name))
         .map(siteOf),
-      ...importers,
+      ...affected.map(({ file }: any) => file),
     ],
-    besides: PLACES,
-  },
-  {
-    argv: ['diff-impact'],
-    said: (rows) => rows.flatMap(({ file, below }) => (file ? [`${below.slice(0, 13)} ${file}`] : [])),
-    known: ({ changedSymbols, outsideSymbols, affectedConsumers }) =>
-      Object.entries({
-        'Changed symbo': changedSymbols,
-        'Changed lines': outsideSymbols,
-        'Files that us': affectedConsumers,
-      }).flatMap(([title, all]) => [...new Set(all.map(({ file }: any) => `${title} ${file}`))] as string[]),
-    besides: / more$/gm,
-  },
-  {
-    argv: ['diff-impact', '--full'],
-    full: [],
-    said: (rows) =>
-      rows
-        .flatMap(({ file, text, below }) =>
-          /lines outside/.test(below) ? [] : list(text).map((name) => `${file} ${name}`),
-        )
-        .filter((row) => !row.startsWith('undefined')),
-    known: ({ changedSymbols, affectedConsumers }) => [
-      ...changedSymbols.map(({ file, shortName, fanIn }: any) => `${file} ${shortName}${fanIn ? ` ${fanIn}` : ''}`),
-      ...affectedConsumers.flatMap(({ file, symbols }: any) => symbols.map((name: string) => `${file} ${name}`)),
-    ],
-  },
-  {
-    argv: ['affected', 'hub', '--full'],
-    full: [],
-    said: (rows) => rows.flatMap(({ file, text }) => list(text).flatMap((name) => (file ? `${file} ${name}` : []))),
-    known: ({ affected }) =>
-      affected.flatMap(({ file, symbol }: any) => (symbol === file ? [] : `${file} ${nameInFile(symbol)}`)),
-  },
-  {
-    argv: ['co-change', '--limit', '5'],
-    full: ['--limit', '9999'],
-    said: (rows) => rows.flatMap(({ text }) => /^\S+ ↔ \S+ {2}\d+ of [\d and]+(?= commits)/.exec(text)?.[0] ?? []),
-    known: ({ pairs }) =>
-      pairs.map(({ files, together, changes }: any) => `${files.join(' ↔ ')}  ${together} of ${changes.join(' and ')}`),
-  },
-  {
-    argv: ['system'],
-    said: (rows) =>
-      rows.flatMap(({ text, below }) => {
-        if (text === below || text.startsWith('… ')) return [];
-        if (text.startsWith('Connected to nothing: ')) return list(text.slice(22));
-        return /^\S+(?: \S+)*? \d+(?= →|; used by|$)/.exec(text)?.[0] ?? [];
-      }),
-    known: ({ parts }) => parts.map(({ name, files }: any) => `${name} ${files}`),
-    besides: / more(?:; used by \d+ parts?)?$/gm,
+    besides: / more$|… \d+ more places? \(--full\)$/gm,
   },
   {
     argv: ['architecture'],
@@ -239,11 +246,9 @@ const ANSWERS: Answer[] = [
     argv: ['code', 'hub', 'Wide', '--full'],
     full: [],
     said: (rows) => rows.flatMap(({ text }) => (/^\d+ {2}/.test(text) ? [text] : [])),
-    known: ({ entries }) =>
-      entries.flatMap(({ results }: any) =>
-        results.flatMap(({ startLine, source }: any) =>
-          source.split('\n').map((line: string, index: number) => `${startLine + index}  ${line}`),
-        ),
+    known: ({ sources }) =>
+      sources.flatMap(({ startLine, source }: any) =>
+        source.split('\n').map((line: string, index: number) => `${startLine + index}  ${line}`),
       ),
   },
   {
@@ -251,49 +256,6 @@ const ANSWERS: Answer[] = [
     said: (_rows, text) => places(text),
     known: (groups) =>
       groups.flatMap(({ first, copies }: any) => [first, ...copies].map((one) => `${one.file}:${one.startLine}`)),
-  },
-  {
-    argv: ['context', 'hub'],
-    said: (rows) => [
-      ...edgesIn(rows),
-      ...filesOf(rows.filter(({ below }) => /^(?:Used through|Imported or)/.test(below))),
-      ...rows.flatMap(({ file, text }) => (file ? [] : (/^\d+(?= {2})/.exec(text) ?? []))),
-    ],
-    known: ({ context }) => [
-      ...edges(context),
-      ...context.handedOnBy,
-      ...new Set<string>(context.indirect.map(({ file }: any) => file)),
-      ...context.source.split('\n').map((_: string, line: number) => String(context.startLine + line)),
-    ],
-  },
-  {
-    argv: ['context', HUB],
-    said: (rows) =>
-      rows.flatMap((row) => {
-        if (/^Import/.test(row.below)) return row.file ?? [];
-        const [, line, uses] = /^(\d+) .*\((\d+)\)$/.exec(row.text) ?? [];
-        return uses
-          ? [`${line} (${uses})`]
-          : row.below === 'Used only inside' && row.text !== row.below
-            ? list(row.text)
-            : [];
-      }),
-    known: ({ context: { exports, imports, importedBy, internal } }) => [
-      ...exports.map(({ startLine, usedBy }: any) => `${startLine} (${usedBy.length})`),
-      ...imports,
-      ...importedBy,
-      ...internal,
-    ],
-  },
-  {
-    argv: ['context', 'src/parts'],
-    said: (rows) => rows.flatMap((row) => (row.line ? at(row) : row.text === '' ? (row.file ?? []) : [])),
-    known: ({ context: { files, exports, imports, importedBy } }) => [
-      ...files,
-      ...exports.map(({ file, startLine }: any) => `${file}:${startLine}`),
-      ...imports,
-      ...importedBy,
-    ],
   },
 ];
 
@@ -321,7 +283,7 @@ async function withSprawl(size: Sizes, look: (project: TestProject, files: Reado
       await setImmediate();
     }
     project.become(worked(files));
-    await runCli(project, ['reindex']);
+    await runCli(project, ['map']);
     await look(project, new Set(Object.keys({ ...files, ...project.files() })));
   } finally {
     await project.delete();
@@ -358,6 +320,28 @@ test('with --full the text has every row of the JSON, and without it says how ma
   );
 });
 
+test('the code that refs prints is that of the lines it names, with the name in it', async () => {
+  await fc.assert(
+    fc.asyncProperty(typedPrograms, fc.nat(999), ({ files }, which) =>
+      withProject(files, async (db, project) => {
+        const names = db.all<{ name: string }>(
+          `SELECT DISTINCT display_name AS name FROM global_symbols g JOIN mentions m ON m.symbol_id = g.id AND m.role = 1
+            WHERE display_name GLOB '[a-zA-Z]*' ORDER BY 1`,
+        );
+        const { name } = names[which % names.length]!;
+        const { out } = await runCli(project, ['refs', name]);
+        for (const { file, line, text } of readAnswer(out, new Set(Object.keys(files)))) {
+          const [, code] = /^\d+ {2}…?(.*?)…?$/.exec(text) ?? [];
+          if (!file || !line || !code) continue;
+          expect(files[file]!.split('\n')[line - 1]).toContain(code);
+          expect(code).toContain(name === 'constructor' ? 'new ' : name);
+        }
+      }),
+    ),
+    { numRuns: Math.ceil(RUNS / 3) },
+  );
+});
+
 test('an answer stays short however large the project is', async () => {
   const size: Sizes = {
     users: 1500,
@@ -378,16 +362,16 @@ test('an answer stays short however large the project is', async () => {
       ...ANSWERS.map(({ argv }) => argv.filter((word) => word !== '--full')),
       ...[HUB, MAIN, 'src/copies/copy1.ts'].flatMap((file) => [
         ['similar', file],
-        ['context', file],
-        ['rdeps', file],
-        ['outline', file, '--signatures'],
-        ['code', file, '--members', 'all'],
+        ['map', file],
+        ['trace', file],
+        ['code', file],
       ]),
-      ['context', 'src'],
-      ['context', 'Wide'],
+      ['map', 'src'],
+      ['trace', 'Wide'],
+      ['trace', 'hub'],
+      ['trace', MAIN, 'part1'],
       ['code', 'src/long.ts'],
       ['code', `${MAIN}:1-5000`],
-      ['status'],
       ['doctor'],
     ];
     const answers = await Promise.all(

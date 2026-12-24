@@ -114,7 +114,7 @@ describe('Codex exploration trial core', () => {
       surface: 'native-read',
       kind: 'query',
     });
-    expect(classifyExplorationCommand('NO_COLOR=1 scip-query status --json')).toEqual({
+    expect(classifyExplorationCommand('NO_COLOR=1 scip-query doctor --json')).toEqual({
       surface: 'scip-query',
       kind: 'status',
     });
@@ -161,7 +161,7 @@ describe('Codex exploration trial core', () => {
     expect(prompt).not.toContain('Query count is measurement only');
     expect(prompt).not.toContain('update the answer instead of querying again');
     expect(prompt).not.toContain('target of 4 queries');
-    expect(prompt).not.toContain('First run scip-query status');
+    expect(prompt).not.toContain('First run scip-query doctor');
     expect(prompt).not.toContain('Prefer one batched query');
     expect(prompt).not.toContain('Batch compatible selected roots');
     expect(prompt).not.toContain('provider provenance');

@@ -12,6 +12,7 @@ import {
 } from '../../storage/function-rows.js';
 import { loadCycles, type DependencyCycle } from '../graph/cycles.js';
 import { closestCopies, LEAST_COPIED_TOKENS, NEAR_COPY } from './copies.js';
+import { affectedFiles, type AffectedFile } from './affected-files.js';
 import { changesSince, factsAt } from './base-facts.js';
 import { functionCoverage, type CoverageUse } from './coverage.js';
 import { byImportance, type Finding } from './finding.js';
@@ -67,8 +68,8 @@ export interface ReviewReport {
   /** New or worse findings that follow from the code alone and that nobody accepted. */
   blocking: string[];
   suppressions: SuppressionDecision[];
-  /** Unchanged files that import a changed one. */
-  importers: string[];
+  /** Unchanged files that use a declaration the change touched. */
+  affected: AffectedFile[];
   /** Present when a coverage report was given. */
   coverage?: CoverageUse;
 }
@@ -82,6 +83,7 @@ export function review(db: ScipDatabase, { base = 'HEAD', coverage, ...selection
   const everyImport = projectImports(db);
   const before = factsAt(projectRoot, changes, everyImport);
   const present = engineDocuments(db).map(({ path }) => path);
+  const isPresent = new Set(present);
   const sources = new Set([...present, ...before.files]);
   const files = changes.all.filter((file) => sources.has(file) && scope.has(file));
   const covers = ({ file, target }: FileImport): boolean => scope.covers(file) && (!target || scope.covers(target));
@@ -127,13 +129,12 @@ export function review(db: ScipDatabase, { base = 'HEAD', coverage, ...selection
       .filter(({ id, evidence, change }) => evidence === 'derived' && change !== 'same' && !accepted.has(id))
       .map(({ id }) => id),
     suppressions: decisions,
-    importers: [
-      ...new Set(
-        everyImport.flatMap(({ file, target }) =>
-          target && isChanged.has(target) && !isChanged.has(file) ? file : [],
-        ),
-      ),
-    ].sort(),
+    affected: affectedFiles(
+      db,
+      commit,
+      files.filter((file) => isPresent.has(file)),
+      new Set(functions.flatMap(({ after }) => after?.symbolId ?? [])),
+    ),
     ...(tested ? { coverage: tested.use } : {}),
   };
 }

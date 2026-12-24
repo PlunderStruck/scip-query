@@ -46,6 +46,8 @@ pub fn imports(p: project.Program, id: u32) -> Vec<Import> needs { std.sys.Fs } 
     let nodes = u.tree.nodes
     let out: Vec<Import> = []
     if b.specifiers.len() == 0 { return out }
+    let unneeded = p.unneeded(u)
+    let drops = ts.Language.of(u.path).types && match unneeded { .Drops => true, .KeepsForDecorators => !has_decorators(u), .Keeps | .KeepsMarked => false }
     for i in 1..nodes.len() {
         if !(nodes[i].kind is .Str | .TemplateFull) || !ts.is_module_path(u.source(), b, i.to_u32()) { continue }
         let up = b.parent[i]
@@ -56,7 +58,7 @@ pub fn imports(p: project.Program, id: u32) -> Vec<Import> needs { std.sys.Fs } 
             .Call => if nodes[ts.child(nodes, up, .Expr).to_u64()].kind is .ImportKeyword { DYNAMIC_IMPORT } else if in_function(u, up) { LATE_REQUIRE } else if hands_on(u, up) { REEXPORT_ALL } else { REQUIRE },
             _ => REQUIRE,
         }
-        let types = how == TYPE_IMPORT || only_types(u, up)
+        let types = how == TYPE_IMPORT || only_types(u, up, unneeded is .KeepsMarked) || (drops && how == STATIC_IMPORT && !needed(u, up))
         let slot = b.of[i].to_u64()
         let m = if slot < u.links.len() { u.links[slot] } else { project.MISSING }
         let raw = ts.text(u.src, nodes[i])
@@ -106,7 +108,7 @@ fn in_function(u: project.Unit, id: u32) -> bool {
 }
 
 /// `import type`, `export type`, or a list where every name is marked so.
-fn only_types(u: project.Unit, id: u32) -> bool {
+fn only_types(u: project.Unit, id: u32, verbatim: bool) -> bool {
     let nodes = u.tree.nodes
     let n = nodes[id.to_u64()]
     if n.has(ts.TYPE_ONLY) { return true }
@@ -119,12 +121,48 @@ fn only_types(u: project.Unit, id: u32) -> bool {
         if list == 0 { return false }
     }
     let at = nodes[list.to_u64()].first
-    if at == 0 || !(nodes[list.to_u64()].kind is .NamedImports | .NamedExports) { return false }
+    // `import { type A } from` then stays as `import {} from`.
+    if verbatim || at == 0 || !(nodes[list.to_u64()].kind is .NamedImports | .NamedExports) { return false }
     while at != 0 {
         if !nodes[at.to_u64()].has(ts.TYPE_ONLY) { return false }
         at = nodes[at.to_u64()].next
     }
     true
+}
+
+/// Whether code uses what an import statement brings, or it names nothing to bring. Compilers drop all others.
+fn needed(u: project.Unit, id: u32) -> bool {
+    let nodes = u.tree.nodes
+    let clause = ts.child(nodes, id, .Clause)
+    if clause == 0 { return true }
+    let name = ts.child(nodes, clause, .Name)
+    let bindings = ts.child(nodes, clause, .Clause)
+    if name != 0 && is_needed(u, name) { return true }
+    if bindings == 0 { return false }
+    if nodes[bindings.to_u64()].kind is .NamespaceImport { return is_needed(u, ts.child(nodes, bindings, .Name)) }
+    let at = nodes[bindings.to_u64()].first
+    while at != 0 {
+        if !nodes[at.to_u64()].has(ts.TYPE_ONLY) && is_needed(u, ts.child(nodes, at, .Name)) { return true }
+        at = nodes[at.to_u64()].next
+    }
+    false
+}
+
+fn is_needed(u: project.Unit, name: u32) -> bool {
+    if (u.bound.symbols[u.bound.of[name.to_u64()].to_u64()].flags & ts.NEEDED) != 0 { return true }
+    let text = ts.written(u.source(), name)
+    (std.slice.eq(text, b"React") || std.slice.eq(text, b"h") || std.slice.eq(text, b"Fragment")) && has_elements(u)
+}
+
+fn has_decorators(u: project.Unit) -> bool {
+    for i in 1..u.tree.nodes.len() { if u.tree.nodes[i].kind is .Decorator { return true } }
+    false
+}
+
+/// `<a />` is short for a call of `React.createElement` or `h`.
+fn has_elements(u: project.Unit) -> bool {
+    for i in 1..u.tree.nodes.len() { if u.tree.nodes[i].kind is .JsxOpening | .JsxSelfClosing | .JsxFragment { return true } }
+    false
 }
 
 /// How a name is used, as the reader numbers it. 0 is for declarations.

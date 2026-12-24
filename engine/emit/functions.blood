@@ -189,9 +189,7 @@ fn name_of(u: project.Unit, id: u32) -> (Vec<u8>, bool) {
         out.push_bytes(own)
         return (out, true)
     }
-    let at = id
-    let up = u.bound.parent[at.to_u64()]
-    while nodes[up.to_u64()].kind is .Paren | .As | .Satisfies | .NonNull | .JsxExpression { at = up; up = u.bound.parent[at.to_u64()] }
+    let (at, up) = held_by(u, id)
     let above = nodes[up.to_u64()]
     match above.kind {
         .VarDecl | .PropertyAssignment | .Property | .JsxAttribute | .BindingElement | .Parameter => {
@@ -212,6 +210,14 @@ fn name_of(u: project.Unit, id: u32) -> (Vec<u8>, bool) {
     }
     if n.kind is .Function { return (b"default".to_vec(), true) }
     (b"()".to_vec(), false)
+}
+
+/// What an expression is given to, and all of the expression, with the brackets and types around it.
+fn held_by(u: project.Unit, id: u32) -> (u32, u32) {
+    let at = id
+    let up = u.bound.parent[at.to_u64()]
+    while u.tree.nodes[up.to_u64()].kind is .Paren | .As | .Satisfies | .NonNull | .JsxExpression { at = up; up = u.bound.parent[at.to_u64()] }
+    (at, up)
 }
 
 /// The last two names of `a.b.c`.
@@ -245,7 +251,7 @@ fn Reader.measure(mut r: Reader, u: project.Unit, lines: project.Lines, id: u32,
     let to = from_offset(all, b.hi)
     let tokens = (to - from).to_u32()
     if !named && tokens < NAMELESS_TOKENS && paths.cyclomatic < NAMELESS_PATHS { return }
-    let up = u.bound.parent[id.to_u64()]
+    let up = held_by(u, id).1
     let held = u.bound.of[id.to_u64()]
     let decl = if held != 0 { held } else if nodes[up.to_u64()].kind is .VarDecl | .PropertyAssignment | .Property | .Assignment { u.bound.of[up.to_u64()] } else { 0 }
     let points: Vec<u8> = []

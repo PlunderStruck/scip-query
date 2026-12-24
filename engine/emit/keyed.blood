@@ -1,0 +1,102 @@
+namespace emit
+
+/// A call that hands something on under a text, such as `router.post('/pay', …)` or `queue.process('email', …)`, or that stands at
+/// the top level of a file, such as `app.use(…)`. Nobody else has a name for what is handed on.
+pub struct Keyed {
+    /// From behind the text to the end of the call. For a decorator, all that it decorates.
+    lo: u32
+    hi: u32
+    /// Such as `router.post`.
+    name: Vec<u8>
+    /// The text, or nothing.
+    key: Vec<u8>
+    hands: u32
+}
+
+/// What it hands on: nothing that runs, the code of a function, or something with a name, which may be one.
+const HANDS_NOTHING: u32 = 0
+const HANDS_CODE: u32 = 1
+const HANDS_NAME: u32 = 2
+
+/// Longer texts are messages.
+const LONGEST_KEY: u64 = 120
+
+pub fn keyed(u: project.Unit) -> Vec<Keyed> {
+    let out: Vec<Keyed> = []
+    let nodes = u.tree.nodes
+    for i in 1..nodes.len() {
+        let id = i.to_u32()
+        let n = nodes[i]
+        if !(n.kind is .Call | .New) { continue }
+        let name = chain(u, ts.child(nodes, id, .Expr))
+        if name.len() == 0 { continue }
+        let first = ts.child(nodes, id, .Arg)
+        let key = if first == 0 { [] } else { key_of(u, first) }
+        let up = u.bound.parent[i]
+        if nodes[up.to_u64()].kind is .Decorator {
+            if key.len() == 0 { continue }
+            let whole = nodes[u.bound.parent[up.to_u64()].to_u64()]
+            let title = b"@".to_vec()
+            title.push_bytes(name)
+            out.push(Keyed { lo: whole.lo, hi: whole.hi, name: title, key, hands: HANDS_CODE })
+            continue
+        }
+        let hands = if first == 0 { HANDS_NOTHING } else { handed_on(u, if key.len() == 0 { first } else { nodes[first.to_u64()].next }) }
+        if hands == HANDS_NOTHING { continue }
+        if key.len() == 0 {
+            if !at_top(u, id) { continue }
+            out.push(Keyed { lo: nodes[first.to_u64()].lo, hi: n.hi, name, key, hands })
+            continue
+        }
+        // `new Map(Object.keys)` says nothing, and neither does a name that no function follows.
+        if !(nodes[first.to_u64()].kind is .Str | .TemplateFull | .Template) && hands != HANDS_CODE { continue }
+        out.push(Keyed { lo: nodes[first.to_u64()].hi, hi: n.hi, name, key, hands })
+    }
+    out
+}
+
+/// A text as it is written, without its quotes, or the constant that holds one, such as `Queue.Email`. Constants have capitals.
+fn key_of(u: project.Unit, id: u32) -> Vec<u8> {
+    let nodes = u.tree.nodes
+    let at = ts.unwrapped(u.source(), id)
+    let n = nodes[at.to_u64()]
+    let raw = ts.text(u.src, n)
+    if raw.len() > LONGEST_KEY { return [] }
+    for c in raw { if c == '\n' { return [] } }
+    if n.kind is .Str | .TemplateFull | .Template { return ts.unquoted(raw).to_vec() }
+    if n.kind is .Access && raw[0] >= 'A' && raw[0] <= 'Z' { chain(u, at) } else { [] }
+}
+
+/// What a list of arguments hands on to whoever is called.
+fn handed_on(u: project.Unit, from: u32) -> u32 {
+    let nodes = u.tree.nodes
+    let out = HANDS_NOTHING
+    let at = from
+    while at != 0 {
+        if nodes[at.to_u64()].role is .Arg {
+            if has_code(u, at) { return HANDS_CODE }
+            if nodes[ts.unwrapped(u.source(), at).to_u64()].kind is .Ident | .Access { out = HANDS_NAME }
+        }
+        at = nodes[at.to_u64()].next
+    }
+    out
+}
+
+fn has_code(u: project.Unit, id: u32) -> bool {
+    if is_function(u, id) { return true }
+    let kid = u.tree.nodes[id.to_u64()].first
+    while kid != 0 { if has_code(u, kid) { return true }; kid = u.tree.nodes[kid.to_u64()].next }
+    false
+}
+
+/// Whether a call is a statement of the file itself, or one that such a statement goes on from: `app.use(a).use(b)`.
+fn at_top(u: project.Unit, id: u32) -> bool {
+    let nodes = u.tree.nodes
+    let at = id
+    let up = u.bound.parent[id.to_u64()]
+    while nodes[up.to_u64()].kind is .Access | .Await | .Paren | .NonNull || (nodes[up.to_u64()].kind is .Call && nodes[at.to_u64()].role is .Expr) {
+        at = up
+        up = u.bound.parent[at.to_u64()]
+    }
+    nodes[up.to_u64()].kind is .ExpressionStatement && nodes[u.bound.parent[up.to_u64()].to_u64()].kind is .SourceFile
+}

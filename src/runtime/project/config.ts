@@ -21,6 +21,7 @@ import {
   mutateTextFileRevisionAware,
   type RevisionedTextSnapshot,
 } from '../../platform/revisioned-file.js';
+import { readSuppressionDir } from '../../storage/suppression-store.js';
 
 const CONFIG_FILENAME = '.scipquery.json';
 
@@ -111,6 +112,14 @@ export function loadProjectConfig(projectRoot: string): ProjectConfig {
   }
   return requireSupportedProjectConfig(decodeProjectConfig(raw), configPath, 'read').config;
 }
+
+/** What is wrong with the config and the suppressions recorded beside it. */
+export const configProblems = (projectRoot: string, config: ProjectConfig): ConfigDiagnostic[] => [
+  ...validateProjectConfig(config, { projectRoot }),
+  ...readSuppressionDir(projectRoot).compatibility.issues.map(
+    ({ path, reason }): ConfigDiagnostic => ({ level: 'error', path, message: reason }),
+  ),
+];
 
 export function validateProjectConfig(
   config: ProjectConfig,
@@ -392,28 +401,6 @@ function validateSuppressionDecision(
       }
     }
   }
-}
-
-/**
- * Scaffold a default .scipquery.json in the project root.
- * Does not overwrite an existing config.
- */
-export function initProjectConfig(projectRoot: string, languages: string[]): string {
-  return initProjectConfigDetailed(projectRoot, languages).configPath;
-}
-
-interface InitProjectConfigResult {
-  configPath: string;
-  changed: boolean;
-}
-
-export function initProjectConfigDetailed(projectRoot: string, languages: string[]): InitProjectConfigResult {
-  const configPath = join(projectRoot, CONFIG_FILENAME);
-  const config: ProjectConfig = { languages: languages as ProjectConfig['languages'] };
-  const { changed } = mutateTextFileRevisionAware(configPath, (snapshot) =>
-    snapshot.revision.exists ? { kind: 'unchanged' } : { kind: 'write', text: serializeCurrentProjectConfig(config) },
-  );
-  return { configPath, changed };
 }
 
 /** The config after a change, which may already have been there. */

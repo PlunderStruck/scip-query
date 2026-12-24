@@ -48,8 +48,8 @@
         "paths": ["src/queries/health"]
       },
       {
-        "name": "queries/impact",
-        "paths": ["src/queries/impact"]
+        "name": "queries/map",
+        "paths": ["src/queries/map"]
       },
       {
         "name": "queries",
@@ -100,7 +100,7 @@
       "domain": [],
       "platform": ["domain"],
       "storage": ["domain", "platform"],
-      "source": ["domain", "platform", "storage"],
+      "source": ["platform", "storage"],
       "symbols": ["domain", "storage", "source"],
       "analysis": ["domain", "platform", "storage", "source", "symbols"],
       "reindex": ["domain", "platform", "storage", "source"],
@@ -108,25 +108,8 @@
       "queries/graph": ["domain", "storage", "symbols", "analysis"],
       "queries/cleanup": ["domain", "platform", "storage", "source", "symbols", "analysis"],
       "queries/health": ["domain", "platform", "storage", "source", "symbols", "analysis", "queries/graph"],
-      "queries/impact": [
-        "domain",
-        "platform",
-        "storage",
-        "source",
-        "symbols",
-        "analysis",
-        "queries/navigation",
-        "queries/graph",
-        "queries/cleanup"
-      ],
-      "queries": [
-        "analysis",
-        "queries/navigation",
-        "queries/graph",
-        "queries/cleanup",
-        "queries/health",
-        "queries/impact"
-      ],
+      "queries/map": ["domain", "storage", "source", "symbols", "analysis", "queries/navigation"],
+      "queries": ["queries/navigation", "queries/graph", "queries/cleanup", "queries/health", "queries/map"],
       "runtime/project": ["domain", "platform", "storage", "reindex"],
       "runtime/command-kit": ["platform", "storage", "runtime/project"],
       "runtime/cleanup": ["domain", "platform", "storage", "source", "symbols", "queries/cleanup"],
@@ -146,7 +129,6 @@
         "domain",
         "platform",
         "storage",
-        "reindex",
         "queries",
         "queries/health",
         "runtime/command-kit",

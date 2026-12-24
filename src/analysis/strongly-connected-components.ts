@@ -1,83 +1,103 @@
-interface StronglyConnectedComponentResult<Node> {
-  /**
-   * Components in reverse topological order: dependency sinks are emitted
-   * before the components that depend on them.
-   */
-  components: Node[][];
-  /** Component index for every node encountered as a key or dependency target. */
-  componentOf: Map<Node, number>;
+/** Nodes of a directed graph that can all reach each other. */
+
+/** The groups, each after those it leads to. */
+export function stronglyConnectedComponents<Node>(graph: ReadonlyMap<Node, ReadonlySet<Node>>): Node[][] {
+  const numbers = new Map<Node, number>();
+  const numberOf = (node: Node): number => {
+    const known = numbers.get(node) ?? numbers.size;
+    numbers.set(node, known);
+    return known;
+  };
+  const edges = [...graph].flatMap(([node, targets]) => {
+    const source = numberOf(node);
+    return [...targets].map((target) => ({ source, target: numberOf(target) }));
+  });
+  const components: Node[][] = [];
+  const componentOf = componentNumbers(numbers.size, edges);
+  for (const [node, number] of numbers) (components[componentOf[number]!] ??= []).push(node);
+  return components;
 }
 
-/**
- * Condense a directed graph into mutually reachable components.
- *
- * This is iterative Tarjan rather than recursive Tarjan so a large, deep
- * repository graph cannot overflow the JavaScript call stack.
- */
-export function stronglyConnectedComponents<Node>(
-  graph: ReadonlyMap<Node, ReadonlySet<Node>>,
-): StronglyConnectedComponentResult<Node> {
-  const componentOf = new Map<Node, number>();
-  const components: Node[][] = [];
-  const indices = new Map<Node, number>();
-  const lowlink = new Map<Node, number>();
-  const onStack = new Set<Node>();
-  const stack: Node[] = [];
-  let nextIndex = 0;
+/** The same for nodes numbered from zero: the number of the group of each. */
+export function componentNumbers(
+  nodes: number,
+  edges: readonly { source: number; target: number }[],
+): Readonly<Int32Array> {
+  const starts = new Int32Array(nodes + 1);
+  for (const { source } of edges) starts[source + 1]! += 1;
+  for (let node = 0; node < nodes; node++) starts[node + 1]! += starts[node]!;
+  const targets = new Int32Array(edges.length);
+  const filled = starts.slice();
+  for (const { source, target } of edges) targets[filled[source]!++] = target;
+  const search = new Search(nodes, starts, targets);
+  for (let node = 0; node < nodes; node++) search.from(node);
+  return search.component;
+}
 
-  type Frame = { node: Node; iter: Iterator<Node>; pendingChild: Node | null };
-  const neighborsOf = (node: Node): Iterator<Node> => (graph.get(node) ?? []).values();
+/** Tarjan's algorithm without recursion, which a long chain of files would overflow. */
+class Search {
+  /** -1 as long as the group of a node is not complete. */
+  readonly component: Int32Array;
+  #components = 0;
+  #visits = 0;
+  /** When a node was visited, from 1. */
+  readonly #reached: Int32Array;
+  /** The earliest visit of an open node it leads to. */
+  readonly #low: Int32Array;
+  /** The next edge of each node to follow. */
+  readonly #next: Int32Array;
+  readonly #open: number[] = [];
 
-  function enterNode(node: Node, callStack: Frame[]): void {
-    indices.set(node, nextIndex);
-    lowlink.set(node, nextIndex);
-    nextIndex += 1;
-    stack.push(node);
-    onStack.add(node);
-    callStack.push({ node, iter: neighborsOf(node), pendingChild: null });
+  constructor(
+    nodes: number,
+    /** Where the targets of each node begin. */
+    private readonly starts: Int32Array,
+    private readonly targets: Int32Array,
+  ) {
+    this.component = new Int32Array(nodes).fill(-1);
+    this.#reached = new Int32Array(nodes);
+    this.#low = new Int32Array(nodes);
+    this.#next = starts.slice();
   }
 
-  function emitComponent(root: Node): void {
-    if (lowlink.get(root) !== indices.get(root)) return;
-    const component: Node[] = [];
-    while (true) {
-      const member = stack.pop()!;
-      onStack.delete(member);
-      component.push(member);
-      componentOf.set(member, components.length);
-      if (member === root) break;
-    }
-    components.push(component);
-  }
-
-  function advanceFrame(callStack: Frame[]): void {
-    const frame = callStack[callStack.length - 1]!;
-    if (frame.pendingChild !== null) {
-      const child = frame.pendingChild;
-      frame.pendingChild = null;
-      lowlink.set(frame.node, Math.min(lowlink.get(frame.node)!, lowlink.get(child)!));
-    }
-    const next = frame.iter.next();
-    if (next.done) {
-      emitComponent(frame.node);
-      callStack.pop();
-      return;
-    }
-    const child = next.value;
-    if (!indices.has(child)) {
-      frame.pendingChild = child;
-      enterNode(child, callStack);
-    } else if (onStack.has(child)) {
-      lowlink.set(frame.node, Math.min(lowlink.get(frame.node)!, indices.get(child)!));
+  from(start: number): void {
+    if (this.#reached[start]) return;
+    const way = [this.#enter(start)];
+    while (way.length > 0) {
+      const node = way.at(-1)!;
+      const target = this.#firstUnseen(node);
+      if (target !== -1) way.push(this.#enter(target));
+      else {
+        way.pop();
+        this.#leave(node, way.at(-1));
+      }
     }
   }
 
-  for (const start of graph.keys()) {
-    if (indices.has(start)) continue;
-    const callStack: Frame[] = [];
-    enterNode(start, callStack);
-    while (callStack.length > 0) advanceFrame(callStack);
+  #enter(node: number): number {
+    this.#reached[node] = this.#low[node] = ++this.#visits;
+    this.#open.push(node);
+    return node;
   }
 
-  return { components, componentOf };
+  #firstUnseen(node: number): number {
+    while (this.#next[node]! < this.starts[node + 1]!) {
+      const target = this.targets[this.#next[node]!++]!;
+      if (!this.#reached[target]) return target;
+      if (this.component[target] === -1) this.#lower(node, this.#reached[target]!);
+    }
+    return -1;
+  }
+
+  #leave(node: number, parent: number | undefined): void {
+    if (parent !== undefined) this.#lower(parent, this.#low[node]!);
+    if (this.#low[node] !== this.#reached[node]) return;
+    const from = this.#open.lastIndexOf(node);
+    for (const member of this.#open.splice(from)) this.component[member] = this.#components;
+    this.#components += 1;
+  }
+
+  #lower(node: number, visit: number): void {
+    if (visit < this.#low[node]!) this.#low[node] = visit;
+  }
 }

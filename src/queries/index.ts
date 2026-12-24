@@ -1,24 +1,19 @@
 export { refs } from './navigation/refs.js';
-export { deps, rdeps } from './navigation/deps.js';
-export { system } from './navigation/system.js';
+export { map } from './map/map.js';
+export { mutualParts } from './map/parts.js';
 export { dead } from './cleanup/dead.js';
 export { outline } from './navigation/outline.js';
-export { cycles } from './graph/cycles.js';
-export { analyzeArchitectureGraph, architecture, architectureFindingIdentities } from './graph/architecture.js';
-export { callGraph } from './navigation/call-graph.js';
-export { affected } from './graph/affected.js';
-export { coChange } from './cleanup/co-change.js';
-export { repositoryContext } from './impact/context.js';
-export { createBaseContentReader, readBaseContents } from '../analysis/base-content.js';
-export { diffImpact, diffImpactPlan } from './impact/diff-impact.js';
-export { codeBatch } from './navigation/code.js';
+export { architecture, architectureFindingIdentities } from './graph/architecture.js';
+export { trace, traceBetween } from './navigation/trace.js';
+export { code } from './navigation/code.js';
 
 export type { RefResult, RelatedMember } from './navigation/refs.js';
-export type { DepResult } from './navigation/deps.js';
-export type { SystemLink, SystemMap, SystemPart } from './navigation/system.js';
+export type { ConnectedFile, Declared, FileMap } from './map/file-map.js';
+export type { MapStart, PartsMap } from './map/map.js';
+export type { MapOffer } from './map/offers.js';
+export type { MapLink, MapPart, MutualParts } from './map/parts.js';
 export type { UnusedDeclaration, UnusedFile } from './cleanup/unused.js';
 export type { OutlineNode } from './navigation/outline.js';
-export type { CycleStep, DependencyCycle } from './graph/cycles.js';
 export type {
   ArchitectureAmbiguousFile,
   ArchitectureBoundaryEdge,
@@ -30,34 +25,10 @@ export type {
   ArchitectureReciprocalPair,
   ArchitectureReport,
 } from './graph/architecture.js';
-export type { CallEdge, CallGraphResult } from './navigation/call-graph.js';
-export type {
-  CodeBatchEntry,
-  CodeBatchResult,
-  CodeFileCoverage,
-  CodeFileDefinitionLedgerEntry,
-  CodeFileMemberMode,
-  CodeResolutionCandidate,
-  CodeResult,
-  CodeSelectorKind,
-  CodeSelectorStatus,
-} from './navigation/code.js';
-export type { LiteralValue } from './navigation/literal-values.js';
-export type { AffectedResult } from './graph/affected.js';
+export type { Trace, TraceBetween, TraceNode, TraceOptions } from './navigation/trace.js';
+export type { CodeResult, SourceCode } from './navigation/code.js';
 export type { DeadCode, MentionedFile } from './cleanup/dead.js';
 export type { Removable, RemovableDeclaration, RemovableFile } from './cleanup/removable.js';
-export type { CoChange, CoChangeOptions, CoChangePair } from './cleanup/co-change.js';
-export type {
-  ContextEdge,
-  ContextExport,
-  ContextOptions,
-  FileContext,
-  ModuleContext,
-  RepositoryContext,
-  SymbolContext,
-} from './impact/context.js';
-export type { BaseContentReader, BaseContentResult, BaseContentsLookupOptions } from '../analysis/base-content.js';
-export type { DiffImpactPlan, DiffImpactResult } from './impact/diff-impact.js';
 export { health } from './health/health.js';
 export type { HealthOptions, HealthReport } from './health/health.js';
 export { review } from './health/review.js';

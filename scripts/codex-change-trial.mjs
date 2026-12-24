@@ -63,7 +63,7 @@ export async function runChangeTrial(options) {
     const environment = changeTrialEnvironment(work, sandbox, cli, options.mode);
     if (options.mode === 'treatment') {
       const started = Date.now();
-      await runLogged(process.execPath, [cli, 'reindex', '--force'], {
+      await runLogged(process.execPath, [cli, 'doctor', '--rebuild'], {
         cwd: sandbox.repository,
         env: environment,
         output,

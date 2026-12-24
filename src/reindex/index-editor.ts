@@ -123,7 +123,7 @@ export class IndexEditor {
   private adoptDocument(row: DocumentRow, read: Reads, ids: Map<number, number>): void {
     this.take(row.path);
     this.indexed.add(row.path);
-    const { documentRow, body, chunk, mention, declare, functionRow, importRow, override } = this.statements;
+    const { documentRow, body, chunk, mention, declare, functionRow, keyedCall, importRow, override } = this.statements;
     const idOf = (id: number): number => {
       let known = ids.get(id);
       if (known === undefined) {
@@ -140,6 +140,7 @@ export class IndexEditor {
       body.run(documentId, idOf(symbol!), ...range);
     for (const [symbol, ...rest] of read.functions.all(row.id) as [number | null, ...unknown[]][])
       functionRow.run(documentId, idIfAny(symbol), ...rest);
+    for (const call of read.keyedCalls.all(row.id) as unknown[][]) keyedCall.run(documentId, ...call);
     for (const [target, ...rest] of read.imports.all(row.id) as [number | null, ...unknown[]][])
       importRow.run(documentId, idIfAny(target), ...rest);
     for (const [base, member, line] of read.overrides.all(row.id) as [number, number, number][])
@@ -225,7 +226,7 @@ export class IndexEditor {
     for (const symbol of mentions.all(id) as number[]) this.touched.add(symbol);
     this.db.prepare('DELETE FROM mentions WHERE chunk_id IN (SELECT id FROM chunks WHERE document_id = ?)').run(id);
     this.db.prepare('DELETE FROM chunks WHERE document_id = ?').run(id);
-    for (const table of ['defn_enclosing_ranges', 'functions', 'imports', 'overrides'])
+    for (const table of ['defn_enclosing_ranges', 'functions', 'keyed_calls', 'imports', 'overrides'])
       this.db.prepare(`DELETE FROM ${table} WHERE document_id = ?`).run(id);
     this.db.prepare('DELETE FROM documents WHERE id = ?').run(id);
     return true;
@@ -268,6 +269,7 @@ const symbolColumns = (name: string | null, declared: DeclaredSymbol | null | un
 
 const FUNCTION_COLUMNS =
   'name, start_line, start_char, end_line, end_char, traits, cyclomatic, cognitive, tokens, whole_hash, body_hash, shape_hash, points, sketch';
+const KEYED_COLUMNS = 'start_line, start_char, end_line, end_char, name, key, hands';
 const IMPORT_COLUMNS = 'line, form, types_only, leads, specifier, probed';
 const places = (columns: string): string => columns.replaceAll(/\w+/g, '?');
 
@@ -289,6 +291,7 @@ const prepareStatements = (db: Database.Database) => ({
   functionRow: db.prepare(
     `INSERT INTO functions (document_id, symbol_id, ${FUNCTION_COLUMNS}) VALUES (?, ?, ${places(FUNCTION_COLUMNS)})`,
   ),
+  keyedCall: db.prepare(`INSERT INTO keyed_calls (document_id, ${KEYED_COLUMNS}) VALUES (?, ${places(KEYED_COLUMNS)})`),
   importRow: db.prepare(
     `INSERT INTO imports (document_id, target_id, ${IMPORT_COLUMNS}) VALUES (?, ?, ${places(IMPORT_COLUMNS)})`,
   ),
@@ -319,6 +322,7 @@ const prepareReads = (db: Database.Database) => ({
     )
     .raw(),
   functions: db.prepare(`SELECT symbol_id, ${FUNCTION_COLUMNS} FROM functions WHERE document_id = ? ORDER BY id`).raw(),
+  keyedCalls: db.prepare(`SELECT ${KEYED_COLUMNS} FROM keyed_calls WHERE document_id = ? ORDER BY id`).raw(),
   imports: db.prepare(`SELECT target_id, ${IMPORT_COLUMNS} FROM imports WHERE document_id = ? ORDER BY id`).raw(),
   overrides: db.prepare('SELECT base_id, member_id, line FROM overrides WHERE document_id = ?').raw(),
   chunks: db.prepare(

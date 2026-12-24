@@ -1,5 +1,5 @@
 {
-  "digest": "0fd88af1b9bde3bc48f55121d4ccfdc366d5af22716689f93ee16ce6ebbd3754",
+  "digest": "ed3b44760cca3daefd96f5eab69be7d735c84b344aca77b872964aecfa5ff4e8",
   "kind": "scip-query-api-manifest",
   "schemaVersion": 1,
   "surface": {
@@ -36,23 +36,8 @@
         "types": "dist/index.d.ts"
       },
       "./queries": {
-        "declaration": "export { RefResult, refs, RelatedMember } from \"./refs.js\";\n\nexport { DepResult, deps, rdeps } from \"./deps.js\";\n\nexport { system, SystemLink, SystemMap, SystemPart } from \"./system.js\";\n\nexport { d as dead, D as DeadCode, M as MentionedFile, R as Removable, a as RemovableDeclaration, b as RemovableFile, U as UnusedDeclaration, c as UnusedFile } from \"../dead-<hash>.js\";\n\nexport { outline, OutlineNode } from \"./outline.js\";\n\nexport { cycles, CycleStep, DependencyCycle } from \"./cycles.js\";\n\nexport { analyzeArchitectureGraph, architecture, ArchitectureAmbiguousFile, ArchitectureBoundaryEdge, ArchitectureBoundarySummary, ArchitectureCoverage, ArchitectureCycle, ArchitectureFileEdge, architectureFindingIdentities, ArchitecturePolicyStatus, ArchitectureReciprocalPair, ArchitectureReport } from \"./architecture.js\";\n\nexport { CallEdge, callGraph, CallGraphResult } from \"./call-graph.js\";\n\nexport { affected, AffectedResult } from \"./affected.js\";\n\nexport { coChange, CoChange, CoChangeOptions, CoChangePair } from \"./co-change.js\";\n\nexport { ContextEdge, ContextExport, ContextOptions, FileContext, ModuleContext, repositoryContext, RepositoryContext, SymbolContext } from \"./context.js\";\n\nexport { diffImpact, diffImpactPlan, DiffImpactPlan, DiffImpactResult } from \"./diff-impact.js\";\n\nexport { i as codeBatch, C as CodeBatchEntry, a as CodeBatchResult, b as CodeFileCoverage, c as CodeFileDefinitionLedgerEntry, d as CodeFileMemberMode, e as CodeResolutionCandidate, f as CodeResult, g as CodeSelectorKind, h as CodeSelectorStatus, L as LiteralValue } from \"../code-<hash>.js\";\n\nexport { health, HealthOptions, HealthReport } from \"./health.js\";\n\nexport { FunctionChange, review, ReviewFinding, ReviewOptions, ReviewReport } from \"./review.js\";\n\nexport { F as Finding, a as FindingRule, b as FindingSite } from \"../suppressions-<hash>.js\";\n\nexport { C as ComparedFunction, a as ComparedLine, f as compareFunctions, b as Comparison, c as Copy, d as CopyGroup, n as nearCopies, R as Resemblance, S as SharedCalls, e as SimilarOptions, s as similarTo } from \"../similar-<hash>.js\";\n\nimport \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\nimport \"../symbol-types-<hash>.js\";\n\nimport \"../git-history-<hash>.js\";\n\nimport \"../source-roles-<hash>.js\";\n\nimport \"../function-rows-<hash>.js\";\n\ntype BaseContentResult = {\n    state: 'present';\n    content: string;\n} | {\n    state: 'absent';\n} | {\n    state: 'unavailable';\n    reason: string;\n};\n\ntype BaseContentReader = (relativePath: string) => BaseContentResult;\n\ninterface BaseContentsLookupOptions {\n    projectRoot: string;\n    base: string;\n    relativePaths: readonly string[];\n}\n\ndeclare function readBaseContents({ projectRoot, base, relativePaths, }: BaseContentsLookupOptions): Map<string, BaseContentResult>;\n\ndeclare function createBaseContentReader({ preloadPaths, ...revision }: Omit<BaseContentsLookupOptions, 'relativePaths'> & {\n    preloadPaths?: readonly string[];\n}): BaseContentReader;\n\nexport { type BaseContentReader, type BaseContentResult, type BaseContentsLookupOptions, createBaseContentReader, readBaseContents };\n",
+        "declaration": "export { RefResult, refs, RelatedMember } from \"./refs.js\";\n\nexport { C as ConnectedFile, D as Declared, F as FileMap, m as map, M as MapLink, a as MapOffer, b as MapPart, c as MapStart, e as mutualParts, d as MutualParts, o as outline, O as OutlineNode, P as PartsMap } from \"../map-<hash>.js\";\n\nexport { d as dead, D as DeadCode, M as MentionedFile, R as Removable, a as RemovableDeclaration, b as RemovableFile, U as UnusedDeclaration, c as UnusedFile } from \"../dead-<hash>.js\";\n\nexport { architecture, ArchitectureAmbiguousFile, ArchitectureBoundaryEdge, ArchitectureBoundarySummary, ArchitectureCoverage, ArchitectureCycle, ArchitectureFileEdge, architectureFindingIdentities, ArchitecturePolicyStatus, ArchitectureReciprocalPair, ArchitectureReport } from \"./architecture.js\";\n\nexport { trace, Trace, traceBetween, TraceBetween, TraceNode, TraceOptions } from \"./trace.js\";\n\nexport { code, CodeResult, SourceCode } from \"./code.js\";\n\nexport { health, HealthOptions, HealthReport } from \"./health.js\";\n\nexport { FunctionChange, review, ReviewFinding, ReviewOptions, ReviewReport } from \"./review.js\";\n\nexport { F as Finding, a as FindingRule, b as FindingSite } from \"../suppressions-<hash>.js\";\n\nexport { C as ComparedFunction, a as ComparedLine, f as compareFunctions, b as Comparison, c as Copy, d as CopyGroup, n as nearCopies, R as Resemblance, S as SharedCalls, e as SimilarOptions, s as similarTo } from \"../similar-<hash>.js\";\n\nimport \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\nimport \"../symbol-types-<hash>.js\";\n\nimport \"../source-roles-<hash>.js\";\n\nimport \"../git-history-<hash>.js\";\n\nimport \"../function-rows-<hash>.js\";\n",
         "exports": [
-          {
-            "kind": "function",
-            "name": "affected",
-            "signature": "declare function affected(db: ScipDatabase, symbolPattern: string, { maxDepth, scope }?: {\n    maxDepth?: number;\n    scope?: string;\n}): PossibleImpactClosureResult;"
-          },
-          {
-            "kind": "type",
-            "name": "AffectedResult",
-            "signature": "interface AffectedResult {\n    symbol: string;\n    shortName: string;\n    file: string;\n    depth: number;\n}"
-          },
-          {
-            "kind": "function",
-            "name": "analyzeArchitectureGraph",
-            "signature": "declare function analyzeArchitectureGraph(fileGraph: ReadonlyMap<string, ReadonlySet<string>>, indexedFiles: readonly string[], config?: ArchitectureConfig, opts?: {\n    isModuleHierarchyFile?: (file: string) => boolean;\n    testBoundaryViolations?: TestBoundaryViolation[];\n    scope?: string;\n}): ArchitectureReport;"
-          },
           {
             "kind": "function",
             "name": "architecture",
@@ -109,104 +94,14 @@
             "signature": "interface ArchitectureReport {\n    testDependencies: number;\n    configured: boolean;\n    boundaries: ArchitectureBoundarySummary[];\n    edges: ArchitectureBoundaryEdge[];\n    forbiddenEdges: ArchitectureBoundaryEdge[];\n    testEdges?: ArchitectureBoundaryEdge[];\n    testForbiddenEdges?: ArchitectureBoundaryEdge[];\n    reciprocalPairs: ArchitectureReciprocalPair[];\n    cycles: ArchitectureCycle[];\n    coarseBoundaries: ArchitectureCoarseBoundary[];\n    staleAllowances: ArchitectureStaleAllowance[];\n    boundaryLimits: ArchitectureBoundaryLimit[];\n    fragileEdges: ArchitectureBoundaryEdge[];\n    testBoundaryViolations: TestBoundaryViolation[];\n    coverage: ArchitectureCoverage;\n    policyCoverage: ArchitecturePolicyCoverage;\n}"
           },
           {
-            "kind": "type",
-            "name": "BaseContentReader",
-            "signature": "type BaseContentReader = (relativePath: string) => BaseContentResult;"
-          },
-          {
-            "kind": "type",
-            "name": "BaseContentResult",
-            "signature": "type BaseContentResult = {\n    state: 'present';\n    content: string;\n} | {\n    state: 'absent';\n} | {\n    state: 'unavailable';\n    reason: string;\n};"
-          },
-          {
-            "kind": "type",
-            "name": "BaseContentsLookupOptions",
-            "signature": "interface BaseContentsLookupOptions {\n    projectRoot: string;\n    base: string;\n    relativePaths: readonly string[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CallEdge",
-            "signature": "interface CallEdge {\n    symbol: string;\n    shortName: string;\n    file: string;\n    relationship: 'call' | 'possible-call' | 'use';\n    site: {\n        file: string;\n        line: number;\n    };\n}"
-          },
-          {
             "kind": "function",
-            "name": "callGraph",
-            "signature": "declare function callGraph(db: ScipDatabase, symbolPattern: string): CallGraphResult | null;"
-          },
-          {
-            "kind": "type",
-            "name": "CallGraphResult",
-            "signature": "interface CallGraphResult {\n    symbol: string;\n    shortName: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    callers: CallEdge[];\n    callees: CallEdge[];\n}"
-          },
-          {
-            "kind": "function",
-            "name": "coChange",
-            "signature": "declare function coChange(db: ScipDatabase, asked?: string, options?: CoChangeOptions): CoChange;"
-          },
-          {
-            "kind": "type",
-            "name": "CoChange",
-            "signature": "interface CoChange {\n    file: string | null;\n    commits: number | null;\n    pairs: CoChangePair[];\n    omitted: number;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CoChangeOptions",
-            "signature": "interface CoChangeOptions {\n    minTogether?: number;\n    includeLinked?: boolean;\n    limit?: number;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CoChangePair",
-            "signature": "interface CoChangePair extends ChangedTogether {\n    link: KnownLink;\n}"
-          },
-          {
-            "kind": "function",
-            "name": "codeBatch",
-            "signature": "declare function codeBatch(db: ScipDatabase, selectors: readonly string[], opts?: {\n    context?: number;\n    members?: CodeFileMemberMode;\n    localCalls?: boolean;\n    literals?: boolean;\n}): CodeBatchResult;"
-          },
-          {
-            "kind": "type",
-            "name": "CodeBatchEntry",
-            "signature": "interface CodeBatchEntry {\n    selector: string;\n    status: CodeSelectorStatus;\n    kind: CodeSelectorKind;\n    totalCandidates: number;\n    results: CodeResult[];\n    candidates: CodeResolutionCandidate[];\n    omittedCandidates: number;\n    suggestions: string[];\n    fileCoverage?: CodeFileCoverage;\n    reason?: 'definition-source-unreadable' | 'definition-not-found' | 'definition-index-stale';\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CodeBatchResult",
-            "signature": "interface CodeBatchResult {\n    requested: number;\n    matched: number;\n    ambiguous: number;\n    missing: number;\n    entries: CodeBatchEntry[];\n    literalValues: LiteralValue[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CodeFileCoverage",
-            "signature": "interface CodeFileCoverage {\n    members: CodeFileMemberMode;\n    totalDefinitions: number;\n    returnedDefinitions: number;\n    omitted: CodeFileDefinitionLedgerEntry[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CodeFileDefinitionLedgerEntry",
-            "signature": "interface CodeFileDefinitionLedgerEntry extends CodeResolutionCandidate {\n    signature: string | null;\n    depth: number;\n    nestedDefinitions: number;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CodeFileMemberMode",
-            "signature": "type CodeFileMemberMode = 'exported' | 'all';"
-          },
-          {
-            "kind": "type",
-            "name": "CodeResolutionCandidate",
-            "signature": "interface CodeResolutionCandidate {\n    symbol: string;\n    shortName: string;\n    relativePath: string;\n    startLine: number;\n    endLine: number;\n}"
+            "name": "code",
+            "signature": "declare function code(db: ScipDatabase, asked: readonly string[]): CodeResult;"
           },
           {
             "kind": "type",
             "name": "CodeResult",
-            "signature": "interface CodeResult {\n    symbol: string;\n    shortName: string;\n    relativePath: string;\n    startLine: number;\n    endLine: number;\n    language: string | null;\n    source: string;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CodeSelectorKind",
-            "signature": "type CodeSelectorKind = 'source' | 'file-source';"
-          },
-          {
-            "kind": "type",
-            "name": "CodeSelectorStatus",
-            "signature": "type CodeSelectorStatus = 'matched' | 'ambiguous' | 'missing';"
+            "signature": "interface CodeResult {\n    sources: SourceCode[];\n    missing: string[];\n}"
           },
           {
             "kind": "type",
@@ -230,18 +125,8 @@
           },
           {
             "kind": "type",
-            "name": "ContextEdge",
-            "signature": "interface ContextEdge extends CallEdge {\n    code: string;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ContextExport",
-            "signature": "interface ContextExport {\n    symbol: string;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    usedBy: string[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ContextOptions",
-            "signature": "interface ContextOptions {\n    impactDepth?: number;\n    scope?: string;\n}"
+            "name": "ConnectedFile",
+            "signature": "interface ConnectedFile {\n    file: string;\n    relation: 'import' | 'symbol-use';\n}"
           },
           {
             "kind": "type",
@@ -255,21 +140,6 @@
           },
           {
             "kind": "function",
-            "name": "createBaseContentReader",
-            "signature": "declare function createBaseContentReader({ preloadPaths, ...revision }: Omit<BaseContentsLookupOptions, 'relativePaths'> & {\n    preloadPaths?: readonly string[];\n}): BaseContentReader;"
-          },
-          {
-            "kind": "function",
-            "name": "cycles",
-            "signature": "declare function cycles(db: ScipDatabase, { scope, includeTests }?: {\n    scope?: string;\n    includeTests?: boolean;\n}): DependencyCycle[];"
-          },
-          {
-            "kind": "type",
-            "name": "CycleStep",
-            "signature": "interface CycleStep {\n    from: string;\n    to: string;\n    line?: number;\n}"
-          },
-          {
-            "kind": "function",
             "name": "dead",
             "signature": "declare function dead(db: ScipDatabase, { scope }?: {\n    scope?: string;\n}): DeadCode;"
           },
@@ -280,48 +150,18 @@
           },
           {
             "kind": "type",
-            "name": "DependencyCycle",
-            "signature": "interface DependencyCycle {\n    kind: 'load' | 'deferred' | 'use';\n    files: string[];\n    steps: CycleStep[];\n}"
+            "name": "Declared",
+            "signature": "interface Declared extends Omit<OutlineNode, 'children'> {\n    usedBy: string[];\n    usedThroughBase: string[];\n    children: Declared[];\n}"
           },
           {
             "kind": "type",
-            "name": "DepResult",
-            "signature": "interface DepResult {\n    relativePath: string;\n    relation: FileDependencyRelation;\n}"
-          },
-          {
-            "kind": "function",
-            "name": "deps",
-            "signature": "declare function deps(db: ScipDatabase, filePattern: string): DepResult[];"
-          },
-          {
-            "kind": "function",
-            "name": "diffImpact",
-            "signature": "declare function diffImpact(db: ScipDatabase, opts?: {\n    base?: string;\n}): DiffImpactResult;"
-          },
-          {
-            "kind": "function",
-            "name": "diffImpactPlan",
-            "signature": "declare function diffImpactPlan(db: ScipDatabase, opts?: {\n    base?: string;\n}): DiffImpactPlan;"
-          },
-          {
-            "kind": "type",
-            "name": "DiffImpactPlan",
-            "signature": "interface DiffImpactPlan {\n    changedFileLines: string[];\n    changedFiles: string[];\n    changedRanges: ChangedLineRange[];\n    renamedFiles: RenamedFile[];\n    note?: string;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "DiffImpactResult",
-            "signature": "interface DiffImpactResult {\n    changedFiles: string[];\n    unindexedChangedFiles: string[];\n    changedSymbols: Array<{\n        symbol: string;\n        shortName: string;\n        file: string;\n        startLine: number;\n        endLine: number;\n        fanIn: number;\n    }>;\n    affectedConsumers: {\n        file: string;\n        symbols: string[];\n    }[];\n    outsideSymbols: ChangedLineRange[];\n    summary: {\n        totalChangedFiles: number;\n        totalChangedSymbols: number;\n        totalAffectedFiles: number;\n        note?: string;\n    };\n}"
-          },
-          {
-            "kind": "type",
-            "name": "FileContext",
-            "signature": "interface FileContext {\n    kind: 'file';\n    file: string;\n    exports: ContextExport[];\n    internal: string[];\n    imports: string[];\n    importedBy: string[];\n    history: FileHistory | null;\n}"
+            "name": "FileMap",
+            "signature": "interface FileMap {\n    kind: 'file';\n    file: string;\n    lines: number;\n    declarations: Declared[];\n    imports: ConnectedFile[];\n    importedBy: ConnectedFile[];\n    history: FileHistory | null;\n}"
           },
           {
             "kind": "type",
             "name": "Finding",
-            "signature": "interface Finding {\n    id: string;\n    rule: FindingRule;\n    evidence: 'derived' | 'candidate';\n    summary: string;\n    sites: FindingSite[];\n    score: number;\n    details: string[];\n}"
+            "signature": "interface Finding {\n    id: string;\n    rule: FindingRule;\n    evidence: 'derived' | 'candidate';\n    summary: string;\n    sites: FindingSite[];\n    score: number;\n    details: string[];\n    files?: string[];\n    cuts?: CircleCut[];\n}"
           },
           {
             "kind": "type",
@@ -351,12 +191,32 @@
           {
             "kind": "type",
             "name": "HealthReport",
-            "signature": "interface HealthReport {\n    files: number;\n    functions: number;\n    leftOut: Record<LeftOut, number>;\n    findings: Finding[];\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    coverage?: CoverageUse;\n}"
+            "signature": "interface HealthReport {\n    files: number;\n    functions: number;\n    leftOut: Record<LeftOut, number>;\n    findings: Finding[];\n    startWith: StartingPoint[];\n    hiddenCouplings: ChangedTogether[];\n    commits: number | null;\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    coverage?: CoverageUse;\n}"
+          },
+          {
+            "kind": "function",
+            "name": "map",
+            "signature": "declare function map(db: ScipDatabase, target?: string): PartsMap | FileMap;"
           },
           {
             "kind": "type",
-            "name": "LiteralValue",
-            "signature": "interface LiteralValue extends SourceSpan {\n    name: string;\n    source: string;\n}"
+            "name": "MapLink",
+            "signature": "interface MapLink {\n    name: string;\n    files: number;\n}"
+          },
+          {
+            "kind": "type",
+            "name": "MapOffer",
+            "signature": "interface MapOffer {\n    name: string;\n    file: string;\n    files: number;\n}"
+          },
+          {
+            "kind": "type",
+            "name": "MapPart",
+            "signature": "interface MapPart {\n    name: string;\n    files: number;\n    offers: MapOffer[];\n    dependsOn: MapLink[];\n    usedBy: MapLink[];\n}"
+          },
+          {
+            "kind": "type",
+            "name": "MapStart",
+            "signature": "interface MapStart {\n    file: string;\n    behind: number;\n    reason: Exclude<EntryReason, 'test' | 'tool' | 'example'>;\n}"
           },
           {
             "kind": "type",
@@ -364,9 +224,14 @@
             "signature": "interface MentionedFile {\n    file: string;\n    loc: number;\n    mention: Mention;\n}"
           },
           {
+            "kind": "function",
+            "name": "mutualParts",
+            "signature": "declare function mutualParts(parts: readonly MapPart[]): MutualParts[];"
+          },
+          {
             "kind": "type",
-            "name": "ModuleContext",
-            "signature": "interface ModuleContext {\n    kind: 'module';\n    files: string[];\n    exports: ContextExport[];\n    imports: string[];\n    importedBy: string[];\n}"
+            "name": "MutualParts",
+            "signature": "interface MutualParts {\n    parts: [\n        string,\n        string\n    ];\n    files: [\n        number,\n        number\n    ];\n}"
           },
           {
             "kind": "function",
@@ -381,22 +246,17 @@
           {
             "kind": "type",
             "name": "OutlineNode",
-            "signature": "interface OutlineNode {\n    symbol: string;\n    shortName: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    children: OutlineNode[];\n}"
+            "signature": "interface OutlineNode {\n    symbol: string | null;\n    shortName: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    decorators: string[];\n    children: OutlineNode[];\n}"
           },
           {
-            "kind": "function",
-            "name": "rdeps",
-            "signature": "declare function rdeps(db: ScipDatabase, filePattern: string): DepResult[];"
-          },
-          {
-            "kind": "function",
-            "name": "readBaseContents",
-            "signature": "declare function readBaseContents({ projectRoot, base, relativePaths, }: BaseContentsLookupOptions): Map<string, BaseContentResult>;"
+            "kind": "type",
+            "name": "PartsMap",
+            "signature": "interface PartsMap {\n    kind: 'project' | 'folder';\n    of: string | null;\n    basis: 'boundaries' | 'folders';\n    files: number;\n    leftOut: Record<LeftOut | 'example', number>;\n    parts: MapPart[];\n    offers: MapOffer[];\n    dependsOn: MapLink[];\n    usedBy: MapLink[];\n    starts: MapStart[];\n}"
           },
           {
             "kind": "type",
             "name": "RefResult",
-            "signature": "interface RefResult {\n    relativePath: string;\n    line: number;\n    evidence?: 'indexed-occurrence' | 'indexed-definition';\n    use?: SymbolReference['form'];\n    enclosing?: string;\n}"
+            "signature": "interface RefResult {\n    relativePath: string;\n    line: number;\n    code: string;\n    evidence?: 'indexed-occurrence' | 'indexed-definition';\n    use?: SymbolReference['form'];\n    enclosing?: string;\n}"
           },
           {
             "kind": "function",
@@ -424,16 +284,6 @@
             "signature": "interface RemovableFile {\n    file: string;\n    loc: number;\n    usedBy: string[];\n}"
           },
           {
-            "kind": "function",
-            "name": "repositoryContext",
-            "signature": "declare function repositoryContext(db: ScipDatabase, target: string, opts?: ContextOptions): RepositoryContext | null;"
-          },
-          {
-            "kind": "type",
-            "name": "RepositoryContext",
-            "signature": "type RepositoryContext = SymbolContext | FileContext | ModuleContext;"
-          },
-          {
             "kind": "type",
             "name": "Resemblance",
             "signature": "interface Resemblance {\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    copies: Copy[];\n    sameCalls: SharedCalls[];\n}"
@@ -456,7 +306,7 @@
           {
             "kind": "type",
             "name": "ReviewReport",
-            "signature": "interface ReviewReport {\n    base: string;\n    files: string[];\n    otherFiles: string[];\n    functions: FunctionChange[];\n    findings: ReviewFinding[];\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    importers: string[];\n    coverage?: CoverageUse;\n}"
+            "signature": "interface ReviewReport {\n    base: string;\n    files: string[];\n    otherFiles: string[];\n    functions: FunctionChange[];\n    findings: ReviewFinding[];\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    affected: AffectedFile[];\n    coverage?: CoverageUse;\n}"
           },
           {
             "kind": "type",
@@ -475,28 +325,38 @@
           },
           {
             "kind": "type",
-            "name": "SymbolContext",
-            "signature": "interface SymbolContext {\n    kind: 'symbol';\n    symbol: string;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    source: string;\n    callers: ContextEdge[];\n    callees: ContextEdge[];\n    handedOnBy: string[];\n    possible: {\n        relativePath: string;\n        line: number;\n    }[];\n    related: RelatedMember[];\n    indirect: AffectedResult[];\n    history: FileHistory | null;\n}"
+            "name": "SourceCode",
+            "signature": "interface SourceCode {\n    asked: string;\n    symbol: string | null;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    source: string;\n}"
           },
           {
             "kind": "function",
-            "name": "system",
-            "signature": "declare function system(db: ScipDatabase, selector?: string): SystemMap;"
+            "name": "trace",
+            "signature": "declare function trace(db: ScipDatabase, target: string, { depth, room }?: TraceOptions): Trace | null;"
           },
           {
             "kind": "type",
-            "name": "SystemLink",
-            "signature": "interface SystemLink {\n    name: string;\n    files: number;\n}"
+            "name": "Trace",
+            "signature": "interface Trace extends Traced {\n    source: string | null;\n    packages: string[];\n    values: string[];\n    callers: TraceNode[];\n    tests: number;\n    callees: TraceNode[];\n}"
+          },
+          {
+            "kind": "function",
+            "name": "traceBetween",
+            "signature": "declare function traceBetween(db: ScipDatabase, first: string, second: string): TraceBetween | null;"
           },
           {
             "kind": "type",
-            "name": "SystemMap",
-            "signature": "interface SystemMap {\n    of: string | null;\n    basis: 'boundaries' | 'folders';\n    files: number;\n    parts: SystemPart[];\n}"
+            "name": "TraceBetween",
+            "signature": "interface TraceBetween {\n    from: Traced;\n    to: Traced;\n    relation: 'leads' | 'led' | 'common' | 'none';\n    start: Traced | null;\n    ways: TraceNode[];\n}"
           },
           {
             "kind": "type",
-            "name": "SystemPart",
-            "signature": "interface SystemPart {\n    name: string;\n    files: number;\n    dependsOn: SystemLink[];\n    usedBy: SystemLink[];\n}"
+            "name": "TraceNode",
+            "signature": "interface TraceNode {\n    symbol: string | null;\n    name: string;\n    file: string;\n    line: number;\n    relationship: Step['relationship'];\n    site: Step['site'];\n    through?: string;\n    within: string[];\n    next: TraceNode[];\n    omitted: number;\n    why?: 'elsewhere' | 'shared' | 'room';\n    packages: string[];\n    values: string[];\n}"
+          },
+          {
+            "kind": "type",
+            "name": "TraceOptions",
+            "signature": "interface TraceOptions {\n    depth?: number;\n    room?: number;\n}"
           },
           {
             "kind": "type",
@@ -510,32 +370,6 @@
           }
         ],
         "types": "dist/queries/index.d.ts"
-      },
-      "./queries/affected": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface AffectedResult {\n    symbol: string;\n    shortName: string;\n    file: string;\n    depth: number;\n}\n\ninterface PossibleImpactCoverage {\n    status: 'accounted' | 'bounded' | 'incomplete';\n    maxDepth: number;\n    reachedDepth: number;\n    remainingFrontierSymbols: number;\n    reasons: string[];\n}\n\ninterface PossibleImpactClosureResult {\n    rows: AffectedResult[];\n    coverage: PossibleImpactCoverage;\n}\n\ndeclare function affected(db: ScipDatabase, symbolPattern: string, { maxDepth, scope }?: {\n    maxDepth?: number;\n    scope?: string;\n}): PossibleImpactClosureResult;\n\nexport { affected, type AffectedResult, type PossibleImpactClosureResult, type PossibleImpactCoverage };\n",
-        "exports": [
-          {
-            "kind": "function",
-            "name": "affected",
-            "signature": "declare function affected(db: ScipDatabase, symbolPattern: string, { maxDepth, scope }?: {\n    maxDepth?: number;\n    scope?: string;\n}): PossibleImpactClosureResult;"
-          },
-          {
-            "kind": "type",
-            "name": "AffectedResult",
-            "signature": "interface AffectedResult {\n    symbol: string;\n    shortName: string;\n    file: string;\n    depth: number;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "PossibleImpactClosureResult",
-            "signature": "interface PossibleImpactClosureResult {\n    rows: AffectedResult[];\n    coverage: PossibleImpactCoverage;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "PossibleImpactCoverage",
-            "signature": "interface PossibleImpactCoverage {\n    status: 'accounted' | 'bounded' | 'incomplete';\n    maxDepth: number;\n    reachedDepth: number;\n    remainingFrontierSymbols: number;\n    reasons: string[];\n}"
-          }
-        ],
-        "types": "dist/queries/affected.d.ts"
       },
       "./queries/architecture": {
         "declaration": "import { A as ArchitectureConfig } from \"../config-types-<hash>.js\";\n\nimport { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface TestBoundaryViolation {\n    testFile: string;\n    ownerBoundary: string | null;\n    importedFile: string;\n    importedBoundary: string;\n    reason: 'outside-owner-policy' | 'unowned-test';\n}\n\ntype ArchitecturePolicyStatus = 'allowed' | 'forbidden' | 'undeclared';\n\ninterface ArchitectureFileEdge {\n    fromFile: string;\n    toFile: string;\n}\n\ninterface ArchitectureBoundaryEdge {\n    from: string;\n    to: string;\n    policyStatus: ArchitecturePolicyStatus;\n    fileEdgeCount: number;\n    importerCount: number;\n    importedFileCount: number;\n    examples: ArchitectureFileEdge[];\n    fragile: boolean;\n}\n\ninterface ArchitectureBoundarySummary {\n    name: string;\n    paths: string[];\n    fileCount: number;\n    dependencyPolicyDeclared: boolean;\n}\n\ninterface ArchitectureAmbiguousFile {\n    file: string;\n    boundaries: string[];\n}\n\ninterface ArchitectureReciprocalPair {\n    boundaries: [\n        string,\n        string\n    ];\n    forward: ArchitectureBoundaryEdge;\n    reverse: ArchitectureBoundaryEdge;\n}\n\ninterface ArchitectureCycle {\n    fileCycleMembers?: string[];\n    origin?: 'contains-file-cycle' | 'grouping-only';\n    boundaries: string[];\n    internalEdges: ArchitectureBoundaryEdge[];\n    narrowestEdges: ArchitectureBoundaryEdge[];\n    violatesPolicy: boolean;\n}\n\ninterface ArchitectureCoverage {\n    scope?: string;\n    brokenImports?: {\n        file: string;\n        line: number;\n        specifier: string;\n    }[];\n    totalFiles: number;\n    mappedFiles: number;\n    unmappedFiles: string[];\n    ambiguousFiles: ArchitectureAmbiguousFile[];\n}\n\ninterface ArchitecturePolicyCoverage {\n    declaredRows: number;\n    totalBoundaries: number;\n    missingRows: string[];\n    requiresCompletePolicy: boolean;\n    requiresCompleteCoverage?: boolean;\n    requiresMinimalPolicy: boolean;\n}\n\ninterface ArchitectureStaleAllowance {\n    from: string;\n    to: string;\n}\n\ninterface ArchitectureBoundaryLimit {\n    boundary: string;\n    kind: 'fan-out' | 'files';\n    observed: number;\n    limit: number;\n}\n\ninterface ArchitectureSubUnitEdge {\n    from: string;\n    to: string;\n    fileEdgeCount: number;\n    examples: ArchitectureFileEdge[];\n}\n\ninterface ArchitectureCoarseBoundary {\n    boundary: string;\n    violatesPolicy: boolean;\n    subUnits: string[];\n    internalEdges: ArchitectureSubUnitEdge[];\n    narrowestEdges: ArchitectureSubUnitEdge[];\n}\n\ninterface ArchitectureReport {\n    testDependencies: number;\n    configured: boolean;\n    boundaries: ArchitectureBoundarySummary[];\n    edges: ArchitectureBoundaryEdge[];\n    forbiddenEdges: ArchitectureBoundaryEdge[];\n    testEdges?: ArchitectureBoundaryEdge[];\n    testForbiddenEdges?: ArchitectureBoundaryEdge[];\n    reciprocalPairs: ArchitectureReciprocalPair[];\n    cycles: ArchitectureCycle[];\n    coarseBoundaries: ArchitectureCoarseBoundary[];\n    staleAllowances: ArchitectureStaleAllowance[];\n    boundaryLimits: ArchitectureBoundaryLimit[];\n    fragileEdges: ArchitectureBoundaryEdge[];\n    testBoundaryViolations: TestBoundaryViolation[];\n    coverage: ArchitectureCoverage;\n    policyCoverage: ArchitecturePolicyCoverage;\n}\n\ndeclare function analyzeArchitectureGraph(fileGraph: ReadonlyMap<string, ReadonlySet<string>>, indexedFiles: readonly string[], config?: ArchitectureConfig, opts?: {\n    isModuleHierarchyFile?: (file: string) => boolean;\n    testBoundaryViolations?: TestBoundaryViolation[];\n    scope?: string;\n}): ArchitectureReport;\n\ndeclare function architecture(db: ScipDatabase, opts?: {\n    scope?: string;\n}): ArchitectureReport;\n\ndeclare function architectureFindingIdentities(report: ArchitectureReport): string[];\n\ndeclare const testFiles: (files: readonly string[], config?: ArchitectureConfig) => ReadonlySet<string>;\n\nexport { analyzeArchitectureGraph, architecture, type ArchitectureAmbiguousFile, type ArchitectureBoundaryEdge, type ArchitectureBoundarySummary, type ArchitectureCoverage, type ArchitectureCycle, type ArchitectureFileEdge, architectureFindingIdentities, type ArchitecturePolicyStatus, type ArchitectureReciprocalPair, type ArchitectureReport, testFiles };\n",
@@ -608,200 +442,26 @@
         ],
         "types": "dist/queries/architecture.d.ts"
       },
-      "./queries/call-graph": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface CallEdge {\n    symbol: string;\n    shortName: string;\n    file: string;\n    relationship: 'call' | 'possible-call' | 'use';\n    site: {\n        file: string;\n        line: number;\n    };\n}\n\ninterface CallGraphResult {\n    symbol: string;\n    shortName: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    callers: CallEdge[];\n    callees: CallEdge[];\n}\n\ndeclare function callGraph(db: ScipDatabase, symbolPattern: string): CallGraphResult | null;\n\ndeclare const usersOf: (db: ScipDatabase, target: SymbolMatch) => CallEdge[];\n\nexport { type CallEdge, callGraph, type CallGraphResult, usersOf };\n",
-        "exports": [
-          {
-            "kind": "type",
-            "name": "CallEdge",
-            "signature": "interface CallEdge {\n    symbol: string;\n    shortName: string;\n    file: string;\n    relationship: 'call' | 'possible-call' | 'use';\n    site: {\n        file: string;\n        line: number;\n    };\n}"
-          },
-          {
-            "kind": "function",
-            "name": "callGraph",
-            "signature": "declare function callGraph(db: ScipDatabase, symbolPattern: string): CallGraphResult | null;"
-          },
-          {
-            "kind": "type",
-            "name": "CallGraphResult",
-            "signature": "interface CallGraphResult {\n    symbol: string;\n    shortName: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    callers: CallEdge[];\n    callees: CallEdge[];\n}"
-          },
-          {
-            "kind": "const",
-            "name": "usersOf",
-            "signature": "declare const usersOf: (db: ScipDatabase, target: SymbolMatch) => CallEdge[];"
-          }
-        ],
-        "types": "dist/queries/call-graph.d.ts"
-      },
-      "./queries/co-change": {
-        "declaration": "import { C as ChangedTogether } from \"../git-history-<hash>.js\";\n\nimport { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ntype KnownLink = 'dependency' | 'declared' | null;\n\ninterface CoChangePair extends ChangedTogether {\n    link: KnownLink;\n}\n\ninterface CoChange {\n    file: string | null;\n    commits: number | null;\n    pairs: CoChangePair[];\n    omitted: number;\n}\n\ninterface CoChangeOptions {\n    minTogether?: number;\n    includeLinked?: boolean;\n    limit?: number;\n}\n\ndeclare const changesWithEverything: (file: string) => boolean;\n\ndeclare function coChange(db: ScipDatabase, asked?: string, options?: CoChangeOptions): CoChange;\n\nexport { changesWithEverything, coChange, type CoChange, type CoChangeOptions, type CoChangePair, type KnownLink };\n",
-        "exports": [
-          {
-            "kind": "const",
-            "name": "changesWithEverything",
-            "signature": "declare const changesWithEverything: (file: string) => boolean;"
-          },
-          {
-            "kind": "function",
-            "name": "coChange",
-            "signature": "declare function coChange(db: ScipDatabase, asked?: string, options?: CoChangeOptions): CoChange;"
-          },
-          {
-            "kind": "type",
-            "name": "CoChange",
-            "signature": "interface CoChange {\n    file: string | null;\n    commits: number | null;\n    pairs: CoChangePair[];\n    omitted: number;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CoChangeOptions",
-            "signature": "interface CoChangeOptions {\n    minTogether?: number;\n    includeLinked?: boolean;\n    limit?: number;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CoChangePair",
-            "signature": "interface CoChangePair extends ChangedTogether {\n    link: KnownLink;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "KnownLink",
-            "signature": "type KnownLink = 'dependency' | 'declared' | null;"
-          }
-        ],
-        "types": "dist/queries/co-change.d.ts"
-      },
       "./queries/code": {
-        "declaration": "import \"../db-<hash>.js\";\n\nexport { i as codeBatch, C as CodeBatchEntry, a as CodeBatchResult, b as CodeFileCoverage, c as CodeFileDefinitionLedgerEntry, d as CodeFileMemberMode, e as CodeResolutionCandidate, f as CodeResult, g as CodeSelectorKind, h as CodeSelectorStatus } from \"../code-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface SourceCode {\n    asked: string;\n    symbol: string | null;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    source: string;\n}\n\ninterface CodeResult {\n    sources: SourceCode[];\n    missing: string[];\n}\n\ndeclare function code(db: ScipDatabase, asked: readonly string[]): CodeResult;\n\nexport { code, type CodeResult, type SourceCode };\n",
         "exports": [
           {
             "kind": "function",
-            "name": "codeBatch",
-            "signature": "declare function codeBatch(db: ScipDatabase, selectors: readonly string[], opts?: {\n    context?: number;\n    members?: CodeFileMemberMode;\n    localCalls?: boolean;\n    literals?: boolean;\n}): CodeBatchResult;"
-          },
-          {
-            "kind": "type",
-            "name": "CodeBatchEntry",
-            "signature": "interface CodeBatchEntry {\n    selector: string;\n    status: CodeSelectorStatus;\n    kind: CodeSelectorKind;\n    totalCandidates: number;\n    results: CodeResult[];\n    candidates: CodeResolutionCandidate[];\n    omittedCandidates: number;\n    suggestions: string[];\n    fileCoverage?: CodeFileCoverage;\n    reason?: 'definition-source-unreadable' | 'definition-not-found' | 'definition-index-stale';\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CodeBatchResult",
-            "signature": "interface CodeBatchResult {\n    requested: number;\n    matched: number;\n    ambiguous: number;\n    missing: number;\n    entries: CodeBatchEntry[];\n    literalValues: LiteralValue[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CodeFileCoverage",
-            "signature": "interface CodeFileCoverage {\n    members: CodeFileMemberMode;\n    totalDefinitions: number;\n    returnedDefinitions: number;\n    omitted: CodeFileDefinitionLedgerEntry[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CodeFileDefinitionLedgerEntry",
-            "signature": "interface CodeFileDefinitionLedgerEntry extends CodeResolutionCandidate {\n    signature: string | null;\n    depth: number;\n    nestedDefinitions: number;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CodeFileMemberMode",
-            "signature": "type CodeFileMemberMode = 'exported' | 'all';"
-          },
-          {
-            "kind": "type",
-            "name": "CodeResolutionCandidate",
-            "signature": "interface CodeResolutionCandidate {\n    symbol: string;\n    shortName: string;\n    relativePath: string;\n    startLine: number;\n    endLine: number;\n}"
+            "name": "code",
+            "signature": "declare function code(db: ScipDatabase, asked: readonly string[]): CodeResult;"
           },
           {
             "kind": "type",
             "name": "CodeResult",
-            "signature": "interface CodeResult {\n    symbol: string;\n    shortName: string;\n    relativePath: string;\n    startLine: number;\n    endLine: number;\n    language: string | null;\n    source: string;\n}"
+            "signature": "interface CodeResult {\n    sources: SourceCode[];\n    missing: string[];\n}"
           },
           {
             "kind": "type",
-            "name": "CodeSelectorKind",
-            "signature": "type CodeSelectorKind = 'source' | 'file-source';"
-          },
-          {
-            "kind": "type",
-            "name": "CodeSelectorStatus",
-            "signature": "type CodeSelectorStatus = 'matched' | 'ambiguous' | 'missing';"
+            "name": "SourceCode",
+            "signature": "interface SourceCode {\n    asked: string;\n    symbol: string | null;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    source: string;\n}"
           }
         ],
         "types": "dist/queries/code.d.ts"
-      },
-      "./queries/context": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { F as FileHistory } from \"../git-history-<hash>.js\";\n\nimport { AffectedResult } from \"./affected.js\";\n\nimport { CallEdge } from \"./call-graph.js\";\n\nimport { RelatedMember } from \"./refs.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\nimport \"../symbol-types-<hash>.js\";\n\ninterface ContextOptions {\n    impactDepth?: number;\n    scope?: string;\n}\n\ninterface ContextEdge extends CallEdge {\n    code: string;\n}\n\ninterface ContextExport {\n    symbol: string;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    usedBy: string[];\n}\n\ninterface SymbolContext {\n    kind: 'symbol';\n    symbol: string;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    source: string;\n    callers: ContextEdge[];\n    callees: ContextEdge[];\n    handedOnBy: string[];\n    possible: {\n        relativePath: string;\n        line: number;\n    }[];\n    related: RelatedMember[];\n    indirect: AffectedResult[];\n    history: FileHistory | null;\n}\n\ninterface FileContext {\n    kind: 'file';\n    file: string;\n    exports: ContextExport[];\n    internal: string[];\n    imports: string[];\n    importedBy: string[];\n    history: FileHistory | null;\n}\n\ninterface ModuleContext {\n    kind: 'module';\n    files: string[];\n    exports: ContextExport[];\n    imports: string[];\n    importedBy: string[];\n}\n\ntype RepositoryContext = SymbolContext | FileContext | ModuleContext;\n\ndeclare function repositoryContext(db: ScipDatabase, target: string, opts?: ContextOptions): RepositoryContext | null;\n\nexport { type ContextEdge, type ContextExport, type ContextOptions, type FileContext, type ModuleContext, repositoryContext, type RepositoryContext, type SymbolContext };\n",
-        "exports": [
-          {
-            "kind": "type",
-            "name": "ContextEdge",
-            "signature": "interface ContextEdge extends CallEdge {\n    code: string;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ContextExport",
-            "signature": "interface ContextExport {\n    symbol: string;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    usedBy: string[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ContextOptions",
-            "signature": "interface ContextOptions {\n    impactDepth?: number;\n    scope?: string;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "FileContext",
-            "signature": "interface FileContext {\n    kind: 'file';\n    file: string;\n    exports: ContextExport[];\n    internal: string[];\n    imports: string[];\n    importedBy: string[];\n    history: FileHistory | null;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ModuleContext",
-            "signature": "interface ModuleContext {\n    kind: 'module';\n    files: string[];\n    exports: ContextExport[];\n    imports: string[];\n    importedBy: string[];\n}"
-          },
-          {
-            "kind": "function",
-            "name": "repositoryContext",
-            "signature": "declare function repositoryContext(db: ScipDatabase, target: string, opts?: ContextOptions): RepositoryContext | null;"
-          },
-          {
-            "kind": "type",
-            "name": "RepositoryContext",
-            "signature": "type RepositoryContext = SymbolContext | FileContext | ModuleContext;"
-          },
-          {
-            "kind": "type",
-            "name": "SymbolContext",
-            "signature": "interface SymbolContext {\n    kind: 'symbol';\n    symbol: string;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    source: string;\n    callers: ContextEdge[];\n    callees: ContextEdge[];\n    handedOnBy: string[];\n    possible: {\n        relativePath: string;\n        line: number;\n    }[];\n    related: RelatedMember[];\n    indirect: AffectedResult[];\n    history: FileHistory | null;\n}"
-          }
-        ],
-        "types": "dist/queries/context.d.ts"
-      },
-      "./queries/cycles": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ntype ImportForm = 'import' | 'reexport' | 'reexport-all' | 'require' | 'late-require' | 'dynamic-import' | 'type-import';\n\ntype ImportDestination = 'file' | 'package' | 'asset' | 'nowhere';\n\ninterface FileImport {\n    file: string;\n    line: number;\n    form: ImportForm;\n    typesOnly: boolean;\n    destination: ImportDestination;\n    target: string | null;\n    specifier: string;\n}\n\ninterface DependencyCycle {\n    kind: 'load' | 'deferred' | 'use';\n    files: string[];\n    steps: CycleStep[];\n}\n\ninterface CycleStep {\n    from: string;\n    to: string;\n    line?: number;\n}\n\ndeclare function cycles(db: ScipDatabase, { scope, includeTests }?: {\n    scope?: string;\n    includeTests?: boolean;\n}): DependencyCycle[];\n\ndeclare function loadCycles(imports: readonly FileImport[]): DependencyCycle[];\n\ndeclare function importGraph(imports: readonly FileImport[]): Map<string, Set<string>>;\n\nexport { cycles, type CycleStep, type DependencyCycle, importGraph, loadCycles };\n",
-        "exports": [
-          {
-            "kind": "function",
-            "name": "cycles",
-            "signature": "declare function cycles(db: ScipDatabase, { scope, includeTests }?: {\n    scope?: string;\n    includeTests?: boolean;\n}): DependencyCycle[];"
-          },
-          {
-            "kind": "type",
-            "name": "CycleStep",
-            "signature": "interface CycleStep {\n    from: string;\n    to: string;\n    line?: number;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "DependencyCycle",
-            "signature": "interface DependencyCycle {\n    kind: 'load' | 'deferred' | 'use';\n    files: string[];\n    steps: CycleStep[];\n}"
-          },
-          {
-            "kind": "function",
-            "name": "importGraph",
-            "signature": "declare function importGraph(imports: readonly FileImport[]): Map<string, Set<string>>;"
-          },
-          {
-            "kind": "function",
-            "name": "loadCycles",
-            "signature": "declare function loadCycles(imports: readonly FileImport[]): DependencyCycle[];"
-          }
-        ],
-        "types": "dist/queries/cycles.d.ts"
       },
       "./queries/dead": {
         "declaration": "export { d as dead, D as DeadCode, M as MentionedFile } from \"../dead-<hash>.js\";\n\nimport \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n",
@@ -824,70 +484,8 @@
         ],
         "types": "dist/queries/dead.d.ts"
       },
-      "./queries/deps": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ntype FileDependencyRelation = 'import' | 'symbol-use';\n\ninterface DepResult {\n    relativePath: string;\n    relation: FileDependencyRelation;\n}\n\ndeclare function deps(db: ScipDatabase, filePattern: string): DepResult[];\n\ndeclare function rdeps(db: ScipDatabase, filePattern: string): DepResult[];\n\nexport { type DepResult, deps, rdeps };\n",
-        "exports": [
-          {
-            "kind": "type",
-            "name": "DepResult",
-            "signature": "interface DepResult {\n    relativePath: string;\n    relation: FileDependencyRelation;\n}"
-          },
-          {
-            "kind": "function",
-            "name": "deps",
-            "signature": "declare function deps(db: ScipDatabase, filePattern: string): DepResult[];"
-          },
-          {
-            "kind": "function",
-            "name": "rdeps",
-            "signature": "declare function rdeps(db: ScipDatabase, filePattern: string): DepResult[];"
-          }
-        ],
-        "types": "dist/queries/deps.d.ts"
-      },
-      "./queries/diff-impact": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface ChangedLineRange {\n    file: string;\n    startLine: number;\n    endLine: number;\n}\n\ninterface DiffImpactResult {\n    changedFiles: string[];\n    unindexedChangedFiles: string[];\n    changedSymbols: Array<{\n        symbol: string;\n        shortName: string;\n        file: string;\n        startLine: number;\n        endLine: number;\n        fanIn: number;\n    }>;\n    affectedConsumers: {\n        file: string;\n        symbols: string[];\n    }[];\n    outsideSymbols: ChangedLineRange[];\n    summary: {\n        totalChangedFiles: number;\n        totalChangedSymbols: number;\n        totalAffectedFiles: number;\n        note?: string;\n    };\n}\n\ninterface DiffImpactPlan {\n    changedFileLines: string[];\n    changedFiles: string[];\n    changedRanges: ChangedLineRange[];\n    renamedFiles: RenamedFile[];\n    note?: string;\n}\n\ndeclare const GIT_DIFF_UNAVAILABLE_NOTE = \"Unable to compute git diff.\";\n\ninterface RenamedFile {\n    from: string;\n    to: string;\n    similarity: number;\n}\n\ndeclare function diffImpact(db: ScipDatabase, opts?: {\n    base?: string;\n}): DiffImpactResult;\n\ndeclare function diffImpactPlan(db: ScipDatabase, opts?: {\n    base?: string;\n}): DiffImpactPlan;\n\nexport { type ChangedLineRange, diffImpact, diffImpactPlan, type DiffImpactPlan, type DiffImpactResult, GIT_DIFF_UNAVAILABLE_NOTE, type RenamedFile };\n",
-        "exports": [
-          {
-            "kind": "type",
-            "name": "ChangedLineRange",
-            "signature": "interface ChangedLineRange {\n    file: string;\n    startLine: number;\n    endLine: number;\n}"
-          },
-          {
-            "kind": "function",
-            "name": "diffImpact",
-            "signature": "declare function diffImpact(db: ScipDatabase, opts?: {\n    base?: string;\n}): DiffImpactResult;"
-          },
-          {
-            "kind": "function",
-            "name": "diffImpactPlan",
-            "signature": "declare function diffImpactPlan(db: ScipDatabase, opts?: {\n    base?: string;\n}): DiffImpactPlan;"
-          },
-          {
-            "kind": "type",
-            "name": "DiffImpactPlan",
-            "signature": "interface DiffImpactPlan {\n    changedFileLines: string[];\n    changedFiles: string[];\n    changedRanges: ChangedLineRange[];\n    renamedFiles: RenamedFile[];\n    note?: string;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "DiffImpactResult",
-            "signature": "interface DiffImpactResult {\n    changedFiles: string[];\n    unindexedChangedFiles: string[];\n    changedSymbols: Array<{\n        symbol: string;\n        shortName: string;\n        file: string;\n        startLine: number;\n        endLine: number;\n        fanIn: number;\n    }>;\n    affectedConsumers: {\n        file: string;\n        symbols: string[];\n    }[];\n    outsideSymbols: ChangedLineRange[];\n    summary: {\n        totalChangedFiles: number;\n        totalChangedSymbols: number;\n        totalAffectedFiles: number;\n        note?: string;\n    };\n}"
-          },
-          {
-            "kind": "const",
-            "name": "GIT_DIFF_UNAVAILABLE_NOTE",
-            "signature": "declare const GIT_DIFF_UNAVAILABLE_NOTE = \"Unable to compute git diff.\";"
-          },
-          {
-            "kind": "type",
-            "name": "RenamedFile",
-            "signature": "interface RenamedFile {\n    from: string;\n    to: string;\n    similarity: number;\n}"
-          }
-        ],
-        "types": "dist/queries/diff-impact.d.ts"
-      },
       "./queries/health": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { C as CoverageUse, F as Finding, S as SuppressionDecision } from \"../suppressions-<hash>.js\";\n\nimport { L as LeftOut, S as SourceSelection } from \"../source-roles-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface HealthOptions extends SourceSelection {\n    coverage?: string;\n}\n\ninterface HealthReport {\n    files: number;\n    functions: number;\n    leftOut: Record<LeftOut, number>;\n    findings: Finding[];\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    coverage?: CoverageUse;\n}\n\ndeclare function health(db: ScipDatabase, { coverage, ...selection }?: HealthOptions): HealthReport;\n\ndeclare function engineDocuments(db: ScipDatabase): {\n    path: string;\n    functions: number;\n}[];\n\nexport { engineDocuments, health, type HealthOptions, type HealthReport, LeftOut, SourceSelection };\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { C as ChangedTogether } from \"../git-history-<hash>.js\";\n\nimport { C as CoverageUse, F as Finding, S as SuppressionDecision } from \"../suppressions-<hash>.js\";\n\nimport { L as LeftOut, S as SourceSelection } from \"../source-roles-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface StartingPoint {\n    file: string;\n    changes: number;\n    usedBy: number;\n    complex: string[];\n    circle: number;\n    repeated: number;\n}\n\ninterface HealthOptions extends SourceSelection {\n    coverage?: string;\n}\n\ninterface HealthReport {\n    files: number;\n    functions: number;\n    leftOut: Record<LeftOut, number>;\n    findings: Finding[];\n    startWith: StartingPoint[];\n    hiddenCouplings: ChangedTogether[];\n    commits: number | null;\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    coverage?: CoverageUse;\n}\n\ndeclare function health(db: ScipDatabase, { coverage, ...selection }?: HealthOptions): HealthReport;\n\ndeclare function engineDocuments(db: ScipDatabase): {\n    path: string;\n    functions: number;\n}[];\n\nexport { engineDocuments, health, type HealthOptions, type HealthReport, LeftOut, SourceSelection };\n",
         "exports": [
           {
             "kind": "function",
@@ -907,7 +505,7 @@
           {
             "kind": "type",
             "name": "HealthReport",
-            "signature": "interface HealthReport {\n    files: number;\n    functions: number;\n    leftOut: Record<LeftOut, number>;\n    findings: Finding[];\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    coverage?: CoverageUse;\n}"
+            "signature": "interface HealthReport {\n    files: number;\n    functions: number;\n    leftOut: Record<LeftOut, number>;\n    findings: Finding[];\n    startWith: StartingPoint[];\n    hiddenCouplings: ChangedTogether[];\n    commits: number | null;\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    coverage?: CoverageUse;\n}"
           },
           {
             "kind": "type",
@@ -922,500 +520,29 @@
         ],
         "types": "dist/queries/health.d.ts"
       },
-      "./queries/index": {
-        "declaration": "export { RefResult, refs, RelatedMember } from \"./refs.js\";\n\nexport { DepResult, deps, rdeps } from \"./deps.js\";\n\nexport { system, SystemLink, SystemMap, SystemPart } from \"./system.js\";\n\nexport { d as dead, D as DeadCode, M as MentionedFile, R as Removable, a as RemovableDeclaration, b as RemovableFile, U as UnusedDeclaration, c as UnusedFile } from \"../dead-<hash>.js\";\n\nexport { outline, OutlineNode } from \"./outline.js\";\n\nexport { cycles, CycleStep, DependencyCycle } from \"./cycles.js\";\n\nexport { analyzeArchitectureGraph, architecture, ArchitectureAmbiguousFile, ArchitectureBoundaryEdge, ArchitectureBoundarySummary, ArchitectureCoverage, ArchitectureCycle, ArchitectureFileEdge, architectureFindingIdentities, ArchitecturePolicyStatus, ArchitectureReciprocalPair, ArchitectureReport } from \"./architecture.js\";\n\nexport { CallEdge, callGraph, CallGraphResult } from \"./call-graph.js\";\n\nexport { affected, AffectedResult } from \"./affected.js\";\n\nexport { coChange, CoChange, CoChangeOptions, CoChangePair } from \"./co-change.js\";\n\nexport { ContextEdge, ContextExport, ContextOptions, FileContext, ModuleContext, repositoryContext, RepositoryContext, SymbolContext } from \"./context.js\";\n\nexport { diffImpact, diffImpactPlan, DiffImpactPlan, DiffImpactResult } from \"./diff-impact.js\";\n\nexport { i as codeBatch, C as CodeBatchEntry, a as CodeBatchResult, b as CodeFileCoverage, c as CodeFileDefinitionLedgerEntry, d as CodeFileMemberMode, e as CodeResolutionCandidate, f as CodeResult, g as CodeSelectorKind, h as CodeSelectorStatus, L as LiteralValue } from \"../code-<hash>.js\";\n\nexport { health, HealthOptions, HealthReport } from \"./health.js\";\n\nexport { FunctionChange, review, ReviewFinding, ReviewOptions, ReviewReport } from \"./review.js\";\n\nexport { F as Finding, a as FindingRule, b as FindingSite } from \"../suppressions-<hash>.js\";\n\nexport { C as ComparedFunction, a as ComparedLine, f as compareFunctions, b as Comparison, c as Copy, d as CopyGroup, n as nearCopies, R as Resemblance, S as SharedCalls, e as SimilarOptions, s as similarTo } from \"../similar-<hash>.js\";\n\nimport \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\nimport \"../symbol-types-<hash>.js\";\n\nimport \"../git-history-<hash>.js\";\n\nimport \"../source-roles-<hash>.js\";\n\nimport \"../function-rows-<hash>.js\";\n\ntype BaseContentResult = {\n    state: 'present';\n    content: string;\n} | {\n    state: 'absent';\n} | {\n    state: 'unavailable';\n    reason: string;\n};\n\ntype BaseContentReader = (relativePath: string) => BaseContentResult;\n\ninterface BaseContentsLookupOptions {\n    projectRoot: string;\n    base: string;\n    relativePaths: readonly string[];\n}\n\ndeclare function readBaseContents({ projectRoot, base, relativePaths, }: BaseContentsLookupOptions): Map<string, BaseContentResult>;\n\ndeclare function createBaseContentReader({ preloadPaths, ...revision }: Omit<BaseContentsLookupOptions, 'relativePaths'> & {\n    preloadPaths?: readonly string[];\n}): BaseContentReader;\n\nexport { type BaseContentReader, type BaseContentResult, type BaseContentsLookupOptions, createBaseContentReader, readBaseContents };\n",
+      "./queries/map": {
+        "declaration": "export { m as map, c as MapStart, P as PartsMap } from \"../map-<hash>.js\";\n\nimport \"../source-roles-<hash>.js\";\n\nimport \"../db-<hash>.js\";\n\nimport \"../git-history-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n",
         "exports": [
           {
             "kind": "function",
-            "name": "affected",
-            "signature": "declare function affected(db: ScipDatabase, symbolPattern: string, { maxDepth, scope }?: {\n    maxDepth?: number;\n    scope?: string;\n}): PossibleImpactClosureResult;"
+            "name": "map",
+            "signature": "declare function map(db: ScipDatabase, target?: string): PartsMap | FileMap;"
           },
           {
             "kind": "type",
-            "name": "AffectedResult",
-            "signature": "interface AffectedResult {\n    symbol: string;\n    shortName: string;\n    file: string;\n    depth: number;\n}"
+            "name": "MapStart",
+            "signature": "interface MapStart {\n    file: string;\n    behind: number;\n    reason: Exclude<EntryReason, 'test' | 'tool' | 'example'>;\n}"
           },
           {
-            "kind": "function",
-            "name": "analyzeArchitectureGraph",
-            "signature": "declare function analyzeArchitectureGraph(fileGraph: ReadonlyMap<string, ReadonlySet<string>>, indexedFiles: readonly string[], config?: ArchitectureConfig, opts?: {\n    isModuleHierarchyFile?: (file: string) => boolean;\n    testBoundaryViolations?: TestBoundaryViolation[];\n    scope?: string;\n}): ArchitectureReport;"
-          },
-          {
-            "kind": "function",
-            "name": "architecture",
-            "signature": "declare function architecture(db: ScipDatabase, opts?: {\n    scope?: string;\n}): ArchitectureReport;"
-          },
-          {
-            "kind": "type",
-            "name": "ArchitectureAmbiguousFile",
-            "signature": "interface ArchitectureAmbiguousFile {\n    file: string;\n    boundaries: string[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ArchitectureBoundaryEdge",
-            "signature": "interface ArchitectureBoundaryEdge {\n    from: string;\n    to: string;\n    policyStatus: ArchitecturePolicyStatus;\n    fileEdgeCount: number;\n    importerCount: number;\n    importedFileCount: number;\n    examples: ArchitectureFileEdge[];\n    fragile: boolean;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ArchitectureBoundarySummary",
-            "signature": "interface ArchitectureBoundarySummary {\n    name: string;\n    paths: string[];\n    fileCount: number;\n    dependencyPolicyDeclared: boolean;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ArchitectureCoverage",
-            "signature": "interface ArchitectureCoverage {\n    scope?: string;\n    brokenImports?: {\n        file: string;\n        line: number;\n        specifier: string;\n    }[];\n    totalFiles: number;\n    mappedFiles: number;\n    unmappedFiles: string[];\n    ambiguousFiles: ArchitectureAmbiguousFile[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ArchitectureCycle",
-            "signature": "interface ArchitectureCycle {\n    fileCycleMembers?: string[];\n    origin?: 'contains-file-cycle' | 'grouping-only';\n    boundaries: string[];\n    internalEdges: ArchitectureBoundaryEdge[];\n    narrowestEdges: ArchitectureBoundaryEdge[];\n    violatesPolicy: boolean;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ArchitectureFileEdge",
-            "signature": "interface ArchitectureFileEdge {\n    fromFile: string;\n    toFile: string;\n}"
-          },
-          {
-            "kind": "function",
-            "name": "architectureFindingIdentities",
-            "signature": "declare function architectureFindingIdentities(report: ArchitectureReport): string[];"
-          },
-          {
-            "kind": "type",
-            "name": "ArchitecturePolicyStatus",
-            "signature": "type ArchitecturePolicyStatus = 'allowed' | 'forbidden' | 'undeclared';"
-          },
-          {
-            "kind": "type",
-            "name": "ArchitectureReciprocalPair",
-            "signature": "interface ArchitectureReciprocalPair {\n    boundaries: [\n        string,\n        string\n    ];\n    forward: ArchitectureBoundaryEdge;\n    reverse: ArchitectureBoundaryEdge;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ArchitectureReport",
-            "signature": "interface ArchitectureReport {\n    testDependencies: number;\n    configured: boolean;\n    boundaries: ArchitectureBoundarySummary[];\n    edges: ArchitectureBoundaryEdge[];\n    forbiddenEdges: ArchitectureBoundaryEdge[];\n    testEdges?: ArchitectureBoundaryEdge[];\n    testForbiddenEdges?: ArchitectureBoundaryEdge[];\n    reciprocalPairs: ArchitectureReciprocalPair[];\n    cycles: ArchitectureCycle[];\n    coarseBoundaries: ArchitectureCoarseBoundary[];\n    staleAllowances: ArchitectureStaleAllowance[];\n    boundaryLimits: ArchitectureBoundaryLimit[];\n    fragileEdges: ArchitectureBoundaryEdge[];\n    testBoundaryViolations: TestBoundaryViolation[];\n    coverage: ArchitectureCoverage;\n    policyCoverage: ArchitecturePolicyCoverage;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "BaseContentReader",
-            "signature": "type BaseContentReader = (relativePath: string) => BaseContentResult;"
-          },
-          {
-            "kind": "type",
-            "name": "BaseContentResult",
-            "signature": "type BaseContentResult = {\n    state: 'present';\n    content: string;\n} | {\n    state: 'absent';\n} | {\n    state: 'unavailable';\n    reason: string;\n};"
-          },
-          {
-            "kind": "type",
-            "name": "BaseContentsLookupOptions",
-            "signature": "interface BaseContentsLookupOptions {\n    projectRoot: string;\n    base: string;\n    relativePaths: readonly string[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CallEdge",
-            "signature": "interface CallEdge {\n    symbol: string;\n    shortName: string;\n    file: string;\n    relationship: 'call' | 'possible-call' | 'use';\n    site: {\n        file: string;\n        line: number;\n    };\n}"
-          },
-          {
-            "kind": "function",
-            "name": "callGraph",
-            "signature": "declare function callGraph(db: ScipDatabase, symbolPattern: string): CallGraphResult | null;"
-          },
-          {
-            "kind": "type",
-            "name": "CallGraphResult",
-            "signature": "interface CallGraphResult {\n    symbol: string;\n    shortName: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    callers: CallEdge[];\n    callees: CallEdge[];\n}"
-          },
-          {
-            "kind": "function",
-            "name": "coChange",
-            "signature": "declare function coChange(db: ScipDatabase, asked?: string, options?: CoChangeOptions): CoChange;"
-          },
-          {
-            "kind": "type",
-            "name": "CoChange",
-            "signature": "interface CoChange {\n    file: string | null;\n    commits: number | null;\n    pairs: CoChangePair[];\n    omitted: number;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CoChangeOptions",
-            "signature": "interface CoChangeOptions {\n    minTogether?: number;\n    includeLinked?: boolean;\n    limit?: number;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CoChangePair",
-            "signature": "interface CoChangePair extends ChangedTogether {\n    link: KnownLink;\n}"
-          },
-          {
-            "kind": "function",
-            "name": "codeBatch",
-            "signature": "declare function codeBatch(db: ScipDatabase, selectors: readonly string[], opts?: {\n    context?: number;\n    members?: CodeFileMemberMode;\n    localCalls?: boolean;\n    literals?: boolean;\n}): CodeBatchResult;"
-          },
-          {
-            "kind": "type",
-            "name": "CodeBatchEntry",
-            "signature": "interface CodeBatchEntry {\n    selector: string;\n    status: CodeSelectorStatus;\n    kind: CodeSelectorKind;\n    totalCandidates: number;\n    results: CodeResult[];\n    candidates: CodeResolutionCandidate[];\n    omittedCandidates: number;\n    suggestions: string[];\n    fileCoverage?: CodeFileCoverage;\n    reason?: 'definition-source-unreadable' | 'definition-not-found' | 'definition-index-stale';\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CodeBatchResult",
-            "signature": "interface CodeBatchResult {\n    requested: number;\n    matched: number;\n    ambiguous: number;\n    missing: number;\n    entries: CodeBatchEntry[];\n    literalValues: LiteralValue[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CodeFileCoverage",
-            "signature": "interface CodeFileCoverage {\n    members: CodeFileMemberMode;\n    totalDefinitions: number;\n    returnedDefinitions: number;\n    omitted: CodeFileDefinitionLedgerEntry[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CodeFileDefinitionLedgerEntry",
-            "signature": "interface CodeFileDefinitionLedgerEntry extends CodeResolutionCandidate {\n    signature: string | null;\n    depth: number;\n    nestedDefinitions: number;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CodeFileMemberMode",
-            "signature": "type CodeFileMemberMode = 'exported' | 'all';"
-          },
-          {
-            "kind": "type",
-            "name": "CodeResolutionCandidate",
-            "signature": "interface CodeResolutionCandidate {\n    symbol: string;\n    shortName: string;\n    relativePath: string;\n    startLine: number;\n    endLine: number;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CodeResult",
-            "signature": "interface CodeResult {\n    symbol: string;\n    shortName: string;\n    relativePath: string;\n    startLine: number;\n    endLine: number;\n    language: string | null;\n    source: string;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CodeSelectorKind",
-            "signature": "type CodeSelectorKind = 'source' | 'file-source';"
-          },
-          {
-            "kind": "type",
-            "name": "CodeSelectorStatus",
-            "signature": "type CodeSelectorStatus = 'matched' | 'ambiguous' | 'missing';"
-          },
-          {
-            "kind": "type",
-            "name": "ComparedFunction",
-            "signature": "interface ComparedFunction {\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    alone: string[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ComparedLine",
-            "signature": "interface ComparedLine {\n    in: 'both' | 'first' | 'second';\n    text: string;\n}"
-          },
-          {
-            "kind": "function",
-            "name": "compareFunctions",
-            "signature": "declare function compareFunctions(db: ScipDatabase, first: string, second: string): Comparison | null;"
-          },
-          {
-            "kind": "type",
-            "name": "Comparison",
-            "signature": "interface Comparison {\n    functions: [\n        ComparedFunction,\n        ComparedFunction\n    ];\n    alike: number | null;\n    bothCall: string[];\n    lines: ComparedLine[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ContextEdge",
-            "signature": "interface ContextEdge extends CallEdge {\n    code: string;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ContextExport",
-            "signature": "interface ContextExport {\n    symbol: string;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    usedBy: string[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ContextOptions",
-            "signature": "interface ContextOptions {\n    impactDepth?: number;\n    scope?: string;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "Copy",
-            "signature": "interface Copy {\n    row: FunctionRow;\n    alike: number;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "CopyGroup",
-            "signature": "interface CopyGroup {\n    first: FunctionRow;\n    copies: Copy[];\n}"
-          },
-          {
-            "kind": "function",
-            "name": "createBaseContentReader",
-            "signature": "declare function createBaseContentReader({ preloadPaths, ...revision }: Omit<BaseContentsLookupOptions, 'relativePaths'> & {\n    preloadPaths?: readonly string[];\n}): BaseContentReader;"
-          },
-          {
-            "kind": "function",
-            "name": "cycles",
-            "signature": "declare function cycles(db: ScipDatabase, { scope, includeTests }?: {\n    scope?: string;\n    includeTests?: boolean;\n}): DependencyCycle[];"
-          },
-          {
-            "kind": "type",
-            "name": "CycleStep",
-            "signature": "interface CycleStep {\n    from: string;\n    to: string;\n    line?: number;\n}"
-          },
-          {
-            "kind": "function",
-            "name": "dead",
-            "signature": "declare function dead(db: ScipDatabase, { scope }?: {\n    scope?: string;\n}): DeadCode;"
-          },
-          {
-            "kind": "type",
-            "name": "DeadCode",
-            "signature": "interface DeadCode extends Removable {\n    mentionedFiles: MentionedFile[];\n    testOnlyFiles: UnusedFile[];\n    testOnlyDeclarations: UnusedDeclaration[];\n    needlessExports: UnusedDeclaration[];\n    openPackages: string[];\n    unknownLoads: Array<{\n        file: string;\n        line: number;\n    }>;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "DependencyCycle",
-            "signature": "interface DependencyCycle {\n    kind: 'load' | 'deferred' | 'use';\n    files: string[];\n    steps: CycleStep[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "DepResult",
-            "signature": "interface DepResult {\n    relativePath: string;\n    relation: FileDependencyRelation;\n}"
-          },
-          {
-            "kind": "function",
-            "name": "deps",
-            "signature": "declare function deps(db: ScipDatabase, filePattern: string): DepResult[];"
-          },
-          {
-            "kind": "function",
-            "name": "diffImpact",
-            "signature": "declare function diffImpact(db: ScipDatabase, opts?: {\n    base?: string;\n}): DiffImpactResult;"
-          },
-          {
-            "kind": "function",
-            "name": "diffImpactPlan",
-            "signature": "declare function diffImpactPlan(db: ScipDatabase, opts?: {\n    base?: string;\n}): DiffImpactPlan;"
-          },
-          {
-            "kind": "type",
-            "name": "DiffImpactPlan",
-            "signature": "interface DiffImpactPlan {\n    changedFileLines: string[];\n    changedFiles: string[];\n    changedRanges: ChangedLineRange[];\n    renamedFiles: RenamedFile[];\n    note?: string;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "DiffImpactResult",
-            "signature": "interface DiffImpactResult {\n    changedFiles: string[];\n    unindexedChangedFiles: string[];\n    changedSymbols: Array<{\n        symbol: string;\n        shortName: string;\n        file: string;\n        startLine: number;\n        endLine: number;\n        fanIn: number;\n    }>;\n    affectedConsumers: {\n        file: string;\n        symbols: string[];\n    }[];\n    outsideSymbols: ChangedLineRange[];\n    summary: {\n        totalChangedFiles: number;\n        totalChangedSymbols: number;\n        totalAffectedFiles: number;\n        note?: string;\n    };\n}"
-          },
-          {
-            "kind": "type",
-            "name": "FileContext",
-            "signature": "interface FileContext {\n    kind: 'file';\n    file: string;\n    exports: ContextExport[];\n    internal: string[];\n    imports: string[];\n    importedBy: string[];\n    history: FileHistory | null;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "Finding",
-            "signature": "interface Finding {\n    id: string;\n    rule: FindingRule;\n    evidence: 'derived' | 'candidate';\n    summary: string;\n    sites: FindingSite[];\n    score: number;\n    details: string[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "FindingRule",
-            "signature": "type FindingRule = 'broken-dependency' | 'architecture' | 'dependency-cycle' | 'duplication' | 'crap' | 'unfinished' | 'complexity';"
-          },
-          {
-            "kind": "type",
-            "name": "FindingSite",
-            "signature": "interface FindingSite {\n    file: string;\n    line: number;\n    name?: string;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "FunctionChange",
-            "signature": "interface FunctionChange {\n    change: 'added' | 'changed' | 'moved' | 'removed';\n    before?: FunctionRow;\n    after?: FunctionRow;\n}"
-          },
-          {
-            "kind": "function",
-            "name": "health",
-            "signature": "declare function health(db: ScipDatabase, { coverage, ...selection }?: HealthOptions): HealthReport;"
-          },
-          {
-            "kind": "type",
-            "name": "HealthOptions",
-            "signature": "interface HealthOptions extends SourceSelection {\n    coverage?: string;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "HealthReport",
-            "signature": "interface HealthReport {\n    files: number;\n    functions: number;\n    leftOut: Record<LeftOut, number>;\n    findings: Finding[];\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    coverage?: CoverageUse;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "LiteralValue",
-            "signature": "interface LiteralValue extends SourceSpan {\n    name: string;\n    source: string;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "MentionedFile",
-            "signature": "interface MentionedFile {\n    file: string;\n    loc: number;\n    mention: Mention;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ModuleContext",
-            "signature": "interface ModuleContext {\n    kind: 'module';\n    files: string[];\n    exports: ContextExport[];\n    imports: string[];\n    importedBy: string[];\n}"
-          },
-          {
-            "kind": "function",
-            "name": "nearCopies",
-            "signature": "declare function nearCopies(db: ScipDatabase, { least, ...selection }?: SimilarOptions): CopyGroup[];"
-          },
-          {
-            "kind": "function",
-            "name": "outline",
-            "signature": "declare function outline(db: ScipDatabase, filePattern: string): OutlineNode[];"
-          },
-          {
-            "kind": "type",
-            "name": "OutlineNode",
-            "signature": "interface OutlineNode {\n    symbol: string;\n    shortName: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    children: OutlineNode[];\n}"
-          },
-          {
-            "kind": "function",
-            "name": "rdeps",
-            "signature": "declare function rdeps(db: ScipDatabase, filePattern: string): DepResult[];"
-          },
-          {
-            "kind": "function",
-            "name": "readBaseContents",
-            "signature": "declare function readBaseContents({ projectRoot, base, relativePaths, }: BaseContentsLookupOptions): Map<string, BaseContentResult>;"
-          },
-          {
-            "kind": "type",
-            "name": "RefResult",
-            "signature": "interface RefResult {\n    relativePath: string;\n    line: number;\n    evidence?: 'indexed-occurrence' | 'indexed-definition';\n    use?: SymbolReference['form'];\n    enclosing?: string;\n}"
-          },
-          {
-            "kind": "function",
-            "name": "refs",
-            "signature": "declare function refs(db: ScipDatabase, symbolPattern: string): RefResult[];"
-          },
-          {
-            "kind": "type",
-            "name": "RelatedMember",
-            "signature": "interface RelatedMember {\n    symbol: string | null;\n    shortName: string;\n    file: string;\n    line: number;\n    place: 'above' | 'below';\n    uses: number;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "Removable",
-            "signature": "interface Removable {\n    files: RemovableFile[];\n    declarations: RemovableDeclaration[];\n    unread: UnreadDeclaration[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "RemovableDeclaration",
-            "signature": "interface RemovableDeclaration extends UnusedDeclaration {\n    usedBy: string[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "RemovableFile",
-            "signature": "interface RemovableFile {\n    file: string;\n    loc: number;\n    usedBy: string[];\n}"
-          },
-          {
-            "kind": "function",
-            "name": "repositoryContext",
-            "signature": "declare function repositoryContext(db: ScipDatabase, target: string, opts?: ContextOptions): RepositoryContext | null;"
-          },
-          {
-            "kind": "type",
-            "name": "RepositoryContext",
-            "signature": "type RepositoryContext = SymbolContext | FileContext | ModuleContext;"
-          },
-          {
-            "kind": "type",
-            "name": "Resemblance",
-            "signature": "interface Resemblance {\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    copies: Copy[];\n    sameCalls: SharedCalls[];\n}"
-          },
-          {
-            "kind": "function",
-            "name": "review",
-            "signature": "declare function review(db: ScipDatabase, { base, coverage, ...selection }?: ReviewOptions): ReviewReport;"
-          },
-          {
-            "kind": "type",
-            "name": "ReviewFinding",
-            "signature": "interface ReviewFinding extends Finding {\n    change: FindingChange;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ReviewOptions",
-            "signature": "interface ReviewOptions extends SourceSelection {\n    base?: string;\n    coverage?: string;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "ReviewReport",
-            "signature": "interface ReviewReport {\n    base: string;\n    files: string[];\n    otherFiles: string[];\n    functions: FunctionChange[];\n    findings: ReviewFinding[];\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    importers: string[];\n    coverage?: CoverageUse;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "SharedCalls",
-            "signature": "interface SharedCalls {\n    caller: SymbolMatch;\n    shared: string[];\n    others: number;\n    share: number;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "SimilarOptions",
-            "signature": "interface SimilarOptions extends SourceSelection {\n    least?: number;\n}"
-          },
-          {
-            "kind": "function",
-            "name": "similarTo",
-            "signature": "declare function similarTo(db: ScipDatabase, target: string, { least, ...selection }?: SimilarOptions): Resemblance[] | null;"
-          },
-          {
-            "kind": "type",
-            "name": "SymbolContext",
-            "signature": "interface SymbolContext {\n    kind: 'symbol';\n    symbol: string;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    source: string;\n    callers: ContextEdge[];\n    callees: ContextEdge[];\n    handedOnBy: string[];\n    possible: {\n        relativePath: string;\n        line: number;\n    }[];\n    related: RelatedMember[];\n    indirect: AffectedResult[];\n    history: FileHistory | null;\n}"
-          },
-          {
-            "kind": "function",
-            "name": "system",
-            "signature": "declare function system(db: ScipDatabase, selector?: string): SystemMap;"
-          },
-          {
-            "kind": "type",
-            "name": "SystemLink",
-            "signature": "interface SystemLink {\n    name: string;\n    files: number;\n}"
-          },
-          {
-            "kind": "type",
-            "name": "SystemMap",
-            "signature": "interface SystemMap {\n    of: string | null;\n    basis: 'boundaries' | 'folders';\n    files: number;\n    parts: SystemPart[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "SystemPart",
-            "signature": "interface SystemPart {\n    name: string;\n    files: number;\n    dependsOn: SystemLink[];\n    usedBy: SystemLink[];\n}"
-          },
-          {
-            "kind": "type",
-            "name": "UnusedDeclaration",
-            "signature": "interface UnusedDeclaration {\n    file: string;\n    startLine: number;\n    endLine: number;\n    loc: number;\n    symbol: string;\n    symbolId: number;\n    name: string;\n    exported: boolean;\n}"
-          },
-          {
             "kind": "type",
-            "name": "UnusedFile",
-            "signature": "interface UnusedFile {\n    file: string;\n    loc: number;\n    importedBy: string[];\n}"
+            "name": "PartsMap",
+            "signature": "interface PartsMap {\n    kind: 'project' | 'folder';\n    of: string | null;\n    basis: 'boundaries' | 'folders';\n    files: number;\n    leftOut: Record<LeftOut | 'example', number>;\n    parts: MapPart[];\n    offers: MapOffer[];\n    dependsOn: MapLink[];\n    usedBy: MapLink[];\n    starts: MapStart[];\n}"
           }
         ],
-        "types": "dist/queries/index.d.ts"
-      },
-      "./queries/outline": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface OutlineNode {\n    symbol: string;\n    shortName: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    children: OutlineNode[];\n}\n\ndeclare function outline(db: ScipDatabase, filePattern: string): OutlineNode[];\n\nexport { outline, type OutlineNode };\n",
-        "exports": [
-          {
-            "kind": "function",
-            "name": "outline",
-            "signature": "declare function outline(db: ScipDatabase, filePattern: string): OutlineNode[];"
-          },
-          {
-            "kind": "type",
-            "name": "OutlineNode",
-            "signature": "interface OutlineNode {\n    symbol: string;\n    shortName: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    children: OutlineNode[];\n}"
-          }
-        ],
-        "types": "dist/queries/outline.d.ts"
+        "types": "dist/queries/map.d.ts"
       },
       "./queries/refs": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ntype UseForm = 'call' | 'construct' | 'render' | 'import' | 'export' | 'qualifier' | 'key' | 'reference';\n\ninterface SymbolReference {\n    file: string;\n    line: number;\n    form: UseForm;\n    owner: SymbolMatch | null;\n}\n\ninterface RefResult {\n    relativePath: string;\n    line: number;\n    evidence?: 'indexed-occurrence' | 'indexed-definition';\n    use?: SymbolReference['form'];\n    enclosing?: string;\n}\n\ndeclare function refs(db: ScipDatabase, symbolPattern: string): RefResult[];\n\ndeclare function possibleRefs(db: ScipDatabase, symbolPattern: string): {\n    relativePath: string;\n    line: number;\n}[];\n\ninterface RelatedMember {\n    symbol: string | null;\n    shortName: string;\n    file: string;\n    line: number;\n    place: 'above' | 'below';\n    uses: number;\n}\n\ndeclare function relatedMembers(db: ScipDatabase, symbolPattern: string): RelatedMember[];\n\nexport { possibleRefs, type RefResult, refs, type RelatedMember, relatedMembers };\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ntype UseForm = 'call' | 'construct' | 'render' | 'import' | 'export' | 'qualifier' | 'key' | 'reference';\n\ninterface SymbolReference {\n    file: string;\n    documentId: number;\n    line: number;\n    character: number;\n    form: UseForm;\n    owner: SymbolMatch | null;\n}\n\ninterface RefResult {\n    relativePath: string;\n    line: number;\n    code: string;\n    evidence?: 'indexed-occurrence' | 'indexed-definition';\n    use?: SymbolReference['form'];\n    enclosing?: string;\n}\n\ndeclare function refs(db: ScipDatabase, symbolPattern: string): RefResult[];\n\ndeclare function possibleRefs(db: ScipDatabase, symbolPattern: string): {\n    relativePath: string;\n    line: number;\n}[];\n\ninterface RelatedMember {\n    symbol: string | null;\n    shortName: string;\n    file: string;\n    line: number;\n    place: 'above' | 'below';\n    uses: number;\n}\n\ndeclare function relatedMembers(db: ScipDatabase, symbolPattern: string): RelatedMember[];\n\nexport { possibleRefs, type RefResult, refs, type RelatedMember, relatedMembers };\n",
         "exports": [
           {
             "kind": "function",
@@ -1425,7 +552,7 @@
           {
             "kind": "type",
             "name": "RefResult",
-            "signature": "interface RefResult {\n    relativePath: string;\n    line: number;\n    evidence?: 'indexed-occurrence' | 'indexed-definition';\n    use?: SymbolReference['form'];\n    enclosing?: string;\n}"
+            "signature": "interface RefResult {\n    relativePath: string;\n    line: number;\n    code: string;\n    evidence?: 'indexed-occurrence' | 'indexed-definition';\n    use?: SymbolReference['form'];\n    enclosing?: string;\n}"
           },
           {
             "kind": "function",
@@ -1446,7 +573,7 @@
         "types": "dist/queries/refs.d.ts"
       },
       "./queries/review": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { F as FunctionRow } from \"../function-rows-<hash>.js\";\n\nimport { C as CoverageUse, F as Finding, S as SuppressionDecision } from \"../suppressions-<hash>.js\";\n\nimport { S as SourceSelection } from \"../source-roles-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface ReviewOptions extends SourceSelection {\n    base?: string;\n    coverage?: string;\n}\n\ntype FindingChange = 'new' | 'worse' | 'same' | 'fixed';\n\ninterface ReviewFinding extends Finding {\n    change: FindingChange;\n}\n\ninterface FunctionChange {\n    change: 'added' | 'changed' | 'moved' | 'removed';\n    before?: FunctionRow;\n    after?: FunctionRow;\n}\n\ninterface ReviewReport {\n    base: string;\n    files: string[];\n    otherFiles: string[];\n    functions: FunctionChange[];\n    findings: ReviewFinding[];\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    importers: string[];\n    coverage?: CoverageUse;\n}\n\ndeclare function review(db: ScipDatabase, { base, coverage, ...selection }?: ReviewOptions): ReviewReport;\n\nexport { type FindingChange, type FunctionChange, review, type ReviewFinding, type ReviewOptions, type ReviewReport };\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { F as FunctionRow } from \"../function-rows-<hash>.js\";\n\nimport { C as CoverageUse, F as Finding, S as SuppressionDecision } from \"../suppressions-<hash>.js\";\n\nimport { S as SourceSelection } from \"../source-roles-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface AffectedFile {\n    file: string;\n    uses: string[];\n    mayUse: string[];\n}\n\ninterface ReviewOptions extends SourceSelection {\n    base?: string;\n    coverage?: string;\n}\n\ntype FindingChange = 'new' | 'worse' | 'same' | 'fixed';\n\ninterface ReviewFinding extends Finding {\n    change: FindingChange;\n}\n\ninterface FunctionChange {\n    change: 'added' | 'changed' | 'moved' | 'removed';\n    before?: FunctionRow;\n    after?: FunctionRow;\n}\n\ninterface ReviewReport {\n    base: string;\n    files: string[];\n    otherFiles: string[];\n    functions: FunctionChange[];\n    findings: ReviewFinding[];\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    affected: AffectedFile[];\n    coverage?: CoverageUse;\n}\n\ndeclare function review(db: ScipDatabase, { base, coverage, ...selection }?: ReviewOptions): ReviewReport;\n\nexport { type FindingChange, type FunctionChange, review, type ReviewFinding, type ReviewOptions, type ReviewReport };\n",
         "exports": [
           {
             "kind": "type",
@@ -1476,7 +603,7 @@
           {
             "kind": "type",
             "name": "ReviewReport",
-            "signature": "interface ReviewReport {\n    base: string;\n    files: string[];\n    otherFiles: string[];\n    functions: FunctionChange[];\n    findings: ReviewFinding[];\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    importers: string[];\n    coverage?: CoverageUse;\n}"
+            "signature": "interface ReviewReport {\n    base: string;\n    files: string[];\n    otherFiles: string[];\n    functions: FunctionChange[];\n    findings: ReviewFinding[];\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    affected: AffectedFile[];\n    coverage?: CoverageUse;\n}"
           }
         ],
         "types": "dist/queries/review.d.ts"
@@ -1532,34 +659,49 @@
         ],
         "types": "dist/queries/similar.d.ts"
       },
-      "./queries/system": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface SystemPart {\n    name: string;\n    files: number;\n    dependsOn: SystemLink[];\n    usedBy: SystemLink[];\n}\n\ninterface SystemLink {\n    name: string;\n    files: number;\n}\n\ninterface SystemMap {\n    of: string | null;\n    basis: 'boundaries' | 'folders';\n    files: number;\n    parts: SystemPart[];\n}\n\ndeclare function system(db: ScipDatabase, selector?: string): SystemMap;\n\nexport { system, type SystemLink, type SystemMap, type SystemPart };\n",
+      "./queries/trace": {
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface Place {\n    id: string;\n    kind: 'file' | 'declaration' | 'handed' | 'decorated';\n    name: string;\n    file: string;\n    documentId: number;\n    startLine: number;\n    startChar: number;\n    endLine: number;\n    endChar: number;\n    around: Place | null;\n    symbol: SymbolMatch | null;\n    isFunction: boolean;\n    holdsCode: boolean;\n}\n\ninterface Step {\n    to: Place;\n    relationship: 'call' | 'possible-call' | 'use' | 'part';\n    site: {\n        file: string;\n        line: number;\n    };\n    through?: string;\n    within: string[];\n}\n\ninterface TraceNode {\n    symbol: string | null;\n    name: string;\n    file: string;\n    line: number;\n    relationship: Step['relationship'];\n    site: Step['site'];\n    through?: string;\n    within: string[];\n    next: TraceNode[];\n    omitted: number;\n    why?: 'elsewhere' | 'shared' | 'room';\n    packages: string[];\n    values: string[];\n}\n\ninterface Traced {\n    symbol: string | null;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n}\n\ninterface Trace extends Traced {\n    source: string | null;\n    packages: string[];\n    values: string[];\n    callers: TraceNode[];\n    tests: number;\n    callees: TraceNode[];\n}\n\ninterface TraceOptions {\n    depth?: number;\n    room?: number;\n}\n\ndeclare function trace(db: ScipDatabase, target: string, { depth, room }?: TraceOptions): Trace | null;\n\ninterface TraceBetween {\n    from: Traced;\n    to: Traced;\n    relation: 'leads' | 'led' | 'common' | 'none';\n    start: Traced | null;\n    ways: TraceNode[];\n}\n\ndeclare function traceBetween(db: ScipDatabase, first: string, second: string): TraceBetween | null;\n\nexport { trace, type Trace, traceBetween, type TraceBetween, type Traced, type TraceNode, type TraceOptions };\n",
         "exports": [
           {
             "kind": "function",
-            "name": "system",
-            "signature": "declare function system(db: ScipDatabase, selector?: string): SystemMap;"
+            "name": "trace",
+            "signature": "declare function trace(db: ScipDatabase, target: string, { depth, room }?: TraceOptions): Trace | null;"
           },
           {
             "kind": "type",
-            "name": "SystemLink",
-            "signature": "interface SystemLink {\n    name: string;\n    files: number;\n}"
+            "name": "Trace",
+            "signature": "interface Trace extends Traced {\n    source: string | null;\n    packages: string[];\n    values: string[];\n    callers: TraceNode[];\n    tests: number;\n    callees: TraceNode[];\n}"
+          },
+          {
+            "kind": "function",
+            "name": "traceBetween",
+            "signature": "declare function traceBetween(db: ScipDatabase, first: string, second: string): TraceBetween | null;"
           },
           {
             "kind": "type",
-            "name": "SystemMap",
-            "signature": "interface SystemMap {\n    of: string | null;\n    basis: 'boundaries' | 'folders';\n    files: number;\n    parts: SystemPart[];\n}"
+            "name": "TraceBetween",
+            "signature": "interface TraceBetween {\n    from: Traced;\n    to: Traced;\n    relation: 'leads' | 'led' | 'common' | 'none';\n    start: Traced | null;\n    ways: TraceNode[];\n}"
           },
           {
             "kind": "type",
-            "name": "SystemPart",
-            "signature": "interface SystemPart {\n    name: string;\n    files: number;\n    dependsOn: SystemLink[];\n    usedBy: SystemLink[];\n}"
+            "name": "Traced",
+            "signature": "interface Traced {\n    symbol: string | null;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n}"
+          },
+          {
+            "kind": "type",
+            "name": "TraceNode",
+            "signature": "interface TraceNode {\n    symbol: string | null;\n    name: string;\n    file: string;\n    line: number;\n    relationship: Step['relationship'];\n    site: Step['site'];\n    through?: string;\n    within: string[];\n    next: TraceNode[];\n    omitted: number;\n    why?: 'elsewhere' | 'shared' | 'room';\n    packages: string[];\n    values: string[];\n}"
+          },
+          {
+            "kind": "type",
+            "name": "TraceOptions",
+            "signature": "interface TraceOptions {\n    depth?: number;\n    room?: number;\n}"
           }
         ],
-        "types": "dist/queries/system.d.ts"
+        "types": "dist/queries/trace.d.ts"
       },
       "./reindex": {
-        "declaration": "import { I as IndexerConfig, a as SupportedLanguage } from \"./config-types-<hash>.js\";\n\nimport { I as IndexedFile, a as IndexRecord, R as RefreshTrigger } from \"./index-record-<hash>.js\";\n\ntype ExternalLanguage = Exclude<SupportedLanguage, 'typescript' | 'javascript'>;\n\ndeclare const INDEXER_CONFIGS: Record<ExternalLanguage, IndexerConfig>;\n\ndeclare function getIndexerConfig(language: ExternalLanguage): IndexerConfig;\n\ninterface SourceScan {\n    listed: ReadonlySet<string>;\n    files: Map<string, IndexedFile>;\n    edited: string[];\n    removed: string[];\n    touched: string[];\n}\n\ninterface PublishedIndex {\n    record: IndexRecord;\n    files: Map<string, IndexedFile>;\n    probes: ImportProbe[];\n}\n\ninterface ImportProbe {\n    document: string;\n    paths: string;\n}\n\ninterface IndexSelection {\n    languages?: readonly SupportedLanguage[];\n    clojureConfigPath?: string;\n}\n\ninterface IndexBacklog {\n    current: boolean;\n    scan: SourceScan;\n    languages: SupportedLanguage[];\n    engine: 'nothing' | 'files' | 'everything';\n    astray: string[];\n    external: ExternalLanguage[][];\n    postponed: ExternalLanguage[][];\n    dropped: SupportedLanguage[];\n}\n\ndeclare function detectLanguages(projectRoot: string, paths?: Iterable<string>): SupportedLanguage[];\n\ndeclare function tryInstallIndexer(config: IndexerConfig, onStatus: (msg: string) => void): boolean;\n\ninterface ReindexOptions extends IndexSelection {\n    projectRoot: string;\n    outputDb: string;\n    force?: boolean;\n    allowPartial?: boolean;\n    installMissing?: boolean;\n    trustProjectTools?: boolean;\n    languageBudgetMs?: number;\n    indexerConcurrency?: number;\n    lockWaitMs?: number;\n    found?: {\n        published: PublishedIndex;\n        backlog: IndexBacklog;\n    };\n    seeds?: () => readonly string[];\n    trigger?: RefreshTrigger;\n    signal?: AbortSignal;\n    onStatus?: (message: string) => void;\n}\n\ninterface ReindexResult {\n    dbPath: string;\n    outcome: 'rebuilt' | 'updated' | 'unchanged';\n    indexedFiles: number;\n    removedFiles: number;\n    durationMs: number;\n    languages: SupportedLanguage[];\n    skipped: {\n        language: SupportedLanguage;\n        reason: string;\n    }[];\n}\n\ndeclare class IndexBusyError extends Error {\n}\n\ndeclare function reindex(request: ReindexOptions): Promise<ReindexResult>;\n\nexport { detectLanguages, getIndexerConfig, IndexBusyError, INDEXER_CONFIGS, reindex, type ReindexOptions, type ReindexResult, tryInstallIndexer };\n",
+        "declaration": "import { I as IndexerConfig, a as SupportedLanguage } from \"./config-types-<hash>.js\";\n\nimport { a as IndexedFile, I as IndexRecord, R as RefreshTrigger } from \"./index-record-<hash>.js\";\n\ntype ExternalLanguage = Exclude<SupportedLanguage, 'typescript' | 'javascript'>;\n\ndeclare const INDEXER_CONFIGS: Record<ExternalLanguage, IndexerConfig>;\n\ndeclare function getIndexerConfig(language: ExternalLanguage): IndexerConfig;\n\ninterface SourceScan {\n    listed: ReadonlySet<string>;\n    files: Map<string, IndexedFile>;\n    edited: string[];\n    removed: string[];\n    touched: string[];\n}\n\ninterface PublishedIndex {\n    record: IndexRecord;\n    files: Map<string, IndexedFile>;\n    probes: ImportProbe[];\n}\n\ninterface ImportProbe {\n    document: string;\n    paths: string;\n}\n\ninterface IndexSelection {\n    languages?: readonly SupportedLanguage[];\n    clojureConfigPath?: string;\n}\n\ninterface IndexBacklog {\n    current: boolean;\n    scan: SourceScan;\n    languages: SupportedLanguage[];\n    engine: 'nothing' | 'files' | 'everything';\n    astray: string[];\n    external: ExternalLanguage[][];\n    postponed: ExternalLanguage[][];\n    dropped: SupportedLanguage[];\n}\n\ndeclare function detectLanguages(projectRoot: string, paths?: Iterable<string>): SupportedLanguage[];\n\ndeclare function tryInstallIndexer(config: IndexerConfig, onStatus: (msg: string) => void): boolean;\n\ninterface ReindexOptions extends IndexSelection {\n    projectRoot: string;\n    outputDb: string;\n    force?: boolean;\n    allowPartial?: boolean;\n    installMissing?: boolean;\n    trustProjectTools?: boolean;\n    languageBudgetMs?: number;\n    indexerConcurrency?: number;\n    lockWaitMs?: number;\n    found?: {\n        published: PublishedIndex;\n        backlog: IndexBacklog;\n    };\n    seeds?: () => readonly string[];\n    trigger?: RefreshTrigger;\n    signal?: AbortSignal;\n    onStatus?: (message: string) => void;\n}\n\ninterface ReindexResult {\n    dbPath: string;\n    outcome: 'rebuilt' | 'updated' | 'unchanged';\n    indexedFiles: number;\n    removedFiles: number;\n    durationMs: number;\n    languages: SupportedLanguage[];\n    skipped: {\n        language: SupportedLanguage;\n        reason: string;\n    }[];\n}\n\ndeclare class IndexBusyError extends Error {\n}\n\ndeclare function reindex(request: ReindexOptions): Promise<ReindexResult>;\n\nexport { detectLanguages, getIndexerConfig, IndexBusyError, INDEXER_CONFIGS, reindex, type ReindexOptions, type ReindexResult, tryInstallIndexer };\n",
         "exports": [
           {
             "kind": "function",
@@ -1605,7 +747,7 @@
         "types": "dist/reindex.d.ts"
       },
       "./runtime": {
-        "declaration": "import { P as ProjectConfig } from \"./config-types-<hash>.js\";\n\ninterface IndexStoragePaths {\n    cacheDir: string;\n    dbPath: string;\n}\n\ndeclare function resolveIndexStoragePaths(projectRoot: string, config?: ProjectConfig): IndexStoragePaths;\n\ndeclare function loadProjectConfig(projectRoot: string): ProjectConfig;\n\ndeclare function initProjectConfig(projectRoot: string, languages: string[]): string;\n\ninterface InstallSkillsResult {\n    installed: string[];\n    skipped: string[];\n    alreadyLinked: string[];\n    pruned: string[];\n}\n\ndeclare function installSkills(opts?: {\n    quiet?: boolean;\n    homeDir?: string;\n}): InstallSkillsResult;\n\ndeclare const CLI_JSON_KIND: \"scip-query-result\";\n\ndeclare const CLI_JSON_SCHEMA_VERSION: 2;\n\ninterface CliJsonResult<Result = unknown> {\n    kind: typeof CLI_JSON_KIND;\n    schemaVersion: typeof CLI_JSON_SCHEMA_VERSION;\n    producer: {\n        name: 'scip-query';\n        version: string;\n    };\n    command: string;\n    args: readonly unknown[];\n    options: Readonly<Record<string, unknown>>;\n    result: Result;\n}\n\nexport { CLI_JSON_KIND, CLI_JSON_SCHEMA_VERSION, type CliJsonResult, initProjectConfig, installSkills, loadProjectConfig, resolveIndexStoragePaths };\n",
+        "declaration": "import { P as ProjectConfig } from \"./config-types-<hash>.js\";\n\ninterface IndexStoragePaths {\n    cacheDir: string;\n    dbPath: string;\n}\n\ndeclare function resolveIndexStoragePaths(projectRoot: string, config?: ProjectConfig): IndexStoragePaths;\n\ndeclare function loadProjectConfig(projectRoot: string): ProjectConfig;\n\ninterface InstallSkillsResult {\n    installed: string[];\n    skipped: string[];\n    alreadyLinked: string[];\n    pruned: string[];\n}\n\ndeclare function installSkills(opts?: {\n    homeDir?: string;\n}): InstallSkillsResult;\n\ndeclare const CLI_JSON_KIND: \"scip-query-result\";\n\ndeclare const CLI_JSON_SCHEMA_VERSION: 2;\n\ninterface CliJsonResult<Result = unknown> {\n    kind: typeof CLI_JSON_KIND;\n    schemaVersion: typeof CLI_JSON_SCHEMA_VERSION;\n    producer: {\n        name: 'scip-query';\n        version: string;\n    };\n    command: string;\n    args: readonly unknown[];\n    options: Readonly<Record<string, unknown>>;\n    result: Result;\n}\n\nexport { CLI_JSON_KIND, CLI_JSON_SCHEMA_VERSION, type CliJsonResult, installSkills, loadProjectConfig, resolveIndexStoragePaths };\n",
         "exports": [
           {
             "kind": "const",
@@ -1624,13 +766,8 @@
           },
           {
             "kind": "function",
-            "name": "initProjectConfig",
-            "signature": "declare function initProjectConfig(projectRoot: string, languages: string[]): string;"
-          },
-          {
-            "kind": "function",
             "name": "installSkills",
-            "signature": "declare function installSkills(opts?: {\n    quiet?: boolean;\n    homeDir?: string;\n}): InstallSkillsResult;"
+            "signature": "declare function installSkills(opts?: {\n    homeDir?: string;\n}): InstallSkillsResult;"
           },
           {
             "kind": "function",
@@ -1648,15 +785,11 @@
     },
     "internalDeclarations": [
       {
-        "declaration": "import { S as ScipDatabase } from \"./db-<hash>.js\";\n\ninterface SourceSpan {\n    relativePath: string;\n    startLine: number;\n    endLine: number;\n}\n\ninterface LiteralValue extends SourceSpan {\n    name: string;\n    source: string;\n}\n\ninterface CodeResult {\n    symbol: string;\n    shortName: string;\n    relativePath: string;\n    startLine: number;\n    endLine: number;\n    language: string | null;\n    source: string;\n}\n\ntype CodeSelectorStatus = 'matched' | 'ambiguous' | 'missing';\n\ntype CodeSelectorKind = 'source' | 'file-source';\n\ntype CodeFileMemberMode = 'exported' | 'all';\n\ninterface CodeResolutionCandidate {\n    symbol: string;\n    shortName: string;\n    relativePath: string;\n    startLine: number;\n    endLine: number;\n}\n\ninterface CodeFileDefinitionLedgerEntry extends CodeResolutionCandidate {\n    signature: string | null;\n    depth: number;\n    nestedDefinitions: number;\n}\n\ninterface CodeFileCoverage {\n    members: CodeFileMemberMode;\n    totalDefinitions: number;\n    returnedDefinitions: number;\n    omitted: CodeFileDefinitionLedgerEntry[];\n}\n\ninterface CodeBatchEntry {\n    selector: string;\n    status: CodeSelectorStatus;\n    kind: CodeSelectorKind;\n    totalCandidates: number;\n    results: CodeResult[];\n    candidates: CodeResolutionCandidate[];\n    omittedCandidates: number;\n    suggestions: string[];\n    fileCoverage?: CodeFileCoverage;\n    reason?: 'definition-source-unreadable' | 'definition-not-found' | 'definition-index-stale';\n}\n\ninterface CodeBatchResult {\n    requested: number;\n    matched: number;\n    ambiguous: number;\n    missing: number;\n    entries: CodeBatchEntry[];\n    literalValues: LiteralValue[];\n}\n\ndeclare function codeBatch(db: ScipDatabase, selectors: readonly string[], opts?: {\n    context?: number;\n    members?: CodeFileMemberMode;\n    localCalls?: boolean;\n    literals?: boolean;\n}): CodeBatchResult;\n\nexport { type CodeBatchResult as a, type CodeFileCoverage as b, type CodeFileDefinitionLedgerEntry as c, type CodeBatchEntry as C, type CodeFileMemberMode as d, type CodeResolutionCandidate as e, type CodeResult as f, type CodeSelectorKind as g, type CodeSelectorStatus as h, codeBatch as i, type LiteralValue as L };\n",
-        "module": "code-<hash>.d.ts"
-      },
-      {
         "declaration": "interface InstallMethod {\n    label: string;\n    identity?: string;\n    destination?: string;\n    prerequisite: string;\n    binary: string;\n    args: string[];\n}\n\ntype SupportedLanguage = 'typescript' | 'javascript' | 'java' | 'scala' | 'kotlin' | 'rust' | 'python' | 'ruby' | 'go' | 'cpp' | 'c' | 'csharp' | 'vb' | 'dart' | 'php' | 'clojure';\n\ninterface IndexerConfig {\n    language: SupportedLanguage;\n    indexerBinary: string;\n    binaryAliases?: string[];\n    projectLocalBinaries?: string[];\n    checkCommand: string;\n    indexArgs: (opts: {\n        projectRoot: string;\n        outputPath: string;\n        indexerBinary: string;\n        configPath?: string;\n    }) => {\n        binary: string;\n        args: string[];\n    };\n    defaultOutputPath?: string;\n    markerFiles: string[];\n    installMethods?: InstallMethod[];\n    installUrl?: string;\n    bundledNpmPackage?: string;\n}\n\ninterface ScipQueryConfig {\n    dbPath: string;\n    projectRoot: string;\n    entryRoots?: EntryRootsConfig;\n    suppressions?: FindingSuppression[];\n    declaredCouplings?: DeclaredCouplingConfig[];\n    architecture?: ArchitectureConfig;\n}\n\ninterface ProjectConfig {\n    $schema?: string;\n    schemaVersion?: 2;\n    languages?: SupportedLanguage[];\n    indexerConcurrency?: number;\n    indexer?: Partial<Record<SupportedLanguage, IndexerOverrides>>;\n    dbPath?: string;\n    entryRoots?: EntryRootsConfig;\n    suppressions?: FindingSuppression[];\n    declaredCouplings?: DeclaredCouplingConfig[];\n    architecture?: ArchitectureConfig;\n}\n\ninterface ArchitectureBoundaryConfig {\n    name: string;\n    paths: string[];\n    maxFiles?: number;\n    subUnits?: 'directory' | 'file';\n}\n\ninterface ArchitectureConfig {\n    boundaries: ArchitectureBoundaryConfig[];\n    allowedDependencies?: Record<string, string[]>;\n    requireCompletePolicy?: boolean;\n    requireCompleteCoverage?: boolean;\n    requireAcyclic?: boolean;\n    requireResolvedBoundaries?: boolean;\n    requireMinimalPolicy?: boolean;\n    maxBoundaryFanOut?: number;\n    maxBoundaryFiles?: number;\n    testPaths?: string[];\n}\n\ninterface DeclaredCouplingConfig {\n    name: string;\n    files: string[];\n    reason?: string;\n}\n\ndeclare const SUPPRESSION_REASON_CODES: readonly [\n    \"accepted\",\n    \"entry-surface\",\n    \"generated-code\",\n    \"compatibility-shim\",\n    \"reflection-or-registration\",\n    \"test-fixture\",\n    \"intentional-twin\",\n    \"historical-coupling-ended\",\n    \"detector-counterexample\"\n];\n\ntype SuppressionReasonCode = (typeof SUPPRESSION_REASON_CODES)[number];\n\ntype SuppressionEvidenceKind = 'source' | 'config' | 'test' | 'graph';\n\ninterface SuppressionCounterevidence {\n    kind: SuppressionEvidenceKind;\n    referent: string;\n    claim: string;\n    contentHash?: string;\n    generation?: string;\n}\n\ninterface SuppressionDecision {\n    kind: 'automated-adjudication';\n    reasonCode: SuppressionReasonCode;\n    decidedBy: 'agent' | 'human';\n    policyVersion: 1;\n    evidence: SuppressionCounterevidence[];\n    invalidateOn: {\n        targetContentChange: boolean;\n        detectorMajorChange: boolean;\n    };\n}\n\ninterface FindingSuppression {\n    id?: string;\n    check?: string;\n    file?: string;\n    reason: string;\n    expiresAt?: string;\n    createdAt?: string;\n    decision?: SuppressionDecision;\n}\n\ninterface EntryRootsConfig {\n    pathPrefixes?: string[];\n    files?: string[];\n    symbolPatterns?: string[];\n    qualifiedVars?: string[];\n}\n\ninterface IndexerOverrides {\n    configPath?: string;\n}\n\nexport type { SupportedLanguage as a, ArchitectureConfig as A, IndexerConfig as I, ProjectConfig as P, ScipQueryConfig as S };\n",
         "module": "config-types-<hash>.d.ts"
       },
       {
-        "declaration": "import { S as ScipQueryConfig } from \"./config-types-<hash>.js\";\n\nimport { a as IndexRecord } from \"./index-record-<hash>.js\";\n\ninterface IndexSnapshot {\n    identity: string;\n    databasePath: string;\n    record: IndexRecord | null;\n}\n\ndeclare class ScipDatabase {\n    readonly config: ScipQueryConfig;\n    readonly generation: IndexSnapshot;\n    private readonly connection;\n    private readonly statements;\n    constructor(config: ScipQueryConfig);\n    symbolNoiseFor(alias: string): string;\n    all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T[];\n    get<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T | undefined;\n    close(): void;\n    private statement;\n}\n\nexport { ScipDatabase as S };\n",
+        "declaration": "import { S as ScipQueryConfig } from \"./config-types-<hash>.js\";\n\nimport { I as IndexRecord } from \"./index-record-<hash>.js\";\n\ninterface IndexSnapshot {\n    identity: string;\n    databasePath: string;\n    record: IndexRecord | null;\n}\n\ndeclare class ScipDatabase {\n    readonly config: ScipQueryConfig;\n    readonly generation: IndexSnapshot;\n    private readonly connection;\n    private readonly statements;\n    constructor(config: ScipQueryConfig);\n    symbolNoiseFor(alias: string): string;\n    all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T[];\n    get<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T | undefined;\n    close(): void;\n    private statement;\n}\n\nexport { ScipDatabase as S };\n",
         "module": "db-<hash>.d.ts"
       },
       {
@@ -1672,8 +805,12 @@
         "module": "git-history-<hash>.d.ts"
       },
       {
-        "declaration": "import { a as SupportedLanguage } from \"./config-types-<hash>.js\";\n\ntype RefreshTriggerKind = 'manual-cli' | 'setup' | 'query' | 'unknown';\n\ninterface RefreshTrigger {\n    kind: RefreshTriggerKind;\n    detail?: string;\n}\n\ninterface LastRefreshMetadata {\n    trigger: RefreshTrigger;\n    startedAt: string;\n    durationMs: number;\n    indexedFiles: number;\n    removedFiles: number;\n}\n\ninterface IndexRecord {\n    identity: string;\n    format: number;\n    engine: string;\n    updatedAt: string;\n    settings: IndexSettings;\n    languages: IndexedLanguage[];\n    engineInputs: string[];\n    unlisted: string[];\n    speakers: GlobalSpeaker[];\n    packageFolders: Record<string, number>;\n    lastRefresh: LastRefreshMetadata;\n}\n\ninterface GlobalSpeaker {\n    path: string;\n    config: number;\n}\n\ninterface IndexSettings {\n    languages: SupportedLanguage[] | null;\n    clojureConfigPath: string | null;\n}\n\ninterface IndexedLanguage {\n    language: SupportedLanguage;\n    durationMs: number;\n    failure?: string;\n    outdated?: true;\n}\n\ninterface IndexedFile {\n    path: string;\n    hash: string | null;\n    size: number;\n    modified: number;\n    changed: number;\n}\n\nexport type { IndexRecord as a, IndexedFile as I, RefreshTrigger as R };\n",
+        "declaration": "import { a as SupportedLanguage } from \"./config-types-<hash>.js\";\n\ntype RefreshTriggerKind = 'manual-cli' | 'setup' | 'query' | 'unknown';\n\ninterface RefreshTrigger {\n    kind: RefreshTriggerKind;\n    detail?: string;\n}\n\ninterface LastRefreshMetadata {\n    trigger: RefreshTrigger;\n    startedAt: string;\n    durationMs: number;\n    indexedFiles: number;\n    removedFiles: number;\n}\n\ninterface IndexRecord {\n    identity: string;\n    format: number;\n    engine: string;\n    updatedAt: string;\n    settings: IndexSettings;\n    languages: IndexedLanguage[];\n    engineInputs: string[];\n    unlisted: string[];\n    speakers: GlobalSpeaker[];\n    packageFolders: Record<string, number>;\n    lastRefresh: LastRefreshMetadata;\n}\n\ninterface GlobalSpeaker {\n    path: string;\n    config: number;\n}\n\ninterface IndexSettings {\n    languages: SupportedLanguage[] | null;\n    clojureConfigPath: string | null;\n}\n\ninterface IndexedLanguage {\n    language: SupportedLanguage;\n    durationMs: number;\n    failure?: string;\n    outdated?: true;\n}\n\ninterface IndexedFile {\n    path: string;\n    hash: string | null;\n    size: number;\n    modified: number;\n    changed: number;\n}\n\nexport type { IndexedFile as a, IndexRecord as I, RefreshTrigger as R };\n",
         "module": "index-record-<hash>.d.ts"
+      },
+      {
+        "declaration": "import { L as LeftOut } from \"./source-roles-<hash>.js\";\n\nimport { S as ScipDatabase } from \"./db-<hash>.js\";\n\nimport { F as FileHistory } from \"./git-history-<hash>.js\";\n\ntype EntryReason = 'test' | 'framework' | 'tool' | 'package' | 'launch' | 'configured' | 'example';\n\ninterface OutlineNode {\n    symbol: string | null;\n    shortName: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    decorators: string[];\n    children: OutlineNode[];\n}\n\ndeclare function outline(db: ScipDatabase, filePattern: string): OutlineNode[];\n\ninterface FileMap {\n    kind: 'file';\n    file: string;\n    lines: number;\n    declarations: Declared[];\n    imports: ConnectedFile[];\n    importedBy: ConnectedFile[];\n    history: FileHistory | null;\n}\n\ninterface Declared extends Omit<OutlineNode, 'children'> {\n    usedBy: string[];\n    usedThroughBase: string[];\n    children: Declared[];\n}\n\ninterface ConnectedFile {\n    file: string;\n    relation: 'import' | 'symbol-use';\n}\n\ninterface MapOffer {\n    name: string;\n    file: string;\n    files: number;\n}\n\ninterface MapPart {\n    name: string;\n    files: number;\n    offers: MapOffer[];\n    dependsOn: MapLink[];\n    usedBy: MapLink[];\n}\n\ninterface MapLink {\n    name: string;\n    files: number;\n}\n\ninterface MutualParts {\n    parts: [\n        string,\n        string\n    ];\n    files: [\n        number,\n        number\n    ];\n}\n\ndeclare function mutualParts(parts: readonly MapPart[]): MutualParts[];\n\ninterface PartsMap {\n    kind: 'project' | 'folder';\n    of: string | null;\n    basis: 'boundaries' | 'folders';\n    files: number;\n    leftOut: Record<LeftOut | 'example', number>;\n    parts: MapPart[];\n    offers: MapOffer[];\n    dependsOn: MapLink[];\n    usedBy: MapLink[];\n    starts: MapStart[];\n}\n\ninterface MapStart {\n    file: string;\n    behind: number;\n    reason: Exclude<EntryReason, 'test' | 'tool' | 'example'>;\n}\n\ndeclare function map(db: ScipDatabase, target?: string): PartsMap | FileMap;\n\nexport { type MapOffer as a, type MapPart as b, type MapStart as c, type ConnectedFile as C, type MutualParts as d, type Declared as D, mutualParts as e, type FileMap as F, map as m, type MapLink as M, outline as o, type OutlineNode as O, type PartsMap as P };\n",
+        "module": "map-<hash>.d.ts"
       },
       {
         "declaration": "import { b as SymbolMatch } from \"./symbol-types-<hash>.js\";\n\nimport { S as ScipDatabase } from \"./db-<hash>.js\";\n\nimport { F as FunctionRow } from \"./function-rows-<hash>.js\";\n\nimport { S as SourceSelection } from \"./source-roles-<hash>.js\";\n\ninterface Copy {\n    row: FunctionRow;\n    alike: number;\n}\n\ninterface CopyGroup {\n    first: FunctionRow;\n    copies: Copy[];\n}\n\ninterface SharedCalls {\n    caller: SymbolMatch;\n    shared: string[];\n    others: number;\n    share: number;\n}\n\ninterface SimilarOptions extends SourceSelection {\n    least?: number;\n}\n\ndeclare function nearCopies(db: ScipDatabase, { least, ...selection }?: SimilarOptions): CopyGroup[];\n\ninterface Resemblance {\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    copies: Copy[];\n    sameCalls: SharedCalls[];\n}\n\ndeclare function similarTo(db: ScipDatabase, target: string, { least, ...selection }?: SimilarOptions): Resemblance[] | null;\n\ninterface Comparison {\n    functions: [\n        ComparedFunction,\n        ComparedFunction\n    ];\n    alike: number | null;\n    bothCall: string[];\n    lines: ComparedLine[];\n}\n\ninterface ComparedFunction {\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    alone: string[];\n}\n\ninterface ComparedLine {\n    in: 'both' | 'first' | 'second';\n    text: string;\n}\n\ndeclare function compareFunctions(db: ScipDatabase, first: string, second: string): Comparison | null;\n\ndeclare function declarationOf(db: ScipDatabase, { file, symbolId }: FunctionRow): SymbolMatch | undefined;\n\nexport { type ComparedLine as a, type Comparison as b, type Copy as c, type ComparedFunction as C, type CopyGroup as d, type SimilarOptions as e, compareFunctions as f, declarationOf as g, nearCopies as n, type Resemblance as R, similarTo as s, type SharedCalls as S };\n",
@@ -1684,7 +821,7 @@
         "module": "source-roles-<hash>.d.ts"
       },
       {
-        "declaration": "interface CoverageUse {\n    measuredFunctions: number;\n    outdated: string[];\n    unmeasured: string[];\n}\n\ninterface FindingSite {\n    file: string;\n    line: number;\n    name?: string;\n}\n\ntype FindingRule = 'broken-dependency' | 'architecture' | 'dependency-cycle' | 'duplication' | 'crap' | 'unfinished' | 'complexity';\n\ninterface Finding {\n    id: string;\n    rule: FindingRule;\n    evidence: 'derived' | 'candidate';\n    summary: string;\n    sites: FindingSite[];\n    score: number;\n    details: string[];\n}\n\ntype SuppressionVerdict = {\n    kind: 'accepted';\n} | {\n    kind: 'expired' | 'outdated' | 'incomplete';\n    reasons: string[];\n};\n\ninterface SuppressionDecision {\n    id?: string;\n    check?: string;\n    file?: string;\n    outcome: SuppressionVerdict['kind'] | 'unmatched';\n    reasons: string[];\n}\n\nexport type { FindingRule as a, FindingSite as b, CoverageUse as C, Finding as F, SuppressionDecision as S };\n",
+        "declaration": "interface CircleCut {\n    from: string;\n    to: string;\n    line: number;\n    names: string[];\n    left?: number;\n}\n\ninterface FindingSite {\n    file: string;\n    line: number;\n    name?: string;\n}\n\ntype FindingRule = 'broken-dependency' | 'architecture' | 'dependency-cycle' | 'duplication' | 'crap' | 'unfinished' | 'complexity';\n\ninterface Finding {\n    id: string;\n    rule: FindingRule;\n    evidence: 'derived' | 'candidate';\n    summary: string;\n    sites: FindingSite[];\n    score: number;\n    details: string[];\n    files?: string[];\n    cuts?: CircleCut[];\n}\n\ninterface CoverageUse {\n    measuredFunctions: number;\n    outdated: string[];\n    unmeasured: string[];\n}\n\ntype SuppressionVerdict = {\n    kind: 'accepted';\n} | {\n    kind: 'expired' | 'outdated' | 'incomplete';\n    reasons: string[];\n};\n\ninterface SuppressionDecision {\n    id?: string;\n    check?: string;\n    file?: string;\n    outcome: SuppressionVerdict['kind'] | 'unmatched';\n    reasons: string[];\n}\n\nexport type { FindingRule as a, FindingSite as b, CoverageUse as C, Finding as F, SuppressionDecision as S };\n",
         "module": "suppressions-<hash>.d.ts"
       },
       {

@@ -3,7 +3,7 @@ import { sourceRole } from '../../analysis/source-roles.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { namedFilePairs, projectImports } from '../../storage/file-imports.js';
 
-export interface Load {
+interface Load {
   from: string;
   /** Null for what is not a file of the project. */
   to: string | null;

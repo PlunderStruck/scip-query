@@ -1,0 +1,84 @@
+import {
+  possibleRefs,
+  refs,
+  relatedMembers,
+  type RefResult,
+  type RelatedMember,
+} from '../../queries/navigation/refs.js';
+import { resolveSymbol } from '../../symbols/symbol-lookup.js';
+import { lookupName, nameInFile } from '../../symbols/symbol-parser.js';
+import { option } from '../command-kit/command-spec-builders.js';
+import { queryCommand, rowLimit, stringArg } from '../command-kit/command-execution.js';
+import { linesFromOne } from '../command-kit/json-output.js';
+import { displayLine, displayPathRange, sections } from '../command-kit/render.js';
+import { ALSO, possibleRows, relatedRows } from './related-uses.js';
+import { usesRows, WITH_CODE } from './use-rows.js';
+import { failIfUnknown, nothingAbout, symbolNotice, withSymbolResolutionJson } from './symbol-resolution.js';
+
+interface References {
+  all: RefResult[];
+  possible: ReturnType<typeof possibleRefs>;
+  related: RelatedMember[];
+}
+
+/** Uses printed before `--full`. */
+const USES = 200;
+
+export const refsCommandDescriptor = queryCommand<References>(
+  {
+    id: 'refs',
+    command: 'refs <symbol>',
+    group: 'Find your way',
+    description: `Every line that uses a symbol, with its code when there are at most ${WITH_CODE}`,
+    options: [option('--full', `Print every line, not the first ${USES}`)],
+    examples: ['scip-query refs parseConfig', 'scip-query refs src/config.ts:42', 'scip-query refs react/useEffect'],
+  },
+  {
+    query: ({ db, args }) => {
+      const asked = stringArg(args, 0);
+      return { all: refs(db, asked), possible: possibleRefs(db, asked), related: relatedMembers(db, asked) };
+    },
+    toJson: ({ all, possible, related }, { db, args }) => ({
+      ...withSymbolResolutionJson(db, stringArg(args, 0), all, 'references'),
+      possible: linesFromOne(possible),
+      related: linesFromOne(related),
+    }),
+    text: ({ all, possible, related }, { db, args, opts }) => {
+      const asked = stringArg(args, 0);
+      if (all.length + possible.length + related.length === 0) return [nothingAbout(db, asked, 'No references found.')];
+      const limit = rowLimit(opts, USES);
+      const { match } = resolveSymbol(db, asked);
+      const uses = all.filter(isUse);
+      const name = match ? calledAs(match.symbol) : asked.slice(asked.lastIndexOf('/') + 1);
+      const inOthers = related.reduce((sum, member) => sum + member.uses, 0);
+      const shown = uses.length + inOthers <= WITH_CODE ? related.filter((member) => member.uses > 0) : [];
+      return sections(
+        [
+          ...symbolNotice(db, asked),
+          ...(match
+            ? [`${nameInFile(match.symbol)}  ${displayPathRange(match.relativePath, match.startLine, match.endLine)}`]
+            : []),
+          ...usesRows(uses, name, limit),
+        ],
+        ...shown.map(({ symbol, shortName, place, file, line }) => [
+          `${ALSO[place]} ${shortName}  ${file}:${displayLine(line)}`,
+          ...usesRows(refs(db, symbol!).filter(isUse), name, limit),
+        ]),
+        relatedRows(
+          related.filter((member) => !shown.includes(member)),
+          limit === Infinity,
+        ),
+        possibleRows(possible, limit === Infinity),
+      );
+    },
+    after: ({ all }, { db, args }) => {
+      if (all.length === 0) failIfUnknown(db, stringArg(args, 0));
+    },
+  },
+);
+
+const isUse = ({ evidence }: RefResult): boolean => evidence !== 'indexed-definition';
+
+/** What code that uses a symbol calls it. */
+const calledAs = (symbol: string): string =>
+  /([\w$]+)\.<constructor>/.exec(nameInFile(symbol))?.[1] ?? lookupName(symbol) ?? '';

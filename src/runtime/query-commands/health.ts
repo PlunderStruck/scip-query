@@ -1,5 +1,6 @@
 import { count } from '../../domain/wording.js';
-import { health } from '../../queries/health/health.js';
+import { health, type HealthReport } from '../../queries/health/health.js';
+import { classifyFile } from '../../domain/file-kind.js';
 import { review, type FunctionChange, type ReviewReport } from '../../queries/health/review.js';
 import type { CoverageUse } from '../../queries/health/coverage.js';
 import { FINDING_RULES, type Finding, type FindingRule } from '../../queries/health/finding.js';
@@ -16,7 +17,7 @@ import {
   stringOptionValue,
   type CommandOptions,
 } from '../command-kit/command-execution.js';
-import { commonFolder, fewFiles, fewRows, fileTree, more, perFile } from './file-tree.js';
+import { commonFolder, fewEntries, fewFiles, fewNames, fewRows, fileTree, FILES, more, perFile } from './file-tree.js';
 import { sections, titled } from '../command-kit/render.js';
 
 const SELECTION_OPTIONS = [
@@ -140,7 +141,8 @@ export const healthCommandDescriptor: CommandDescriptor = queryCommand(
     id: 'health',
     command: 'health',
     group: 'Clean up',
-    description: 'Broken imports, import circles, architecture violations, complex functions and repeated code',
+    description:
+      'Where the project is a mess and what to fix first: complex files, import circles, repeated code, broken rules',
     options: [
       ...SELECTION_OPTIONS,
       option('-n, --limit <n>', 'Findings per rule (default 5)', parsePositiveInteger),
@@ -155,7 +157,8 @@ export const healthCommandDescriptor: CommandDescriptor = queryCommand(
       if (booleanOptionValue(opts, 'check') && report.blocking.length > 0) process.exitCode = 1;
       return report;
     },
-    text: ({ files, functions, leftOut, findings: all, blocking, suppressions, coverage }, { opts }) => {
+    text: (report, { opts }) => {
+      const { files, functions, leftOut, findings: all, blocking, suppressions, coverage } = report;
       const full = booleanOptionValue(opts, 'full');
       const findings = openFindings(all, suppressions, full);
       const limit = rowLimit(opts, 5);
@@ -169,14 +172,24 @@ export const healthCommandDescriptor: CommandDescriptor = queryCommand(
           ...(coverage ? [coverageSummary(coverage)] : []),
           ...(findings.length === 0 ? ['No findings.'] : []),
         ],
+        startingRows(report, limit),
         ...FINDING_RULES.map((rule) => {
           const group = findings.filter((finding) => finding.rule === rule);
           const omitted = group.length > limit ? `, the worst ${limit}` : '';
           return titled(
             `${RULE_TITLES[rule]}: ${group.length}${omitted}`,
-            findingRows(group.slice(0, limit), full, summaryBelowTitle),
+            rule === 'dependency-cycle'
+              ? group.slice(0, limit).flatMap((finding) => circleRows(finding, full))
+              : findingRows(group.slice(0, limit), full, summaryBelowTitle),
           );
         }),
+        titled(
+          `Files that commits keep changing together although nothing connects them: ${report.hiddenCouplings.length}`,
+          [
+            ...report.hiddenCouplings.slice(0, limit).map(couplingRow),
+            ...more(report.hiddenCouplings.length - limit, 'pair'),
+          ],
+        ),
         [
           ...suppressionRows(suppressions, full),
           ...(blocking.length > 0 && booleanOptionValue(opts, 'check')
@@ -187,6 +200,58 @@ export const healthCommandDescriptor: CommandDescriptor = queryCommand(
     },
   },
 );
+
+/** Names of functions, and imports to cut, printed for one file or circle before `--full`. */
+const WORST = 3;
+const CUTS = 3;
+
+/** The files to untangle first, with what is wrong with each. */
+function startingRows({ startWith, commits }: HealthReport, limit: number): string[] {
+  const past = commits ? `, and most often changed in the last ${count(commits, 'commit')}` : '';
+  return titled(`Start with these files: hardest to follow${past}`, [
+    ...fileTree(
+      startWith.slice(0, limit).map(({ file, changes, usedBy, complex, circle, repeated }) => ({
+        file,
+        text: [
+          `${count(complex.length, 'function')} over the limits (${fewNames(complex, WORST)})`,
+          ...(commits ? [`changed in ${count(changes, 'commit')}`] : []),
+          ...(usedBy > 0 ? [`imported by ${count(usedBy, 'file')}`] : []),
+          ...(circle > 0 ? [`in a circle of ${circle}`] : []),
+          ...(repeated > 0 ? [`${count(repeated, 'function')} repeated elsewhere`] : []),
+        ].join(', '),
+      })),
+    ),
+    ...more(startWith.length - limit, 'file'),
+  ]);
+}
+
+/** A circle with the shortest way around, and the imports to cut so that nothing is left of it. */
+function circleRows(finding: Finding, full: boolean): string[] {
+  const { id, sites, files = [], cuts = [] } = finding;
+  const folder = commonFolder(files);
+  const short = (file: string): string => file.slice(folder.length);
+  const around = [...sites.map(({ file, line }) => `${short(file)}:${line}`), short(sites[0]!.file)].join(' → ');
+  const shown = cuts.slice(0, full ? undefined : CUTS);
+  return [
+    `  ${files.length} files${folder ? ` in ${folder}` : ''}${files.length > sites.length ? ', the shortest way around' : ''}: ${around}`,
+    `    Cut ${cuts.length > 1 ? `${cuts.length} imports and nothing is left of it, first` : 'one import and nothing is left of it'}:`,
+    ...shown.map(({ from, to, line, names, left }) => {
+      const brings = names.length > 0 ? ` (${fewNames(names, full ? Infinity : WORST)})` : '';
+      return `      ${short(from)}:${line} → ${short(to)}${brings}${left ? `, leaves ${left} files in circles` : ''}`;
+    }),
+    ...more(cuts.length - shown.length, 'import', '      '),
+    ...(full ? [...(files.length > sites.length ? fewFiles(files, Infinity, '    ') : []), `    id ${id}`] : []),
+  ];
+}
+
+function couplingRow({ files: [first, second], changes, together, last }: HealthReport['hiddenCouplings'][number]) {
+  const day = new Date(last.at * 1000).toISOString().slice(0, 10);
+  const subject = last.subject.length > SUBJECT ? `${last.subject.slice(0, SUBJECT - 1)}…` : last.subject;
+  return `  ${first} ↔ ${second}  ${together} of ${changes.join(' and ')} commits, last ${day} ${subject}`;
+}
+
+/** Characters of a commit's subject. */
+const SUBJECT = 60;
 
 const CHANGE_TITLES = { new: 'New findings', worse: 'Worse than before', fixed: 'Fixed' } as const;
 
@@ -228,11 +293,8 @@ export const reviewCommandDescriptor: CommandDescriptor = queryCommand(
           ]);
         }),
         full ? titled(`There before as well, in changed code: ${same.length}`, findingRows(same, full, labelled)) : [],
-        ...functionChangeSections(report.functions, limit),
-        titled(
-          `Unchanged files that import changed ones: ${report.importers.length}`,
-          fewFiles(report.importers, full ? Infinity : undefined),
-        ),
+        ...functionChangeSections(report.functions, rowLimit(opts, 10)),
+        ...affectedSections(report.affected, full),
         [
           ...suppressionRows(report.suppressions, full),
           ...(same.length > 0 && !full
@@ -246,6 +308,30 @@ export const reviewCommandDescriptor: CommandDescriptor = queryCommand(
     },
   },
 );
+
+/** Names of what a file uses printed before `--full`. */
+const USES = 6;
+
+/** Who has to be looked at after the change, the tests apart because they are to be run. */
+function affectedSections(affected: ReviewReport['affected'], full: boolean): string[][] {
+  const isTest = ({ file }: { file: string }): boolean => classifyFile(file) === 'test';
+  const entries = (files: ReviewReport['affected']): string[] =>
+    fewEntries(
+      files.map(({ file, uses, mayUse }) => ({
+        file,
+        text: fewNames([...uses, ...mayUse.map((name) => `?${name}`)], full ? Infinity : USES),
+      })),
+      full ? Infinity : FILES,
+    );
+  const [tests, others] = [affected.filter(isTest), affected.filter((one) => !isTest(one))];
+  const open = affected.some(({ mayUse }) => mayUse.length > 0)
+    ? '. With ?, only through an interface or a base class'
+    : '';
+  return [
+    titled(`Unchanged files that use what changed: ${others.length}${open}`, entries(others)),
+    titled(`Unchanged tests that use it: ${tests.length}`, entries(tests)),
+  ];
+}
 
 function changeSummary({ base, files, otherFiles, functions }: ReviewReport): string[] {
   const changes = (['added', 'changed', 'moved', 'removed'] as const).flatMap((change) => {

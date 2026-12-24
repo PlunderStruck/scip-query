@@ -1,5 +1,6 @@
 import type { ScipDatabase } from '../../storage/db.js';
 import type { SymbolMatch } from '../../domain/types.js';
+import { getSourceLines } from '../../source/source-text.js';
 import { looseUses } from '../../storage/loose-names.js';
 import {
   dispatchDeclarations,
@@ -13,6 +14,8 @@ import { isCallableSymbol, isFunctionLikeSymbol, lookupName, nameInFile } from '
 export interface RefResult {
   relativePath: string;
   line: number;
+  /** The line itself, without the space around it. */
+  code: string;
   evidence?: 'indexed-occurrence' | 'indexed-definition';
   /** How the line uses the symbol. */
   use?: SymbolReference['form'];
@@ -46,6 +49,7 @@ export function refs(db: ScipDatabase, symbolPattern: string): RefResult[] {
     rows.set(`${match.relativePath}:${match.startLine}`, {
       relativePath: match.relativePath,
       line: match.startLine,
+      code: codeAt(db, match.relativePath, match.startLine),
       evidence: 'indexed-definition',
     });
   }
@@ -57,6 +61,8 @@ export function refs(db: ScipDatabase, symbolPattern: string): RefResult[] {
     left.relativePath === right.relativePath ? left.line - right.line : left.relativePath < right.relativePath ? -1 : 1,
   );
 }
+
+const codeAt = (db: ScipDatabase, file: string, line: number): string => (getSourceLines(db, file)[line] ?? '').trim();
 
 /**
  * Lines that call a method of the same name on a value whose type nothing tells, mostly in JavaScript.
@@ -113,6 +119,7 @@ function referenceRows(db: ScipDatabase, target: NamedSymbol): RefResult[] {
     .map(({ file, line, form, owner }) => ({
       relativePath: file,
       line,
+      code: codeAt(db, file, line),
       evidence: 'indexed-occurrence' as const,
       use: form,
       ...(owner ? { enclosing: nameInFile(owner.symbol) } : {}),

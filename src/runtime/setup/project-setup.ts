@@ -10,13 +10,14 @@ import { resolveCliProjectContext, type CliProjectContext } from '../project/cli
 import { configureProjectLanguages, validateProjectConfig, type ConfigDiagnostic } from '../project/config.js';
 import { describeIndexer, getProjectReadiness, type ProjectReadiness } from './project-readiness.js';
 import { reindexConfiguredProject } from '../project/project-reindex.js';
-import { installSkills } from './setup.js';
+import { describeSkills, installSkills } from './setup.js';
 import type { SetupWizardChoice } from './setup-wizard.js';
 
 export interface ProjectSetupOptions {
   /** Index only these languages from now on. */
   languages?: readonly SupportedLanguage[];
   agentGuidance?: boolean;
+  /** Also install the skill, which reaches projects without the guidance. */
   skills?: boolean;
   /** Install missing language indexers. */
   installIndexers?: boolean;
@@ -56,9 +57,9 @@ export function setupChoices(readiness: ProjectReadiness, hasGuidance: boolean):
       id: 'agent-guidance',
       scope: 'project',
       label: `${hasGuidance ? 'Update' : 'Create'} agent guidance in AGENTS.md and CLAUDE.md`,
-      selected: hasGuidance,
+      selected: true,
     },
-    { id: 'skills', scope: 'user', label: 'Install the skill for agents', selected: true },
+    { id: 'skills', scope: 'user', label: 'Install a skill, for projects without agent guidance', selected: false },
     ...(missing.length
       ? [
           {
@@ -139,13 +140,13 @@ class Setup {
   }
 
   skills(): void {
-    if (this.options.skills === false) return this.skip('skills', 'Agent skill', 'Not wanted.');
-    const { installed, alreadyLinked, pruned, skipped } = installSkills({ quiet: true });
-    this.changes.user.push(...installed);
+    if (!this.options.skills) return;
+    const result = installSkills();
+    this.changes.user.push(...result.installed);
     this.step('skills', 'Agent skill', {
-      status: skipped.length ? 'warn' : 'ok',
-      message: `${installed.length} installed, ${alreadyLinked.length} already there.`,
-      details: [...pruned.map((entry) => `Removed ${entry}`), ...skipped.map((entry) => `Skipped ${entry}`)],
+      status: result.skipped.length ? 'warn' : 'ok',
+      message: `${result.installed.length} installed, ${result.alreadyLinked.length} already there.`,
+      details: describeSkills(result),
     });
   }
 
@@ -230,7 +231,7 @@ function verdict(steps: readonly ProjectSetupStep[]): ProjectSetupReport['verdic
   return steps.some((step) => step.status === 'warn') ? 'partial' : 'ready';
 }
 
-export function describeReindex({ outcome, languages, indexedFiles, removedFiles, durationMs }: ReindexResult): string {
+function describeReindex({ outcome, languages, indexedFiles, removedFiles, durationMs }: ReindexResult): string {
   const seconds = `${(durationMs / 1000).toFixed(1)}s`;
   if (outcome === 'unchanged') return `The index already matches the current files (${seconds}).`;
   const removed = removedFiles ? `, removed ${removedFiles}` : '';

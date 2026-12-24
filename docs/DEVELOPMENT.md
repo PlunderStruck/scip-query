@@ -23,9 +23,9 @@ npm test
 | `src/reindex/`  | Building and updating it                                                                                            |
 | `src/symbols/`  | From what a person types to a symbol                                                                                |
 | `src/analysis/` | What several queries need: entry points, roles of files, git history                                                |
-| `src/queries/`  | The answers, one file for each command                                                                              |
+| `src/queries/`  | The answers: `navigation`, `map`, `graph` (circles, architecture), `health`, `cleanup`                              |
 | `src/runtime/`  | The command line: options, output, configuration, setup                                                             |
-| `skills/`       | What `install-skills` installs                                                                                      |
+| `skills/`       | The skill for agents                                                                                                |
 | `tests/`        | [Property tests](PROPERTY_TESTING.md), and models of the locking protocol                                           |
 | `benchmarks/`   | Tasks to try the tool on with real agents                                                                           |
 

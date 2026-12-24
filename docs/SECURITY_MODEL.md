@@ -8,14 +8,14 @@ The files of the project, its git history, and the declaration files of installe
 
 ## What it writes
 
-| What                                                        | Who writes it                          |
-| ----------------------------------------------------------- | -------------------------------------- |
-| Its cache folder, `~/.cache/scip-query/projects/<id>/`      | Every command that needs the index     |
-| `.scipquery.json`                                           | `init`                                 |
-| `.scipquery/suppressions/*.json`                            | `suppress`                             |
-| `AGENTS.md`, `CLAUDE.md` and the hook settings of agents    | `setup-agent`, `setup`, `uninstall`    |
-| Links to its skills in `~/.claude`, `~/.codex`, `~/.agents` | `install-skills`, `setup`, `uninstall` |
-| A file you name                                             | `--json-output`                        |
+| What                                                       | Who writes it                      |
+| ---------------------------------------------------------- | ---------------------------------- |
+| Its cache folder, `~/.cache/scip-query/projects/<id>/`     | Every command that needs the index |
+| `.scipquery.json`                                          | `setup`, when you choose languages |
+| `.scipquery/suppressions/*.json`                           | `suppress`                         |
+| `AGENTS.md`, `CLAUDE.md` and the hook settings of agents   | `setup`, `uninstall`               |
+| Links to its skill in `~/.claude`, `~/.codex`, `~/.agents` | `setup --global`, `uninstall`      |
+| A file you name                                            | `--json-output`                    |
 
 Nothing else in the project changes. `dead --patch` does not edit your code: it prints a patch.
 

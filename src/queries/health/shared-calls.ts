@@ -1,7 +1,7 @@
 import type { SymbolMatch } from '../../domain/types.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { createPerDbCache } from '../../storage/per-db-cache.js';
-import { isInvocation } from '../../symbols/calls.js';
+import { isInvocation } from '../../symbols/symbol-references.js';
 import { documentUses, symbolReferences } from '../../symbols/symbol-references.js';
 
 /** A function that calls much of what another one calls. */

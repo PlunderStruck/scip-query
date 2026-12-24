@@ -4,18 +4,10 @@ import { importedFilePairs, importsFrom, importsInto } from '../storage/file-imp
 import { createPerDbValue } from '../storage/per-db-cache.js';
 
 /** `import`: the user names the file. `symbol-use`: it only uses its symbols, which a third file passes on. */
-export type FileDependencyRelation = 'import' | 'symbol-use';
+type FileDependencyRelation = 'import' | 'symbol-use';
 export type FileDependencyDirection = 'forward' | 'reverse';
 
 /** Files directly related to the selected paths in one direction. */
-export function fileDependencyPaths(
-  db: ScipDatabase,
-  direction: FileDependencyDirection,
-  selectedPaths: readonly string[],
-): string[] {
-  return [...fileDependencies(db, direction, selectedPaths).keys()].sort();
-}
-
 export function fileDependencies(
   db: ScipDatabase,
   direction: FileDependencyDirection,

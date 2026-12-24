@@ -1,6 +1,7 @@
 import type { RelatedMember } from '../../queries/index.js';
 import { count } from '../../domain/wording.js';
-import { fewNames, fileTree, linesPerFile } from './file-tree.js';
+import { displayLine, titled } from '../command-kit/render.js';
+import { fewRows, fileTree, linesPerFile } from './file-tree.js';
 
 /** More than this many lines with the same name say little about one method. */
 const LINES = 20;
@@ -18,13 +19,22 @@ export function possibleRows(possible: readonly { relativePath: string; line: nu
   ];
 }
 
+/** What another type that declares the same member is to it. */
+export const ALSO = { above: 'Uses may also go through', below: 'Also declared by' } as const;
+
 /** The same member in other types, whose uses are not among those shown. */
-export function relatedRows(related: readonly RelatedMember[], full: boolean): string[] {
-  const rows = (what: string, place: RelatedMember['place']): string[] => {
-    const names = related
-      .filter((member) => member.place === place)
-      .map(({ shortName, uses }) => (uses > 0 ? `${shortName} (${count(uses, 'more line')})` : shortName));
-    return names.length > 0 ? [`${what} ${fewNames(names, full ? Infinity : MEMBERS)}`] : [];
-  };
-  return [...rows('Uses may also go through', 'above'), ...rows('Also declared by', 'below')];
-}
+export const relatedRows = (related: readonly RelatedMember[], full: boolean): string[] =>
+  (['above', 'below'] as const).flatMap((place) =>
+    titled(
+      `${ALSO[place]}:`,
+      fewRows(
+        related.filter((member) => member.place === place),
+        full ? Infinity : MEMBERS,
+        'type',
+        ({ file }) => file,
+        ({ line, shortName, symbol, uses }) =>
+          `${displayLine(line)} ${shortName}${symbol === null ? ' of a class inside a function' : ''}` +
+          (uses > 0 ? ` (${count(uses, 'more line')})` : ''),
+      ),
+    ),
+  );

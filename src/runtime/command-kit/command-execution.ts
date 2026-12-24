@@ -7,7 +7,7 @@ import { printJson } from './json-output.js';
 
 export type CommandOptions = Record<string, unknown>;
 
-export interface CommandContext {
+interface CommandContext {
   db: ScipDatabase;
   args: readonly unknown[];
   opts: CommandOptions;

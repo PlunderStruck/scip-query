@@ -3,14 +3,12 @@ import { normalizeSafeProjectRelativePath } from '../domain/path-normalization.j
 import { resolveGitCommit } from '../platform/git-worktree.js';
 
 /** What a file held at a Git revision, keeping "it was not there" apart from "Git could not say". */
-export type BaseContentResult =
+type BaseContentResult =
   | { state: 'present'; content: string }
   | { state: 'absent' }
   | { state: 'unavailable'; reason: string };
 
-export type BaseContentReader = (relativePath: string) => BaseContentResult;
-
-export interface BaseContentsLookupOptions {
+interface BaseContentsLookupOptions {
   projectRoot: string;
   base: string;
   relativePaths: readonly string[];
@@ -48,20 +46,6 @@ export function readBaseContents({
       .slice(0, 500);
     return new Map(paths.map((path) => [path, { state: 'unavailable', reason: reason || 'Git gave no reason.' }]));
   }
-}
-
-/** A reader that remembers what it has read, starting with `preloadPaths`. */
-export function createBaseContentReader({
-  preloadPaths = [],
-  ...revision
-}: Omit<BaseContentsLookupOptions, 'relativePaths'> & { preloadPaths?: readonly string[] }): BaseContentReader {
-  const known = readBaseContents({ ...revision, relativePaths: preloadPaths });
-  return (relativePath) => {
-    const found =
-      known.get(relativePath) ?? readBaseContents({ ...revision, relativePaths: [relativePath] }).get(relativePath)!;
-    known.set(relativePath, found);
-    return found;
-  };
 }
 
 function parseCatFileBatchOutput(output: Buffer, relativePaths: readonly string[]): Map<string, string | null> {

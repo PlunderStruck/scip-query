@@ -1,18 +1,8 @@
-import type { ScipDatabase } from '../../storage/db.js';
-import { pathScope } from '../../storage/scip-documents.js';
-import { projectImports, type FileImport } from '../../storage/file-imports.js';
-import { classifyFile } from '../../domain/file-kind.js';
+import type { FileImport } from '../../storage/file-imports.js';
 import { stronglyConnectedComponents } from '../../analysis/strongly-connected-components.js';
-import { fileGraph } from '../../symbols/file-dep-graph.js';
-import { sourceRole } from '../../analysis/source-roles.js';
 
+/** Files that import each other in a circle while modules load, so that one of them runs before what it needs is ready. */
 export interface DependencyCycle {
-  /**
-   * `load`: loading any of the files runs all the others first, so one of them runs before what it needs is ready.
-   * `deferred`: only type imports, `import()` or a `require()` in a function close it, which do nothing while modules load.
-   * `use`: the files use each other's symbols, in a language whose imports do not say which file they mean.
-   */
-  kind: 'load' | 'deferred' | 'use';
   /** Every file that can reach all the others. */
   files: string[];
   /** The shortest way around, one import at a time. */
@@ -23,48 +13,25 @@ export interface CycleStep {
   from: string;
   to: string;
   /** Zero-based line of the import. */
-  line?: number;
+  line: number;
 }
 
 type FileGraph = ReadonlyMap<string, ReadonlySet<string>>;
 
-/**
- * Files that depend on each other in a circle, those that matter while modules
- * load first, and then the largest. Tests count only with `includeTests`, and
- * like generated files and copies of other projects when `scope` names them.
- */
-export function cycles(
-  db: ScipDatabase,
-  { scope, includeTests = false }: { scope?: string; includeTests?: boolean } = {},
-): DependencyCycle[] {
-  const inScope = pathScope(db, scope);
-  const counts = (file: string): boolean => {
-    const role = sourceRole(file, db.config.architecture);
-    return role === null || (role === 'test' && includeTests) || (scope !== undefined && inScope(file));
-  };
-  const imports = projectImports(db).filter(({ file, target }) => target && counts(file) && counts(target));
-  const load = loadCycles(imports);
-  const found = new Set(load.flatMap(({ files }) => files));
-  const lines = importLines(imports);
-  const graph = new Map([...fileGraph(db)].filter(([file]) => counts(file)));
-  const others = circles(graph)
-    .filter((files) => !files.some((file) => found.has(file)) && !isModuleHierarchy(files))
-    .map((files): DependencyCycle => {
-      const steps = shortestLoop(graph, files, lines);
-      return { kind: steps.every(({ line }) => line !== undefined) ? 'deferred' : 'use', files, steps };
-    });
-  return [...load, ...others.sort(bySize)].filter(({ files }) => files.some(inScope));
-}
-
 const EAGER: ReadonlySet<FileImport['form']> = new Set(['import', 'reexport', 'reexport-all', 'require']);
 
-/** Cycles of imports that remain when the code is compiled and run while modules load. */
+/** Imports that remain when the code is compiled and run while modules load. */
+export const eagerImports = (imports: readonly FileImport[]): FileImport[] =>
+  imports.filter(({ form, typesOnly }) => !typesOnly && EAGER.has(form));
+
+/** The circles these imports close, largest first. */
 export function loadCycles(imports: readonly FileImport[]): DependencyCycle[] {
-  const eager = imports.filter(({ form, typesOnly }) => !typesOnly && EAGER.has(form));
+  const eager = eagerImports(imports);
   const graph = importGraph(eager);
   const lines = importLines(eager);
-  return circles(graph)
-    .map((files): DependencyCycle => ({ kind: 'load', files, steps: shortestLoop(graph, files, lines) }))
+  return stronglyConnectedComponents(graph)
+    .filter((files) => files.length > 1)
+    .map((files): DependencyCycle => ({ files: files.sort(), steps: shortestLoop(graph, files, lines) }))
     .sort(bySize);
 }
 
@@ -82,13 +49,7 @@ export function importGraph(imports: readonly FileImport[]): Map<string, Set<str
 const bySize = (left: DependencyCycle, right: DependencyCycle): number =>
   right.files.length - left.files.length || left.files[0]!.localeCompare(right.files[0]!);
 
-function circles(graph: FileGraph): string[][] {
-  return stronglyConnectedComponents(graph)
-    .components.filter((files) => files.length > 1)
-    .map((files) => files.sort());
-}
-
-function importLines(imports: readonly FileImport[]): ReadonlyMap<string, number> {
+export function importLines(imports: readonly FileImport[]): ReadonlyMap<string, number> {
   const lines = new Map<string, number>();
   for (const { file, target, line } of imports) {
     const key = `${file}\n${target}`;
@@ -111,7 +72,7 @@ function shortestLoop(graph: FileGraph, files: readonly string[], lines: Readonl
   if (!best) throw new Error(`No way around the circle through ${files[0]}.`);
   return best.map((from, index, { length }) => {
     const to = best[(index + 1) % length]!;
-    return { from, to, line: lines.get(`${from}\n${to}`) };
+    return { from, to, line: lines.get(`${from}\n${to}`)! };
   });
 }
 
@@ -138,20 +99,3 @@ function pathTo(file: string, start: string, cameFrom: ReadonlyMap<string, strin
   while (path[0] !== start) path.unshift(cameFrom.get(path[0]!)!);
   return path;
 }
-
-/**
- * Rust modules and Python packages declare their children, and the children use
- * what the parent declares. That is how those languages nest modules.
- */
-function isModuleHierarchy(files: readonly string[]): boolean {
-  if (!files.every((file) => /\.(?:rs|py)$/.test(file))) return false;
-  const kinds = files.map(classifyFile);
-  if (kinds.some((kind) => kind !== 'source' && kind !== 'worker')) return true;
-  const [first, second] = files as [string, string];
-  return files.length === 2 && (isChild(first, second) || isChild(second, first));
-}
-
-const isChild = (child: string, parent: string): boolean => {
-  const folder = parent.replace(/\.(?:rs|py)$/, '');
-  return child.startsWith(`${folder}/`) || child === `${folder}_tests.rs`;
-};

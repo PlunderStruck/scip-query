@@ -227,11 +227,11 @@ export function analyzeArchitectureGraph(
 
   const reciprocalPairs = reciprocalArchitecturePairs(enforcedEdges, edgeByKey);
 
-  const fileComponents = stronglyConnectedComponents(fileGraph).components.filter(
+  const fileComponents = stronglyConnectedComponents(fileGraph).filter(
     (component) =>
       component.length > 1 && new Set(component.map((file) => resolved.get(file)).filter(Boolean)).size > 1,
   );
-  const { components } = stronglyConnectedComponents(boundaryGraph);
+  const components = stronglyConnectedComponents(boundaryGraph);
   const cycles = components
     .filter((component) => component.length > 1)
     .map((component) => {
@@ -619,7 +619,7 @@ function coarseBoundaryFindings(
   subGraph: ReadonlyMap<string, ReadonlySet<string>>,
 ): ArchitectureCoarseBoundary[] {
   const findings: ArchitectureCoarseBoundary[] = [];
-  const { components } = stronglyConnectedComponents(subGraph);
+  const components = stronglyConnectedComponents(subGraph);
   for (const component of components) {
     if (component.length < 2) continue;
     const members = new Set(component);

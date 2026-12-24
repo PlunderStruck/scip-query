@@ -1,6 +1,6 @@
 # Findings
 
-`scip-query health` looks at the whole project. `scip-query review` compares it with a commit, `HEAD` unless you name another with `--base`, and shows what the change made better or worse. Both use the same rules.
+`scip-query health` looks at the whole project and says where to begin. `scip-query review` compares it with a commit, `HEAD` unless you name another with `--base`, and shows what the change made better or worse. Both use the same rules.
 
 | Rule                | What it reports                                                                                                                                          | Certain |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
@@ -36,7 +36,15 @@ A function inside another one counts on its own, not for the one around it.
 
 **Duplicated functions** have bodies of at least 50 tokens. Two bodies are the same when they differ only in the names they declare themselves. `scip-query similar` also finds near-copies, which share at least 80% of their tokens in the same order.
 
-**An import circle** matters when it is needed while the modules load. Circles that exist only through types, or through an `import()` inside a function, do no harm and are left out. `scip-query cycles --full` lists them.
+**An import circle** matters when it is needed while the modules load. Circles that exist only through types, or through an `import()` or a `require()` inside a function, do no harm and are left out. An import whose names are only used as types counts as a type import, also without the word `type`, because the compiler takes it out.
+
+For each circle `health` names the imports to cut. The first one gets the most files out of the circle, and after the last one nothing is left of it.
+
+## What to start with
+
+`health` begins with a short list of files. A file stands high when its functions are far over the limits and when many of the last commits changed it, because a file that is hard to follow costs time whenever somebody has to work in it. Without a git history only the first counts.
+
+After the findings it lists files that commits keep changing together although no import connects them. Such a pair often repeats something that should be in one place. When it is meant to be like that, [say so](CONFIGURATION.md#files-that-change-together-on-purpose).
 
 ## Coverage
 

@@ -3,7 +3,6 @@
  * straight from the index. Parameters, keys of object literals and members of
  * inline types belong to a declaration and are none themselves.
  */
-import { batches } from '../storage/db.js';
 import type { ScipDatabase } from '../storage/db.js';
 import type { IndexedDefinition, SymbolMatch } from '../domain/types.js';
 import { createPerDbCache } from '../storage/per-db-cache.js';
@@ -49,14 +48,4 @@ export function definitionsWhere(
       isFunctionLike: isFunctionLikeSymbol(row.symbol),
       isTypeLike: leafSuffix(row.symbol) === 'type',
     }));
-}
-
-/** Every declaration of each symbol. */
-export function getDefinitionsForSymbols(db: ScipDatabase, symbols: readonly string[]): IndexedDefinition[] {
-  const wanted = [...new Set(symbols)];
-  const found: IndexedDefinition[] = [];
-  for (const batch of batches(wanted)) {
-    found.push(...definitionsWhere(db, `gs.symbol IN (${batch.map(() => '?').join(',')})`, ...batch));
-  }
-  return found;
 }

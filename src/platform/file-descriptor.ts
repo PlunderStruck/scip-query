@@ -1,4 +1,4 @@
-export interface CompleteWritePort {
+interface CompleteWritePort {
   writeFile(fd: number, bytes: Buffer, offset: number, length: number): number;
 }
 

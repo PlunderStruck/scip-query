@@ -33,7 +33,7 @@ interface BoundedProcessOptions {
   outputLimitBehavior?: 'terminate' | 'truncate-tail';
 }
 
-export interface BoundedProcessResult {
+interface BoundedProcessResult {
   status: number | null;
   signal: NodeJS.Signals | null;
   stdout: string;

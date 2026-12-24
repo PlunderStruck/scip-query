@@ -201,19 +201,14 @@ function createCliShim(cliPath) {
 
 async function prepareTreatmentIndex(repository, environment) {
   const startedAt = Date.now();
-  const indexExecution = await runProcess('scip-query', ['reindex', '--force'], {
-    cwd: repository,
-    env: environment,
-    forwardStderr: true,
-  });
-  const guidanceExecution = await runProcess('scip-query', ['setup-agent'], {
+  const setup = await runProcess('scip-query', ['setup', '--yes'], {
     cwd: repository,
     env: environment,
     forwardStderr: true,
   });
   return {
     durationMs: Date.now() - startedAt,
-    stderrCharacters: indexExecution.stderr.length + guidanceExecution.stderr.length,
+    stderrCharacters: setup.stderr.length,
     agentGuidancePrepared: true,
   };
 }

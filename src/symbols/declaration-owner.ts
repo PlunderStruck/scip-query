@@ -21,7 +21,7 @@ const MODULE = /\/$|__init__:$/;
 const DECLARATION_RANGES = createPerDbCache<number, readonly DeclarationRange[]>();
 
 /** Declarations of one document in source order, each linked to the one around it. */
-function declarationRanges(db: ScipDatabase, documentId: number, file: string): readonly DeclarationRange[] {
+export function declarationRanges(db: ScipDatabase, documentId: number, file: string): readonly DeclarationRange[] {
   return DECLARATION_RANGES.get(db, documentId, () => {
     const rows = db.all<Omit<DeclarationRange, 'parent'>>(
       `SELECT der.symbol_id AS symbolId, gs.symbol, der.document_id AS documentId, ? AS relativePath,
@@ -107,7 +107,7 @@ export function declarationAtLines(
 }
 
 /** Parameters, type parameters and the members of inline parameter types. */
-const INSIDE_SIGNATURE = /\(\+?\d*\)\.[([]|\)$|\]$/;
+export const INSIDE_SIGNATURE = /\(\+?\d*\)\.[([]|\)$|\]$/;
 
 function namedOnLine(db: ScipDatabase, documentId: number, file: string, line: number): SymbolMatch | null {
   let first: ScipOccurrence | null = null;

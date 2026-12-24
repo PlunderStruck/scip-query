@@ -19,7 +19,7 @@ export interface ProcessTreeTerminationResult {
   detail?: string;
 }
 
-export interface ProcessTreeRuntime {
+interface ProcessTreeRuntime {
   platform: NodeJS.Platform;
   now(): number;
   readIdentity(pid: number): ProcessIdentity | null;
@@ -31,7 +31,7 @@ export interface ProcessTreeRuntime {
   sleep(ms: number): Promise<void>;
 }
 
-export interface OwnedProcessTree {
+interface OwnedProcessTree {
   readonly rootPid: number;
   readonly rootIdentity: ProcessIdentity | null;
   readonly ownsProcessGroup: boolean;

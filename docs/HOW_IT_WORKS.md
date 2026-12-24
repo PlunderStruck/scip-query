@@ -11,7 +11,7 @@
 
 No process stays behind. There is nothing to start, to stop, or to wait for.
 
-`HEAD` can move, branches can change, a build can write files: the comparison is with the files as they are, so none of that matters. `scip-query status` says when the index was updated and what it leaves out.
+`HEAD` can move, branches can change, a build can write files: the comparison is with the files as they are, so none of that matters. `scip-query doctor` says when the index was updated and what it leaves out.
 
 ## The engine
 
@@ -94,6 +94,6 @@ For other languages, `scip-query` runs an indexer that writes the [SCIP](https:/
 
 `scip-query doctor` says which ones the project needs, which are missing and where to get them. `scip-query setup --install-missing` installs those for Go, C#, Visual Basic and Dart.
 
-They are slower and cannot index a part of a project. When one took longer than 5 seconds the last time, a query does not run it again. It answers from what is there and says how many files changed since. `scip-query reindex` brings everything up to date.
+They are slower and cannot index a part of a project. When one took longer than 5 seconds the last time, a query does not run it again. It answers from what is there and says how many files changed since. `scip-query doctor --rebuild` brings everything up to date.
 
 `health`, `review` and `similar` read TypeScript and JavaScript only. `dead` judges other languages by the uses the index knows.

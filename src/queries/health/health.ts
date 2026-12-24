@@ -1,7 +1,11 @@
 import type { ScipDatabase } from '../../storage/db.js';
-import { projectImports } from '../../storage/file-imports.js';
+import { projectImports, type FileImport } from '../../storage/file-imports.js';
 import { complexityPoints, FUNCTION_TRAITS, functionsWhere, type FunctionRow } from '../../storage/function-rows.js';
+import { latestCommits, type ChangedTogether } from '../../analysis/git-history.js';
+import { circleCuts } from '../graph/circle-cuts.js';
 import { loadCycles } from '../graph/cycles.js';
+import { hiddenCouplings } from './hidden-couplings.js';
+import { startingPoints, type StartingPoint } from './starting-points.js';
 import { LEAST_COPIED_TOKENS, outermost } from './copies.js';
 import { functionCoverage, type CoverageUse } from './coverage.js';
 import { byImportance, type Finding } from './finding.js';
@@ -32,12 +36,22 @@ export interface HealthReport {
   /** Files not looked at, by reason. */
   leftOut: Record<LeftOut, number>;
   findings: Finding[];
+  /** Files worth untangling before others. */
+  startWith: StartingPoint[];
+  /** Files that commits keep changing together although nothing connects them. */
+  hiddenCouplings: ChangedTogether[];
+  /** Commits looked at for both, or null when the git history is missing or too short to tell. */
+  commits: number | null;
   /** Findings that follow from the code alone and that nobody accepted. */
   blocking: string[];
   suppressions: SuppressionDecision[];
   /** Present when a coverage report was given. */
   coverage?: CoverageUse;
 }
+
+const COMMITS = 2_000;
+/** A history shorter than this, as after a shallow clone, says nothing about which files change often. */
+const FEW_COMMITS = 20;
 
 /** What is wrong, risky or hard to follow in the TypeScript and JavaScript of a project. */
 export function health(db: ScipDatabase, { coverage, ...selection }: HealthOptions = {}): HealthReport {
@@ -59,6 +73,8 @@ export function health(db: ScipDatabase, { coverage, ...selection }: HealthOptio
         coverage,
       )
     : undefined;
+  const circles = loadCycles(imports).filter((circle) => circle.files.some((file) => scope.has(file)));
+  const cuts = circleCuts(db, circles, imports);
   const findings = [
     ...brokenImportFindings(imports),
     ...architectureFindings(
@@ -66,7 +82,7 @@ export function health(db: ScipDatabase, { coverage, ...selection }: HealthOptio
       everyImport,
       db.config.architecture,
     ),
-    ...loadCycles(imports).map(cycleFinding),
+    ...circles.map((circle, at) => cycleFinding(circle, cuts[at])),
     ...complexityFindings(
       complex.filter(({ file }) => scope.has(file)),
       (row) => complexityPoints(db, row),
@@ -83,15 +99,30 @@ export function health(db: ScipDatabase, { coverage, ...selection }: HealthOptio
     .filter(({ sites }) => sites.length === 0 || sites.some(({ file }) => scope.has(file)))
     .sort(byImportance);
   const { decisions, accepted } = judgeSuppressions(db, findings);
+  const history = latestCommits(db.config.projectRoot, COMMITS);
+  const commits = history && history.length >= FEW_COMMITS ? history : null;
+  const open = findings.filter(({ id }) => !accepted.has(id));
   return {
     files: files.length,
     functions: files.reduce((sum, { functions }) => sum + functions, 0),
     leftOut: scope.leftOut,
     findings,
+    startWith: startingPoints(open, commits ?? [], importersOf(imports)).filter(({ file }) => scope.has(file)),
+    hiddenCouplings: hiddenCouplings(db, commits ?? []).filter(({ files: pair }) =>
+      pair.some((file) => scope.has(file)),
+    ),
+    commits: commits?.length ?? null,
     blocking: findings.filter(({ id, evidence }) => evidence === 'derived' && !accepted.has(id)).map(({ id }) => id),
     suppressions: decisions,
     ...(tested ? { coverage: tested.use } : {}),
   };
+}
+
+function importersOf(imports: readonly FileImport[]): Map<string, number> {
+  const importers = new Map<string, Set<string>>();
+  for (const { file, target } of imports)
+    if (target && target !== file) importers.set(target, (importers.get(target) ?? new Set()).add(file));
+  return new Map([...importers].map(([file, users]) => [file, users.size]));
 }
 
 /** TypeScript and JavaScript files, with how many functions each has. */

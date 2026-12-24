@@ -199,6 +199,6 @@ function tokenCount(value, label) {
 function classifyScipQueryCommand(command) {
   if (MIXED_NATIVE_SEARCH.test(command)) return { surface: 'native-search', kind: 'query' };
   if (MIXED_NATIVE_READ.test(command)) return { surface: 'native-read', kind: 'query' };
-  if (/\bscip-query\s+status\b/iu.test(command)) return { surface: 'scip-query', kind: 'status' };
+  if (/\bscip-query\s+doctor\b/iu.test(command)) return { surface: 'scip-query', kind: 'status' };
   return { surface: 'scip-query', kind: 'query' };
 }

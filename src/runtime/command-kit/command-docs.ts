@@ -12,7 +12,7 @@ export function renderCommandReferenceMarkdown(descriptors: readonly CommandDesc
     '[What to ask when](AGENT_GUIDE.md) says which one answers which question, and',
     '[JSON output](CLI_JSON_OUTPUT.md) what the JSON looks like.',
     '',
-    `Every command but ${names(descriptors.filter((descriptor) => descriptor.group && !printsJson(descriptor)))} also takes:`,
+    'Every command also takes:',
     '',
     ...optionTable([...withJsonOptions(), JSON_FILE_OPTION]),
   ];
@@ -45,13 +45,5 @@ const optionTable = (options: readonly CommandOption[]): string[] =>
         ),
         '',
       ];
-
-const printsJson = ({ options = [] }: CommandDescriptor): boolean => options.some(({ flags }) => flags === '--json');
-
-const names = (descriptors: readonly CommandDescriptor[]): string =>
-  descriptors
-    .map(({ id }) => `\`${id}\``)
-    .join(', ')
-    .replace(/, (?=[^,]*$)/, ' and ');
 
 const cell = (text: string): string => text.replaceAll('|', '\\|');

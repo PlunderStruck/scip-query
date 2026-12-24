@@ -28,69 +28,41 @@
       "import": "./dist/queries/index.js",
       "types": "./dist/queries/index.d.ts"
     },
-    "./queries/affected": {
-      "import": "./dist/queries/affected.js",
-      "types": "./dist/queries/affected.d.ts"
-    },
     "./queries/architecture": {
       "import": "./dist/queries/architecture.js",
       "types": "./dist/queries/architecture.d.ts"
-    },
-    "./queries/call-graph": {
-      "import": "./dist/queries/call-graph.js",
-      "types": "./dist/queries/call-graph.d.ts"
-    },
-    "./queries/co-change": {
-      "import": "./dist/queries/co-change.js",
-      "types": "./dist/queries/co-change.d.ts"
     },
     "./queries/code": {
       "import": "./dist/queries/code.js",
       "types": "./dist/queries/code.d.ts"
     },
-    "./queries/cycles": {
-      "import": "./dist/queries/cycles.js",
-      "types": "./dist/queries/cycles.d.ts"
-    },
     "./queries/dead": {
       "import": "./dist/queries/dead.js",
       "types": "./dist/queries/dead.d.ts"
-    },
-    "./queries/deps": {
-      "import": "./dist/queries/deps.js",
-      "types": "./dist/queries/deps.d.ts"
-    },
-    "./queries/diff-impact": {
-      "import": "./dist/queries/diff-impact.js",
-      "types": "./dist/queries/diff-impact.d.ts"
     },
     "./queries/health": {
       "import": "./dist/queries/health.js",
       "types": "./dist/queries/health.d.ts"
     },
-    "./queries/index": {
-      "import": "./dist/queries/index.js",
-      "types": "./dist/queries/index.d.ts"
-    },
-    "./queries/outline": {
-      "import": "./dist/queries/outline.js",
-      "types": "./dist/queries/outline.d.ts"
-    },
-    "./queries/context": {
-      "import": "./dist/queries/context.js",
-      "types": "./dist/queries/context.d.ts"
+    "./queries/map": {
+      "import": "./dist/queries/map.js",
+      "types": "./dist/queries/map.d.ts"
     },
     "./queries/refs": {
       "import": "./dist/queries/refs.js",
       "types": "./dist/queries/refs.d.ts"
     },
+    "./queries/review": {
+      "import": "./dist/queries/review.js",
+      "types": "./dist/queries/review.d.ts"
+    },
     "./queries/similar": {
       "import": "./dist/queries/similar.js",
       "types": "./dist/queries/similar.d.ts"
     },
-    "./queries/system": {
-      "import": "./dist/queries/system.js",
-      "types": "./dist/queries/system.d.ts"
+    "./queries/trace": {
+      "import": "./dist/queries/trace.js",
+      "types": "./dist/queries/trace.d.ts"
     },
     "./reindex": {
       "import": "./dist/reindex.js",
@@ -99,10 +71,6 @@
     "./runtime": {
       "import": "./dist/runtime.js",
       "types": "./dist/runtime.d.ts"
-    },
-    "./queries/review": {
-      "import": "./dist/queries/review.js",
-      "types": "./dist/queries/review.d.ts"
     }
   },
   "scripts": {

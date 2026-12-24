@@ -31,6 +31,11 @@ pub struct Config {
     common: bool = false
     /// `import()` stays as it is written.
     preserves: bool = false
+    /// Imports stay as they are written, but for what says `type`.
+    verbatim: bool = false
+    /// Imports stay when only types use what they bring: always, or where a decorator is given those types.
+    keeps_values: bool = false
+    metadata: bool = false
     /// It names a way to find modules.
     says_how: bool = false
     /// Folders that hold what the files are compiled to, and the one their paths start from when it says so.
@@ -99,6 +104,9 @@ fn Config.apply(mut c: Config, root: str, older: str, path: str, owner: str, dep
             }
         }
         if based { c.mappings.push(Mapping.new("*", [join(base, "*")])) }
+        c.verbatim = (options.opt_bool("verbatimModuleSyntax") ?? .None) ?? c.verbatim
+        c.keeps_values = (options.opt_bool("preserveValueImports") ?? .None) ?? c.keeps_values
+        c.metadata = (options.opt_bool("emitDecoratorMetadata") ?? .None) ?? c.metadata
         if texts(options, "moduleSuffixes") is .Some(list) { c.suffixes = list }
         if texts(options, "customConditions") is .Some(list) { c.conditions = list }
         if texts(options, "lib") is .Some(list) { c.libs = list }

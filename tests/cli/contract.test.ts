@@ -13,8 +13,10 @@ import { programs } from '../support/program.js';
 import { type Files, TestProject } from '../support/project.js';
 import { typedPrograms } from '../support/typed-program.js';
 
-/** These print source, in which any word can stand. */
-const PRINT_SOURCE = new Set(['code', 'context', 'similar', 'outline', 'dead']);
+/** These print source, in which anything can stand, also what looks like a place. */
+const PRINT_SOURCE = new Set(['code', 'trace', 'similar', 'map', 'dead']);
+/** This prints lines of source, each at its place. */
+const PRINT_LINES = new Set([...PRINT_SOURCE, 'refs']);
 
 /** What nobody should ever see, whatever they typed. */
 function expectSane(argv: readonly string[], { code, signal, out, err }: Outcome): void {
@@ -23,7 +25,7 @@ function expectSane(argv: readonly string[], { code, signal, out, err }: Outcome
   expect([0, 1], said).toContain(code);
   expect(err, said).not.toMatch(/^\s+at .+[:(]\d+|(?:Type|Reference|Syntax|Range)Error|SQLITE_|is not a function/m);
   if (code === 1) expect(`${out}${err}`.trim(), said).not.toBe('');
-  if (!PRINT_SOURCE.has(argv[0]!) && !argv.some((word) => word.endsWith('undefined')))
+  if (!PRINT_LINES.has(argv[0]!) && !argv.some((word) => word.endsWith('undefined')))
     expect(out, said).not.toMatch(/\bundefined\b|\[object Object\]|\bNaN\b/);
 }
 
@@ -75,7 +77,7 @@ test('whatever is typed, a command answers or says what is wrong, and leaves the
           project.become(edited(original, edit, { original, spare: second.files }));
           const now = project.files();
           const before = fingerprint(project.root);
-          expect((await runCli(project, ['reindex'])).code).toBe(0);
+          expect((await runCli(project, ['map'])).code).toBe(0);
           const answers = await Promise.allSettled(
             asked.map(async (ask) => {
               const argv = typed(ask, project);
@@ -138,7 +140,7 @@ test('every command explains itself', async () => {
             ).toBe(true);
       }),
     );
-    for (const wrong of [['nosuchcommand'], ['refs'], ['refs', 'a', '--nosuchflag'], ['dead', '--min-loc', 'x']]) {
+    for (const wrong of [['nosuchcommand'], ['refs'], ['refs', 'a', '--nosuchflag'], ['trace', 'a', '--depth', 'x']]) {
       const outcome = await runCli(project, wrong);
       expectSane(wrong, outcome);
       expect(outcome.code).toBe(1);
@@ -156,7 +158,7 @@ test('JSON written to a file is the JSON that would be printed', async () => {
   });
   try {
     mkdirSync(join(project.home, 'out'));
-    for (const argv of [['refs', 'one'], ['outline', 'src/b.ts'], ['system']]) {
+    for (const argv of [['refs', 'one'], ['trace', 'one'], ['map']]) {
       const printed = await runCli(project, [...argv, '--json']);
       const path = join(project.home, 'out/deep/er', `${argv[0]}.json`);
       const written = await runCli(project, ['--json-output', path, ...argv]);
@@ -166,8 +168,8 @@ test('JSON written to a file is the JSON that would be printed', async () => {
       const { out } = await runCli(project, [...argv, '--result-only']);
       expect(JSON.parse(out)).toEqual(result);
     }
-    const refused = await runCli(project, ['--json-output', join(project.home, 'x.json'), 'init']);
-    expect(refused).toMatchObject({ code: 1, err: 'error: init has no JSON output.\n' });
+    const refused = await runCli(project, ['--json-output', join(project.home, 'x.json'), 'hook-architecture-stop']);
+    expect(refused).toMatchObject({ code: 1, err: 'error: hook-architecture-stop has no JSON output.\n' });
   } finally {
     await project.delete();
   }

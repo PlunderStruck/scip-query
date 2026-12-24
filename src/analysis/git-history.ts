@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
+import { isGenerated } from './source-roles.js';
 
-interface Commit {
+export interface Commit {
   /** Unix time in seconds. */
   at: number;
   subject: string;
@@ -9,8 +10,14 @@ interface Commit {
 }
 
 /** A commit that touches more files than this says little about which of them belong together. */
-const SWEEPING = 20;
+export const SWEEPING = 20;
 const FIX_SUBJECT = /\b(?:fix(?:es|ed)?|bug|regression|hotfix)\b/i;
+
+const NOISE =
+  /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|[^/]+[.-]lock(?:\.(?:ya?ml|json))?|bun\.lockb|\.SRCINFO|CHANGELOG(?:\.[a-z]+)?|[^/]+\.(?:map|tsbuildinfo))$|(?:^|\/)(?:dist|build|out|node_modules)\//i;
+
+/** Lock files, changelogs and generated files change with everything. */
+export const changesWithEverything = (file: string): boolean => NOISE.test(file) || isGenerated(file);
 
 /** The latest commits, newest first, merges left out. Null when there is no git history. */
 export function latestCommits(projectRoot: string, count: number, file?: string): Commit[] | null {

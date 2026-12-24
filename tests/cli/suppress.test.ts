@@ -47,7 +47,7 @@ test('a suppression accepts its finding, and only until one of the files changes
             [...chosen.keys()].map((id) => [id, 'accepted']).sort(),
           );
           expect(accepted.blocking).toEqual(before.blocking.filter((id) => !chosen.has(id)));
-          const text = (await runCli(project, ['health', '--limit', '999'])).out;
+          const text = (await runCli(project, ['health', '--full'])).out;
           for (const { summary, sites } of chosen.values())
             if (sites.length === 1) expect(text).not.toContain(`${sites[0]!.file}:${sites[0]!.line}  ${summary}`);
 
@@ -73,7 +73,8 @@ test('a suppression accepts its finding, and only until one of the files changes
             [...chosen.keys()][0]!,
           ]);
           expect(replaced.code, replaced.err).toBe(0);
-          expect((await runCli(project, ['config-validate'])).out).toBe('Config OK.\n');
+          const { result } = JSON.parse((await runCli(project, ['doctor', '--json'])).out) as CliJsonResult;
+          expect(result).toMatchObject({ ok: true, problems: [] });
         } finally {
           await project.delete();
         }

@@ -1,0 +1,661 @@
+{
+  "acceptedAt": "2026-12-24T21:22:20.828Z",
+  "automaticClassification": "breaking",
+  "baselineDigest": "ed3b44760cca3daefd96f5eab69be7d735c84b344aca77b872964aecfa5ff4e8",
+  "changes": [
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export AffectedResult.",
+      "target": "./queries:AffectedResult"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export BaseContentReader.",
+      "target": "./queries:BaseContentReader"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export BaseContentResult.",
+      "target": "./queries:BaseContentResult"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export BaseContentsLookupOptions.",
+      "target": "./queries:BaseContentsLookupOptions"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CallEdge.",
+      "target": "./queries:CallEdge"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CallGraphResult.",
+      "target": "./queries:CallGraphResult"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CoChange.",
+      "target": "./queries:CoChange"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CoChangeOptions.",
+      "target": "./queries:CoChangeOptions"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CoChangePair.",
+      "target": "./queries:CoChangePair"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CodeBatchEntry.",
+      "target": "./queries:CodeBatchEntry"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CodeBatchResult.",
+      "target": "./queries:CodeBatchResult"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CodeFileCoverage.",
+      "target": "./queries:CodeFileCoverage"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CodeFileDefinitionLedgerEntry.",
+      "target": "./queries:CodeFileDefinitionLedgerEntry"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CodeFileMemberMode.",
+      "target": "./queries:CodeFileMemberMode"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CodeResolutionCandidate.",
+      "target": "./queries:CodeResolutionCandidate"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "CodeResult changed from interface CodeResult { symbol: string; shortName: string; relativePath: string; startLine: number; endLine: number; language: string | null; source: string; } to interface CodeResult { sources: SourceCode[]; missing: string[]; }.",
+      "target": "./queries:CodeResult"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CodeSelectorKind.",
+      "target": "./queries:CodeSelectorKind"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CodeSelectorStatus.",
+      "target": "./queries:CodeSelectorStatus"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export ConnectedFile.",
+      "target": "./queries:ConnectedFile"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export ContextEdge.",
+      "target": "./queries:ContextEdge"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export ContextExport.",
+      "target": "./queries:ContextExport"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export ContextOptions.",
+      "target": "./queries:ContextOptions"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CycleStep.",
+      "target": "./queries:CycleStep"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export Declared.",
+      "target": "./queries:Declared"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export DepResult.",
+      "target": "./queries:DepResult"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export DependencyCycle.",
+      "target": "./queries:DependencyCycle"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export DiffImpactPlan.",
+      "target": "./queries:DiffImpactPlan"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export DiffImpactResult.",
+      "target": "./queries:DiffImpactResult"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export FileContext.",
+      "target": "./queries:FileContext"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export FileMap.",
+      "target": "./queries:FileMap"
+    },
+    {
+      "classification": "additive",
+      "kind": "signature-changed",
+      "message": "Finding changed from interface Finding { id: string; rule: FindingRule; evidence: 'derived' | 'candidate'; summary: string; sites: FindingSite[]; score: number; details: string[]; } to interface Finding { id: string; rule: FindingRule; evidence: 'derived' | 'candidate'; summary: string; sites: FindingSite[]; score: number; details: string[]; files?: string[]; ....",
+      "target": "./queries:Finding"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "HealthReport changed from interface HealthReport { files: number; functions: number; leftOut: Record<LeftOut, number>; findings: Finding[]; blocking: string[]; suppressions: SuppressionDecision[]; covera... to interface HealthReport { files: number; functions: number; leftOut: Record<LeftOut, number>; findings: Finding[]; startWith: StartingPoint[]; hiddenCouplings: ChangedTogether[];....",
+      "target": "./queries:HealthReport"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export LiteralValue.",
+      "target": "./queries:LiteralValue"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export MapLink.",
+      "target": "./queries:MapLink"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export MapOffer.",
+      "target": "./queries:MapOffer"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export MapPart.",
+      "target": "./queries:MapPart"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export MapStart.",
+      "target": "./queries:MapStart"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export ModuleContext.",
+      "target": "./queries:ModuleContext"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export MutualParts.",
+      "target": "./queries:MutualParts"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "OutlineNode changed from interface OutlineNode { symbol: string; shortName: string; startLine: number; endLine: number; signature: string | null; children: OutlineNode[]; } to interface OutlineNode { symbol: string | null; shortName: string; startLine: number; endLine: number; signature: string | null; decorators: string[]; children: OutlineNode[]; }.",
+      "target": "./queries:OutlineNode"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export PartsMap.",
+      "target": "./queries:PartsMap"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "RefResult changed from interface RefResult { relativePath: string; line: number; evidence?: 'indexed-occurrence' | 'indexed-definition'; use?: SymbolReference['form']; enclosing?: string; } to interface RefResult { relativePath: string; line: number; code: string; evidence?: 'indexed-occurrence' | 'indexed-definition'; use?: SymbolReference['form']; enclosing?: string; }.",
+      "target": "./queries:RefResult"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export RepositoryContext.",
+      "target": "./queries:RepositoryContext"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "ReviewReport changed from interface ReviewReport { base: string; files: string[]; otherFiles: string[]; functions: FunctionChange[]; findings: ReviewFinding[]; blocking: string[]; suppressions: Suppressi... to interface ReviewReport { base: string; files: string[]; otherFiles: string[]; functions: FunctionChange[]; findings: ReviewFinding[]; blocking: string[]; suppressions: Suppressi....",
+      "target": "./queries:ReviewReport"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export SourceCode.",
+      "target": "./queries:SourceCode"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export SymbolContext.",
+      "target": "./queries:SymbolContext"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export SystemLink.",
+      "target": "./queries:SystemLink"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export SystemMap.",
+      "target": "./queries:SystemMap"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export SystemPart.",
+      "target": "./queries:SystemPart"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export Trace.",
+      "target": "./queries:Trace"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export TraceBetween.",
+      "target": "./queries:TraceBetween"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export TraceNode.",
+      "target": "./queries:TraceNode"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export TraceOptions.",
+      "target": "./queries:TraceOptions"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export affected.",
+      "target": "./queries:affected"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export analyzeArchitectureGraph.",
+      "target": "./queries:analyzeArchitectureGraph"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export callGraph.",
+      "target": "./queries:callGraph"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export coChange.",
+      "target": "./queries:coChange"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export code.",
+      "target": "./queries:code"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export codeBatch.",
+      "target": "./queries:codeBatch"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export createBaseContentReader.",
+      "target": "./queries:createBaseContentReader"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export cycles.",
+      "target": "./queries:cycles"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export deps.",
+      "target": "./queries:deps"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export diffImpact.",
+      "target": "./queries:diffImpact"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export diffImpactPlan.",
+      "target": "./queries:diffImpactPlan"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export map.",
+      "target": "./queries:map"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export mutualParts.",
+      "target": "./queries:mutualParts"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export rdeps.",
+      "target": "./queries:rdeps"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export readBaseContents.",
+      "target": "./queries:readBaseContents"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export repositoryContext.",
+      "target": "./queries:repositoryContext"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export system.",
+      "target": "./queries:system"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export trace.",
+      "target": "./queries:trace"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export traceBetween.",
+      "target": "./queries:traceBetween"
+    },
+    {
+      "classification": "breaking",
+      "kind": "entry-removed",
+      "message": "Removed public declaration path ./queries/affected.",
+      "target": "./queries/affected"
+    },
+    {
+      "classification": "breaking",
+      "kind": "entry-removed",
+      "message": "Removed public declaration path ./queries/call-graph.",
+      "target": "./queries/call-graph"
+    },
+    {
+      "classification": "breaking",
+      "kind": "entry-removed",
+      "message": "Removed public declaration path ./queries/co-change.",
+      "target": "./queries/co-change"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CodeBatchEntry.",
+      "target": "./queries/code:CodeBatchEntry"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CodeBatchResult.",
+      "target": "./queries/code:CodeBatchResult"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CodeFileCoverage.",
+      "target": "./queries/code:CodeFileCoverage"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CodeFileDefinitionLedgerEntry.",
+      "target": "./queries/code:CodeFileDefinitionLedgerEntry"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CodeFileMemberMode.",
+      "target": "./queries/code:CodeFileMemberMode"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CodeResolutionCandidate.",
+      "target": "./queries/code:CodeResolutionCandidate"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "CodeResult changed from interface CodeResult { symbol: string; shortName: string; relativePath: string; startLine: number; endLine: number; language: string | null; source: string; } to interface CodeResult { sources: SourceCode[]; missing: string[]; }.",
+      "target": "./queries/code:CodeResult"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CodeSelectorKind.",
+      "target": "./queries/code:CodeSelectorKind"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CodeSelectorStatus.",
+      "target": "./queries/code:CodeSelectorStatus"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export SourceCode.",
+      "target": "./queries/code:SourceCode"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export code.",
+      "target": "./queries/code:code"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export codeBatch.",
+      "target": "./queries/code:codeBatch"
+    },
+    {
+      "classification": "breaking",
+      "kind": "entry-removed",
+      "message": "Removed public declaration path ./queries/context.",
+      "target": "./queries/context"
+    },
+    {
+      "classification": "breaking",
+      "kind": "entry-removed",
+      "message": "Removed public declaration path ./queries/cycles.",
+      "target": "./queries/cycles"
+    },
+    {
+      "classification": "breaking",
+      "kind": "entry-removed",
+      "message": "Removed public declaration path ./queries/deps.",
+      "target": "./queries/deps"
+    },
+    {
+      "classification": "breaking",
+      "kind": "entry-removed",
+      "message": "Removed public declaration path ./queries/diff-impact.",
+      "target": "./queries/diff-impact"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "HealthReport changed from interface HealthReport { files: number; functions: number; leftOut: Record<LeftOut, number>; findings: Finding[]; blocking: string[]; suppressions: SuppressionDecision[]; covera... to interface HealthReport { files: number; functions: number; leftOut: Record<LeftOut, number>; findings: Finding[]; startWith: StartingPoint[]; hiddenCouplings: ChangedTogether[];....",
+      "target": "./queries/health:HealthReport"
+    },
+    {
+      "classification": "breaking",
+      "kind": "entry-removed",
+      "message": "Removed public declaration path ./queries/index.",
+      "target": "./queries/index"
+    },
+    {
+      "classification": "additive",
+      "kind": "entry-added",
+      "message": "Added public declaration path ./queries/map.",
+      "target": "./queries/map"
+    },
+    {
+      "classification": "breaking",
+      "kind": "entry-removed",
+      "message": "Removed public declaration path ./queries/outline.",
+      "target": "./queries/outline"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "RefResult changed from interface RefResult { relativePath: string; line: number; evidence?: 'indexed-occurrence' | 'indexed-definition'; use?: SymbolReference['form']; enclosing?: string; } to interface RefResult { relativePath: string; line: number; code: string; evidence?: 'indexed-occurrence' | 'indexed-definition'; use?: SymbolReference['form']; enclosing?: string; }.",
+      "target": "./queries/refs:RefResult"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "ReviewReport changed from interface ReviewReport { base: string; files: string[]; otherFiles: string[]; functions: FunctionChange[]; findings: ReviewFinding[]; blocking: string[]; suppressions: Suppressi... to interface ReviewReport { base: string; files: string[]; otherFiles: string[]; functions: FunctionChange[]; findings: ReviewFinding[]; blocking: string[]; suppressions: Suppressi....",
+      "target": "./queries/review:ReviewReport"
+    },
+    {
+      "classification": "breaking",
+      "kind": "entry-removed",
+      "message": "Removed public declaration path ./queries/system.",
+      "target": "./queries/system"
+    },
+    {
+      "classification": "additive",
+      "kind": "entry-added",
+      "message": "Added public declaration path ./queries/trace.",
+      "target": "./queries/trace"
+    },
+    {
+      "classification": "uncertain",
+      "kind": "entry-declaration-changed",
+      "message": "Referenced declarations changed for ./reindex; review their variance and runtime meaning.",
+      "target": "./reindex"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export initProjectConfig.",
+      "target": "./runtime:initProjectConfig"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "installSkills changed from declare function installSkills(opts?: { quiet?: boolean; homeDir?: string; }): InstallSkillsResult; to declare function installSkills(opts?: { homeDir?: string; }): InstallSkillsResult;.",
+      "target": "./runtime:installSkills"
+    },
+    {
+      "classification": "uncertain",
+      "kind": "referenced-declaration-module-changed",
+      "message": "Referenced declaration module code-<hash>.d.ts was removed or renamed.",
+      "target": "code-<hash>.d.ts"
+    },
+    {
+      "classification": "uncertain",
+      "kind": "referenced-declaration-changed",
+      "message": "Non-exported declarations changed in referenced module db-<hash>.d.ts.",
+      "target": "db-<hash>.d.ts"
+    },
+    {
+      "classification": "breaking",
+      "kind": "referenced-signature-changed",
+      "message": "I changed from interface IndexedFile { path: string; hash: string | null; size: number; modified: number; changed: number; } to interface IndexRecord { identity: string; format: number; engine: string; updatedAt: string; settings: IndexSettings; languages: IndexedLanguage[]; engineInputs: string[]; unlis....",
+      "target": "index-record-<hash>.d.ts:I"
+    },
+    {
+      "classification": "breaking",
+      "kind": "referenced-signature-changed",
+      "message": "a changed from interface IndexRecord { identity: string; format: number; engine: string; updatedAt: string; settings: IndexSettings; languages: IndexedLanguage[]; engineInputs: string[]; unlis... to interface IndexedFile { path: string; hash: string | null; size: number; modified: number; changed: number; }.",
+      "target": "index-record-<hash>.d.ts:a"
+    },
+    {
+      "classification": "uncertain",
+      "kind": "referenced-declaration-module-changed",
+      "message": "Referenced declaration module map-<hash>.d.ts was added or renamed.",
+      "target": "map-<hash>.d.ts"
+    },
+    {
+      "classification": "additive",
+      "kind": "referenced-signature-changed",
+      "message": "F changed from interface Finding { id: string; rule: FindingRule; evidence: 'derived' | 'candidate'; summary: string; sites: FindingSite[]; score: number; details: string[]; } to interface Finding { id: string; rule: FindingRule; evidence: 'derived' | 'candidate'; summary: string; sites: FindingSite[]; score: number; details: string[]; files?: string[]; ....",
+      "target": "suppressions-<hash>.d.ts:F"
+    }
+  ],
+  "classification": "breaking",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "0fd88af1b9bde3bc48f55121d4ccfdc366d5af22716689f93ee16ce6ebbd3754",
+  "reason": "Thirteen commands, one for each question: map and trace answer what system, outline, deps, rdeps, context, call-graph and affected did, and review and health what diff-impact, cycles and co-change did.",
+  "schemaVersion": 1
+}

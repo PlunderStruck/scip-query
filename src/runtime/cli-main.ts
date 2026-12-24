@@ -11,18 +11,7 @@ import { bringIndexUpToDate } from './project/index-refresh.js';
 import { announceUpdate } from './update-notice.js';
 
 /** Commands that manage the project's setup rather than answer questions about its code. */
-const COMMANDS_WITHOUT_INDEX: ReadonlySet<string> = new Set([
-  'config-validate',
-  'doctor',
-  'init',
-  'install-skills',
-  'reindex',
-  'setup',
-  'setup-agent',
-  'status',
-  'suppress',
-  'uninstall',
-]);
+const COMMANDS_WITHOUT_INDEX: ReadonlySet<string> = new Set(['doctor', 'setup', 'suppress', 'uninstall']);
 
 export async function runCli(argv: readonly string[] = process.argv): Promise<void> {
   installTerminalConsoleSanitizer();

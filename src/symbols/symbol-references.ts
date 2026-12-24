@@ -17,7 +17,9 @@ import { ownersIn } from './declaration-owner.js';
 /** One use of a symbol. */
 export interface SymbolReference {
   file: string;
+  documentId: number;
   line: number;
+  character: number;
   form: UseForm;
   /** Innermost indexed declaration around the use; null when it sits at module level. */
   owner: SymbolMatch | null;
@@ -74,8 +76,8 @@ export function symbolReferences(db: ScipDatabase, symbols: readonly NamedSymbol
         const { documentId, relativePath: file } = chunk;
         const ownerOf = owners.get(chunk) ?? ownersIn(db, documentId, file);
         owners.set(chunk, ownerOf);
-        const { startLine: line, form = 'reference' } = occurrence;
-        return { file, line, form, owner: ownerOf(occurrence) };
+        const { startLine: line, startChar: character, form = 'reference' } = occurrence;
+        return { file, documentId, line, character, form, owner: ownerOf(occurrence) };
       }),
     );
   }
@@ -146,9 +148,10 @@ function companionSymbol(symbol: string): string | null {
 }
 
 /** One use, seen from the file it appears in. */
-interface DocumentUse {
+export interface DocumentUse {
   symbol: string;
   line: number;
+  character: number;
   form: UseForm;
   owner: SymbolMatch | null;
 }
@@ -169,6 +172,7 @@ export function documentUses(db: ScipDatabase, documentId: number): readonly Doc
         uses.push({
           symbol: occurrence.symbol,
           line: occurrence.startLine,
+          character: occurrence.startChar,
           form: occurrence.form ?? 'reference',
           owner: ownerOf(occurrence),
         });
@@ -179,3 +183,6 @@ export function documentUses(db: ScipDatabase, documentId: number): readonly Doc
 }
 
 const DOCUMENT_USES = createPerDbCache<number, readonly DocumentUse[]>(1024);
+
+/** Forms that run what they name, as opposed to naming, importing or passing it on. */
+export const isInvocation = (form: UseForm): boolean => form === 'call' || form === 'construct' || form === 'render';

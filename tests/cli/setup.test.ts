@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
-import { evaluateSetupAgentResult, setupAgent } from '../../src/runtime/setup/agent-setup.js';
+import { setupAgent } from '../../src/runtime/setup/agent-setup.js';
 import { BUILTIN_SKILLS } from '../../src/runtime/setup/setup.js';
 import { runUninstall } from '../../src/runtime/setup/uninstall.js';
 import { RUNS } from '../support/runs.js';
@@ -98,7 +98,7 @@ const said = (text: string | undefined): unknown => {
   }
 };
 
-test('setup-agent and uninstall leave everything that is not theirs as it was', async () => {
+test('setup and uninstall leave everything that is not theirs as it was', async () => {
   await fc.assert(
     fc.asyncProperty(projects, async (given) => {
       const folder = mkdtempSync(join(tmpdir(), 'scip-query-test-'));
@@ -178,7 +178,7 @@ test('setup-agent and uninstall leave everything that is not theirs as it was', 
         expect(read('CLAUDE.md')).toContain(linked ? '## scip-query' : '@AGENTS.md');
         if (linked) expect(lstatSync(at(given.link)).isSymbolicLink()).toBe(true);
         const broken = given.claudeSettings !== undefined && !/^\{(?!broken)/.test(given.claudeSettings);
-        expect(evaluateSetupAgentResult(first).verdict).toBe(broken || tracked ? 'partial' : 'ready');
+        expect(first.skipped.length > 0).toBe(broken || tracked);
         for (const name of [CLAUDE_SETTINGS, CODEX_HOOKS]) {
           if (name === CLAUDE_SETTINGS ? broken : tracked) expect(read(name)).toBe(hooks[name]);
           else expect(read(name)!.split('scip-query hook-architecture-stop')).toHaveLength(2);
@@ -235,7 +235,7 @@ const homes = fc.record(
   ) as Record<(typeof AGENTS)[number], fc.Arbitrary<Record<string, (typeof OCCUPANTS)[number]> | undefined>>,
 );
 
-test('install-skills and uninstall touch no skill of anybody else', async () => {
+test('setup --global and uninstall touch no skill of anybody else', async () => {
   await fc.assert(
     fc.asyncProperty(homes, async (given) => {
       const folder = mkdtempSync(join(tmpdir(), 'scip-query-test-'));
@@ -283,10 +283,10 @@ test('install-skills and uninstall touch no skill of anybody else', async () => 
           ...others,
         };
         const anywhere = AGENTS.some((agent) => given[agent] !== undefined);
-        expect((await runCli(project, ['install-skills'])).code).toBe(anywhere ? 0 : 1);
+        expect((await runCli(project, ['setup', '--global'])).code).toBe(anywhere ? 0 : 1);
         expect(present()).toEqual(expected);
-        const again = await runCli(project, ['install-skills']);
-        expect(again.out).not.toMatch(/done:|prune:/);
+        const again = await runCli(project, ['setup', '--global']);
+        expect(again.out).not.toMatch(/Installed|Removed/);
         expect(present()).toEqual(expected);
         expect((await runCli(project, ['uninstall', '--dry-run'])).code).toBe(0);
         expect(present()).toEqual(expected);

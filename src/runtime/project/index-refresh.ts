@@ -37,7 +37,7 @@ export async function bringIndexUpToDate(
       const changed = [...backlog.scan.edited, ...backlog.scan.removed].filter(matches).length;
       warn(
         `note: ${count(changed, `${postponed.join(', ')} file`)} changed since they were indexed, and their indexer is slow. ` +
-          'To include the changes, run: scip-query reindex',
+          'To include the changes, run: scip-query doctor --rebuild',
       );
     }
     if (backlog.current) return;

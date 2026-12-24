@@ -42,7 +42,7 @@ interface SuppressionFileRecordEnvelope {
   updatedAt?: string;
 }
 
-export type SuppressionFileRecordV1 = Omit<FindingSuppression, 'createdAt' | 'decision'> &
+type SuppressionFileRecordV1 = Omit<FindingSuppression, 'createdAt' | 'decision'> &
   SuppressionFileRecordEnvelope & {
     schemaVersion: typeof LEGACY_SUPPRESSION_FILE_SCHEMA_VERSION;
     decision?: never;

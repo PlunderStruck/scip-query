@@ -44,6 +44,7 @@ function read(db: Database.Database): IndexContents {
   const chunks = group(rows(db, 'SELECT * FROM chunks ORDER BY chunk_index'), 'document_id');
   const bodies = group(rows(db, 'SELECT * FROM defn_enclosing_ranges ORDER BY id'), 'document_id');
   const functions = group(rows(db, 'SELECT * FROM functions ORDER BY id'), 'document_id');
+  const keyed = group(rows(db, 'SELECT * FROM keyed_calls ORDER BY id'), 'document_id');
   const imports = group(rows(db, 'SELECT * FROM imports ORDER BY id'), 'document_id');
   const overrides = group(rows(db, 'SELECT * FROM overrides'), 'document_id');
   const documents: Record<string, unknown> = {};
@@ -69,6 +70,7 @@ function read(db: Database.Database): IndexContents {
         ...facts,
         symbol: maybeNamed(symbol),
       })),
+      keyed: take(keyed, id).map(({ id: _, document_id: __, ...call }) => call),
       imports: take(imports, id).map(({ id: _, document_id: __, target_id: target, ...facts }) => ({
         ...facts,
         target: maybeNamed(target),
@@ -80,7 +82,7 @@ function read(db: Database.Database): IndexContents {
       })),
     };
   }
-  for (const [table, left] of Object.entries({ mentions, chunks, bodies, functions, imports, overrides })) {
+  for (const [table, left] of Object.entries({ mentions, chunks, bodies, functions, keyed, imports, overrides })) {
     if (left.size) throw new Error(`${table} has rows for ${[...left.keys()].join(', ')}, which do not exist.`);
   }
   const unused = [...symbols].filter(([id]) => !used.has(id)).map(([, { symbol }]) => symbol);

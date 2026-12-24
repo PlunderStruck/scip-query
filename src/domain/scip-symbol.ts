@@ -253,6 +253,9 @@ export function lookupName(raw: string): string | null {
 /** What the engine calls an object or type that has no name, and a parameter that is taken apart at once. */
 export const UNNAMED = /^(?:(?:object|type)Literal\$?\d*|\{\d+\})$/;
 
+/** A symbol that is a member of such an object. */
+export const UNNAMED_MEMBER = /(?:objectLiteral\$?\d*|\{\d+\}):[^/#]+$/;
+
 function shortDescriptorName(desc: ScipDescriptor): string {
   const name = desc.suffix === 'namespace' ? stripSourceExtension(desc.name) : desc.name;
   if (!name) return '';
@@ -395,3 +398,6 @@ export function isAncestorSymbol(ancestorRaw: string, descendantRaw: string): bo
 
   return true;
 }
+
+/** Whether a symbol is `get x()` or `set x(value)`, which a mere use of `x` runs. */
+export const isAccessor = (symbol: string): boolean => /`<[gs]et>[^`]+`\(\)\.$/.test(symbol);

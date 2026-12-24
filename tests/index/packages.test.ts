@@ -3,7 +3,7 @@ import { dirname, join, relative } from 'node:path';
 import fc from 'fast-check';
 import ts from 'typescript';
 import { expect, test } from 'vitest';
-import { deps } from '../../src/queries/navigation/deps.js';
+import { fileMap } from '../../src/queries/map/file-map.js';
 import { refs } from '../../src/queries/navigation/refs.js';
 import { installedPackages } from '../support/packages.js';
 import { type TestProject, withProject } from '../support/project.js';
@@ -76,7 +76,7 @@ test('packages of the project lead to their sources, built or not, installed or 
       withProject(
         files,
         (db) => {
-          expect(deps(db, user).map(({ relativePath }) => relativePath)).toEqual(Object.keys(used).sort());
+          expect(fileMap(db, user).imports.map(({ file }) => file)).toEqual(Object.keys(used).sort());
           for (const name of Object.values(used))
             expect(refs(db, name).map(({ relativePath }) => relativePath)).toContain(user);
         },

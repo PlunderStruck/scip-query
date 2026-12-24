@@ -4,7 +4,7 @@ Everything a command answers is also available as a function.
 
 ```ts
 import { ScipDatabase } from 'scip-query';
-import { affected, health, refs } from 'scip-query/queries';
+import { health, refs, trace } from 'scip-query/queries';
 import { reindex } from 'scip-query/reindex';
 import { loadProjectConfig, resolveIndexStoragePaths } from 'scip-query/runtime';
 
@@ -18,7 +18,7 @@ const db = new ScipDatabase({ projectRoot, dbPath, ...config });
 try {
   for (const { relativePath, line, use } of refs(db, 'parseConfig'))
     console.log(`${relativePath}:${line + 1} ${use ?? ''}`);
-  console.log(affected(db, 'parseConfig', { maxDepth: 3 }).rows.length);
+  console.log(trace(db, 'parseConfig')?.callers.map(({ name }) => name));
   console.log((await health(db)).findings.length);
 } finally {
   db.close();

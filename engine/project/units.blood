@@ -211,6 +211,14 @@ pub fn Program.spoken(p: Program) -> Vec<Speaker> {
     out
 }
 
+/// What the compiler does with imports that only types need.
+pub enum Unneeded { Drops, Keeps, KeepsMarked, KeepsForDecorators }
+
+pub fn Program.unneeded(p: Program, u: Unit) -> Unneeded {
+    let c = p.configs[u.config.to_u64()]
+    if c.verbatim { .KeepsMarked } else if c.keeps_values { .Keeps } else if c.metadata { .KeepsForDecorators } else { .Drops }
+}
+
 /// Note what units from `first` on offer to files that do not import them.
 fn Program.collect_globals(mut p: Program, first: u64) {
     let globals: Vec<(u64, Ref)> = []

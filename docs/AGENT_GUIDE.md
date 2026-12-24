@@ -9,33 +9,34 @@ Read files and search for text with your usual tools. The [command reference](CO
 ## I do not know this code
 
 ```bash
-scip-query system
-scip-query system src/payments
-scip-query outline src/payments/service.ts
+scip-query map
+scip-query map src/payments
+scip-query map src/payments/service.ts
 ```
 
-`system` shows the parts of the project and what depends on what. With a folder it shows the parts of that folder. `outline` shows what one file declares, with line ranges.
+`map` shows the parts of the project, what others use most of each, what depends on what, and where the project starts. With a folder it shows the parts of that folder. With a file it shows what the file declares, how many others use each of those, which files it needs and which need it, and which files keep changing together with it.
+
+```bash
+scip-query trace chargeCard
+scip-query trace '/api/pay'
+```
+
+`trace` follows one thing through the system: up to everything that leads to it, down to everything it sets off, step by step and across files. A route, a job or a test goes by its text. When you want to know how two things are connected, name both:
+
+```bash
+scip-query trace '/api/pay' sendMoney
+```
+
+So you can read a system from one end to the other, and open only the files that you are going to change. `scip-query code chargeCard Gateway.charge` prints the declarations that you do want to read, without the rest of their files.
 
 ## I am about to change something
 
 ```bash
-scip-query context chargeCard
-scip-query context src/payments/service.ts
+scip-query trace chargeCard
+scip-query refs chargeCard
 ```
 
-`context` is the one to start with. For a symbol, it prints the source, every place that uses it, what it uses, who is affected through those users, and how often the file changed lately. For a file, it prints what the file exports and who uses each export. It also takes a folder.
-
-More on one point:
-
-| Question                                                  | Command                                             |
-| --------------------------------------------------------- | --------------------------------------------------- |
-| Every use, with its kind: call, import, type, JSX         | `scip-query refs chargeCard`                        |
-| Callers and callees, with the line of each call           | `scip-query call-graph chargeCard`                  |
-| Who notices in the end, through any number of steps       | `scip-query affected chargeCard`                    |
-| The same for whole files                                  | `scip-query deps <file>`, `scip-query rdeps <file>` |
-| Files that past commits had to change along with this one | `scip-query co-change <file>`                       |
-
-`co-change` finds what no import shows: a schema and the code that repeats it, a command and its documentation.
+`trace` says who depends on it, also through others. `refs` prints every line that uses it, which is the list to go through when you change its name or its parameters. For a member of a class or an interface it also names the other types that declare it, because those have to change too.
 
 ## I am about to write a helper
 
@@ -52,24 +53,32 @@ The first shows functions elsewhere that resemble the ones in the file. The seco
 
 ```bash
 scip-query review
-scip-query diff-impact
 ```
 
-`review` compares the working tree with `HEAD`: which functions became more complex, what now repeats other code, which imports lead nowhere, which circles are new, and which functions still do by hand what a new helper does. `diff-impact` lists the symbols you touched and the files that use them. Both take `--base <commit>`.
+`review` compares the working tree with `HEAD`, or with the commit you name with `--base`: which functions became more complex, what now repeats other code, which imports lead nowhere, which circles are new, and which functions still do by hand what a new helper does. It also lists the files that use what you changed, so you know where to look.
 
-Neither runs your code. Run the type check and the tests as well.
+It does not run your code. Run the type check and the tests as well. If the project declares boundaries, `scip-query architecture` checks them.
 
-If the project declares boundaries, `scip-query architecture` checks them.
-
-## I want to clean up
+## This code is a mess
 
 ```bash
 scip-query health
-scip-query dead src/legacy
-scip-query dead src/legacy --patch | git apply
+scip-query health --scope src/payments
 ```
 
-`health` lists what is worth a look, such as complex functions, repeated code and broken imports.
+`health` says where to begin: files that are hard to follow and change often come first, because they cost the most time. Then it lists what is wrong, each with its place:
+
+- Files that import each other in a circle, with the imports to cut, in the order that gets rid of most files first.
+- Functions that are too complex, functions that are written twice, and imports that lead nowhere.
+- Files that commits keep changing together although no import connects them: a schema and the code that repeats it, a command and its documentation.
+
+A good order of work is to take out first and to change later, because what is gone needs no untangling:
+
+```bash
+scip-query dead src/legacy
+scip-query dead src/legacy --patch | git apply
+scip-query similar
+```
 
 `dead` lists the files and the code that nothing uses, together with everything that only they needed. It follows files that are loaded by a path the code puts together or lists, in a worker or in a process of their own. Next to that it says what you have to judge yourself:
 
@@ -82,34 +91,44 @@ With `--patch` you get a patch for `git apply`, but only if the TypeScript compi
 
 No command sees a use that exists nowhere in the project: a route that a framework finds by its file name, a file that another repository loads. The tool knows the usual frameworks. For the rest there is [`entryRoots`](CONFIGURATION.md#code-that-something-outside-uses).
 
+`similar` lists functions that are the same or nearly the same, the ones that save most first. When the parts are clear, write down which may depend on which, and [`architecture`](CONFIGURATION.md#architecture) keeps it that way.
+
 ## Read an answer
 
 ```console
-$ scip-query refs parseDate
+$ scip-query trace parseDate
 
-9 lines in 5 files
-  src/dates/
-    index.ts  export 3
-    range.ts  import 1; DateRange.from(): call 12, 19
-  src/ui/calendar.ts  import 4; Calendar(): call 31
-  src/dates/parse.test.ts  import 2; call 8, 15
+parseDate()  src/dates/parse.ts:8-21
+8  export function parseDate(text: string): Date {
+   …
+
+What leads to it, besides 3 uses in tests
+  DateRange.from()  src/dates/range.ts:12
+    Calendar()  src/ui/calendar.tsx:31
+      App()  src/ui/app.tsx:9
+
+What it sets off, in the order of the code
+  splitDate()  :30
+  Clock.now() ?Clock  src/dates/clock.ts:5
 ```
 
-- A name below a folder is a file in it, and a number is a line. Files that need no further words stand side by side: `src/ui/: calendar.ts, clock.ts`.
-- A name with a colon after it is the declaration around the lines that follow. Without one, the lines are at the top level of the file.
-- The most important rows come first, and tests last.
+- Each step stands below the one it comes from. A line number without a file is in the file of the line above it.
+- `(passed on)` is a function that is handed to somebody else, who calls it.
+- `?` marks a call through an interface or a base class, where something else may run.
+- `*`, `^` and `+3` say that steps are left out here: because the whole project uses that function, because its steps stand elsewhere in the tree, or because the answer got long. The last lines of the answer explain the marks it uses.
+- In lists, a folder stands once with its files below it. The most important rows come first, and tests last.
 - `… 40 more files (--full)` says what is left out and how to get it. A default answer is at most about 2,500 tokens long, and 6,000 when it prints source.
-- `(maybe)` marks a call of a member of an interface or a base class, where another implementation may run.
 
 ## Name a symbol
 
-| You write               | It finds                                 |
-| ----------------------- | ---------------------------------------- |
-| `chargeCard`            | That name anywhere                       |
-| `Gateway.charge`        | A member of a class, interface or object |
-| `src/pay.ts/chargeCard` | The one in that file                     |
-| `src/pay.ts:42`         | What is declared or used on that line    |
-| `react/useEffect`       | Something a package exports              |
+| You write               | It finds                                                               |
+| ----------------------- | ---------------------------------------------------------------------- |
+| `chargeCard`            | That name anywhere                                                     |
+| `Gateway.charge`        | A member of a class, interface or object                               |
+| `src/pay.ts/chargeCard` | The one in that file                                                   |
+| `src/pay.ts:42`         | What is declared or used on that line                                  |
+| `react/useEffect`       | Something a package exports                                            |
+| `'/api/pay'`            | A function that is registered under this text, with `trace` and `code` |
 
 When a name fits several symbols, the answer says which one it took and lists the others.
 
@@ -117,6 +136,7 @@ When a name fits several symbols, the answer says which one it took and lists th
 
 - A use that is listed was resolved, not guessed from its name.
 - A use can be missing when its type cannot be worked out: a value typed `any`, or some heavily generic library types. Where it matters that nothing is missed, search for the name as text too.
+- A connection that exists only as text while the program runs is not in the code: a request to a URL, an event by its name, a queue. A trace ends there. Search for the text to go on.
 - An answer from a command that failed is no answer: the exit code is 1.
 
 [How it works](HOW_IT_WORKS.md#how-accurate-it-is) has measurements.

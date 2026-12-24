@@ -4,7 +4,12 @@ All notable changes to `scip-query` are documented here. This file starts at 0.1
 
 ## [0.27.0] - Unreleased
 
-This version replaces most of the tool. It has 27 commands instead of 81, a new indexing engine, and answers in tenths of a second where it took minutes. Please read [what you may have to change](#what-you-may-have-to-change).
+This version replaces most of the tool. It has 13 commands instead of 81, one for each question, a new indexing engine, and answers in tenths of a second where it took minutes. Please read [what you may have to change](#what-you-may-have-to-change).
+
+### Two things it is for
+
+- **To find your way.** `map` shows the parts of a project or a folder and how they depend on each other, or what a file declares and who uses that. `trace` follows one thing through the whole system: everything that leads to it and everything it sets off, step by step and across files, or the way from one place to another. `refs` lists the lines that use a symbol, with their code, and `code` prints single declarations.
+- **To untangle it.** `health` says where the project is a mess and what to fix first, names the imports to cut for each import circle, and finds files that commits keep changing together. `similar` finds what is written twice, `dead` takes out what nobody uses, `architecture` keeps the rules between the parts, and `review` says what a change did to all of that.
 
 ### Indexing
 
@@ -32,16 +37,16 @@ This version replaces most of the tool. It has 27 commands instead of 81, a new 
 - `dead` lists code that only tests use separately.
 - `dead` follows what a package publishes: `exports` with its patterns, `main`, `files`, and compiled paths back to their source. A `"./*"` in `exports` no longer hides everything. Where a published package has no `exports`, `dead` says that others may load its files by path.
 - `refs` names the lines that call a method of the same name on a value of unknown type, and `dead` does not report such a method.
-- For a member of a class or interface, `refs` and `context` name the base and derived types that declare it as well, each with the number of its own uses.
+- `refs` prints the code of each line, so that a second look is not needed. For a member of a class or interface it names the base and derived types that declare it as well, each with the number of its own uses.
 - A file may import a type and declare a value of the same name. Uses of the value now lead to it, not to the import.
 - A key of an object literal and an attribute of JSX count as uses of the property they fill, also inside generic calls, and so does `'name' in value`. `refs` calls them `key`.
-- `context` shows who uses a type or a constant, not only who calls a function, and which files re-export a symbol.
+- `trace` follows types and constants as well as calls, functions that are handed to somebody else, and handlers written in place: `trace '/api/pay'` starts from the route. It marks what runs only perhaps, through an interface or a base class.
+- An import whose names are only used as types counts as a type import, as the compiler has it. Circles that are closed only by such imports, by an `import()` or by a `require()` inside a function do no harm and are not reported anymore. In VS Code that leaves 24 circles of 130.
 - Files that a path put together leads to count as used: ``import(`./pages/${name}.js`)``, `require('./' + name)`, `import.meta.glob` and `require.context`.
-- `outline` nests declarations as the file does.
-- `diff-impact` lists every changed declaration, and changed code that belongs to none.
+- `map <file>` nests declarations as the file does, with the number of files that use each.
+- `review` lists the files that use what a change touched.
 - `similar` finds repeated code in every kind of function and component. It takes a file, a symbol, or two symbols to compare.
-- `system` draws the parts of a project from its folders and packages, with or without architecture rules.
-- `co-change` says how often two files changed together, and names couplings declared as intended.
+- `map` draws the parts of a project from its folders and packages, with or without architecture rules, names what others use most of each, and where the project starts.
 - `architecture` follows folders and simple patterns, and does not demand a boundary for tests.
 - Python and Rust projects get better entry points, and fewer false findings in `dead`.
 
@@ -49,13 +54,12 @@ This version replaces most of the tool. It has 27 commands instead of 81, a new 
 
 - Answers are short. They name a folder once with its files below it, put the most important rows first and tests last, and leave out what no reader needs.
 - There are no pages to turn anymore. A list that gets long ends with how much more there is, and `--full` prints it. No answer is longer than about 2,500 tokens, or 6,000 with source, however large the project is.
-- Building the first index as part of a question prints one line, or two when a language is left out. `status` names the languages without an indexer on one line, and `doctor` says for each how to get one.
-- JSON always holds the whole answer. In `call-graph` and `context`, `site` names the file and line of each call.
-- `cycles` leaves out circles with tests unless you add `--include-tests`, and lists the largest first.
+- Building the first index as part of a question prints one line, or two when a language is left out. `doctor` says how to get what is missing.
+- JSON always holds the whole answer. In `trace`, `site` names the file and line of each call.
 
 ### Speed
 
-Times of whole commands in a project with 17,000 files, before and after: `dead` 45 s and 1.6 s, `health` 44 s and 0.8 s, `similar` 113 s and 1.7 s, `affected` 93 s and 0.2 s, `architecture` 27 s and 0.7 s. `context` could hang and takes 0.4 s.
+SPEED
 
 ### What you may have to change
 
@@ -63,18 +67,22 @@ Times of whole commands in a project with 17,000 files, before and after: `dead`
 
 | Gone                                                                                                                                                                                                         | Use                                                                                       |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
-| `inspect`, `members`, `methods`, `hierarchy`, `evidence`, `dependence-slice`                                                                                                                                 | `context`, `outline`, `refs`, `call-graph`, `code`                                        |
-| `imports`, `imported-by`, `fan-in`, `fan-out`, `coupling`, `dependency-depth`, `bottlenecks`, `hotspots`, `surface`, `change-surface`                                                                        | `deps`, `rdeps`, `affected`, `context`, `system`                                          |
-| `search`, `files`, `entrypoints`, `entry-map`, `by-kind`, `kind-counts`, `stats`                                                                                                                             | your editor or `git grep`, `system`, `status`                                             |
+| `context`, `system`, `outline`, `deps`, `rdeps`, `imports`, `imported-by`, `members`, `methods`, `surface`, `fan-in`, `fan-out`, `coupling`, `dependency-depth`, `bottlenecks`, `entrypoints`, `entry-map`   | `map`: for the project, a folder or a file                                                |
+| `call-graph`, `affected`, `context`, `inspect`, `change-surface`, `evidence`, `dependence-slice`                                                                                                             | `trace`                                                                                   |
+| `hierarchy`                                                                                                                                                                                                  | `refs`, which names the other types that declare a member                                 |
+| `diff-impact`, `incomplete-migration`, `drift`, `doc-drift`                                                                                                                                                  | `review`                                                                                  |
+| `cycles`, `co-change`, `hotspots`, `complexity`, `not-implemented`, `react-large-component-pressure`, `vue-large-view-pressure`                                                                              | `health`                                                                                  |
 | `duplicate-bodies`, `recent-duplicates`, `similar-files`, `similar-signatures`, `react-component-duplicates`, `react-hook-candidates`, `vue-component-duplicates`, `vue-composable-candidates`, `twin-drift` | `similar`                                                                                 |
-| `complexity`, `not-implemented`, `react-large-component-pressure`, `vue-large-view-pressure`                                                                                                                 | `health`                                                                                  |
-| `incomplete-migration`, `drift`, `doc-drift`                                                                                                                                                                 | `review`                                                                                  |
-| `passthrough-candidates`, `locality-candidates`, `slice-cohesion`, `decorative-checkers`, `redundant-reexports`, `unused-imports`, `unused-params`, `test-quality`                                           | nothing: they were wrong too often. ESLint and `tsc` report unused imports and parameters |
 | `cleanup-plan`                                                                                                                                                                                               | `dead`, `dead --patch`                                                                    |
-| `check-deps`, `capabilities`                                                                                                                                                                                 | `doctor`                                                                                  |
+| `status`, `config-validate`, `check-deps`, `capabilities`, `stats`                                                                                                                                           | `doctor`                                                                                  |
+| `reindex`                                                                                                                                                                                                    | nothing: every command does it. `doctor --rebuild` starts anew                            |
+| `init`, `setup-agent`                                                                                                                                                                                        | `setup`                                                                                   |
+| `install-skills`                                                                                                                                                                                             | `setup --global`                                                                          |
+| `search`, `files`, `by-kind`, `kind-counts`                                                                                                                                                                  | your editor or `git grep`, `map`                                                          |
+| `passthrough-candidates`, `locality-candidates`, `slice-cohesion`, `decorative-checkers`, `redundant-reexports`, `unused-imports`, `unused-params`, `test-quality`                                           | nothing: they were wrong too often. ESLint and `tsc` report unused imports and parameters |
 | `watch`, `augment-sources`, `augment-vue`, `session`                                                                                                                                                         | nothing: not needed anymore                                                               |
 
-**Options.** Gone are `--output-page-size`, `--output-cursor`, `--agent-output`, `--raw-json`, `--compact`, `--no-session`, `--help-all`, `reindex --reemit`, `cycles --imports-only` and `--max-depth`, `refs --limit` and `--cursor`, `context --limit` and `--detail`, `co-change --full`, `dead --include-tests`, `--include-members`, `--only-dead`, `--only-internal` and `--min-loc`, `--max-files` and `--include-references` of `review`, `health` and `system`, `system --source`, `setup --no-parsers`, `suppress --check` and `--file`, `install-skills --all`. JSON is always on one line, as `--compact` made it.
+**Options.** Gone are `--output-page-size`, `--output-cursor`, `--agent-output`, `--raw-json`, `--compact`, `--no-session`, `--help-all`, `refs --limit` and `--cursor`, `dead --include-tests`, `--include-members`, `--only-dead`, `--only-internal` and `--min-loc`, `--context`, `--bindings`, `--local-calls` and `--members` of `code`, `--max-files` and `--include-references` of `review` and `health`, `setup --guided`, `--no-skills` and `--no-parsers`, `suppress --check` and `--file`. The options of the commands in the table went with them. JSON is always on one line, as `--compact` made it.
 
 **JSON.** The wrapper has `schemaVersion` 2, with the fields `kind`, `schemaVersion`, `producer`, `command`, `args`, `options` and `result`. Lines count from one everywhere. Several results have a new shape. [JSON output](docs/CLI_JSON_OUTPUT.md) describes them.
 
@@ -82,11 +90,11 @@ Times of whole commands in a project with 17,000 files, before and after: `dead`
 
 **Exit codes.** A command that cannot find its target exits with 1.
 
-**Configuration.** `watch`, `semantic`, `locality`, `coverageContracts` and `docs` do nothing anymore. `config-validate` names them. `SCIP_QUERY_PROFILE` and `SCIP_QUERY_SESSION` are gone. The baseline file and the couplings of `architecture` are gone: `declaredCouplings` belongs to `co-change`.
+**Configuration.** `watch`, `semantic`, `locality`, `coverageContracts` and `docs` do nothing anymore. `doctor` names them. `SCIP_QUERY_PROFILE` and `SCIP_QUERY_SESSION` are gone. The baseline file and the couplings of `architecture` are gone: `declaredCouplings` tells `health` which files change together on purpose.
 
-**Agents.** There is one skill, `scip-query`. It holds what was worth keeping of the others, which mostly described how to think and not how to use the tool. Run `install-skills` once: it also removes the links to the old ones. `setup-agent` writes a new, shorter block into `AGENTS.md`. Run it once after the update. The hook that checks the architecture when an agent stops is only installed where the project keeps its rules already, and stays silent when the index is not up to date.
+**Agents.** `setup` writes a new, shorter block into `AGENTS.md`. Run it once after the update. It does not install a skill anymore, because an agent that reads both pays twice for the same. `setup --global` installs the one skill that is left, `scip-query`, for projects without that block, and removes the links to the old ones. They mostly described how to think and not how to use the tool. The hook that checks the architecture when an agent stops is only installed where the project keeps its rules already, and stays silent when the index is not up to date.
 
-**The TypeScript API.** It has one function for each command. `ProjectIndex`, `symbols`, `graphEvidence`, `testQuality`, `stats`, `dependenceSlice`, `createGitignoreFilter`, `checkArchitectureBaseline`, `ScipDatabase.db` and the types for receipts, claims, bindings and sessions are gone. [TypeScript API](docs/API.md) shows how to use the rest.
+**The TypeScript API.** It has one function for each command, under the names of the new commands. `affected`, `callGraph`, `coChange`, `cycles`, `deps`, `rdeps`, `diffImpact`, `diffImpactPlan`, `repositoryContext`, `system`, `codeBatch`, `initProjectConfig`, `readBaseContents`, `createBaseContentReader`, `ProjectIndex`, `symbols`, `graphEvidence`, `testQuality`, `stats`, `dependenceSlice`, `createGitignoreFilter`, `checkArchitectureBaseline`, `ScipDatabase.db` and the types for receipts, claims, bindings and sessions are gone. [TypeScript API](docs/API.md) shows how to use the rest.
 
 ### Smaller changes
 

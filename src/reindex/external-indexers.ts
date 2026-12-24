@@ -133,5 +133,5 @@ function locateIndexer(
 
 const howToInstall = ({ installMethods, installUrl }: IndexerConfig): string =>
   installMethods?.length
-    ? 'Install it with: scip-query reindex --install-missing'
+    ? 'Install it with: scip-query setup --install-missing'
     : `Install it from ${installUrl ?? 'its project'}`;

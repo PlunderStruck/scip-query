@@ -133,7 +133,7 @@ export function sprawl(size: Sizes): Files {
   return files;
 }
 
-/** The project after somebody worked on it: a little of everything that `review` and `diff-impact` report. */
+/** The project after somebody worked on it: a little of everything that `review` reports. */
 export function worked(files: Files): Files {
   const later: Record<string, string> = { ...files };
   const change = (file: string, edit: (text: string) => string): void => {

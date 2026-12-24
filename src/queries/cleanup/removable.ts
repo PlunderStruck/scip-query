@@ -22,7 +22,7 @@ export interface RemovableDeclaration extends UnusedDeclaration {
 }
 
 /** What nothing reads, although making it does something. */
-export interface UnreadDeclaration extends UnusedDeclaration {
+interface UnreadDeclaration extends UnusedDeclaration {
   /** The call or the decorator, such as `register()` or `@Injectable`. */
   runs: string;
 }
