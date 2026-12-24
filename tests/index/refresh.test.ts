@@ -81,7 +81,7 @@ test('refreshing after any edits gives the index a new one would be', async () =
           expect(contentsOf(project.database), JSON.stringify(history)).toEqual(contentsOf(fresh));
         }
       } finally {
-        project.delete();
+        await project.delete();
       }
     }),
   );

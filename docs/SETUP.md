@@ -28,7 +28,7 @@ If the project declares [architecture rules](CONFIGURATION.md#architecture) and 
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | A file is not in the index              | git may ignore it, or no file of its language was detected. `status` says what is left out             |
 | An import counts as broken but works    | Check `paths` and `baseUrl` in the tsconfig nearest to the file, and whether packages are installed    |
-| A language other than these two missing | `doctor` names its indexer, and `scip-query reindex --install-missing` installs it                     |
+| A language other than these two missing | `doctor` names its indexer and says how to install it                                                  |
 | "Another process is updating the index" | It waits by itself. A process that was killed does not leave a lock behind                             |
 | An answer contradicts the code          | `scip-query reindex --force`, then ask again. If it still does, it is a bug: report it with an example |
 

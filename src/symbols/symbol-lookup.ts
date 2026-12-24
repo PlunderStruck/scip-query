@@ -18,7 +18,7 @@ const ALTERNATIVES = 5;
 
 export function resolveSymbol(db: ScipDatabase, pattern: string): SymbolResolution {
   return RESOLUTIONS.get(db, pattern, () => {
-    const exact = declarationsOf(db, 'symbol', pattern.trim());
+    const exact = declarationsOf(db, 'symbol', [pattern.trim()]);
     const placed = exact.length > 0 ? exact : declaredAtLine(db, pattern);
     if (placed.length > 0) return resolutionOf(placed);
     const equals = bestNamed(db, pattern);
@@ -26,7 +26,9 @@ export function resolveSymbol(db: ScipDatabase, pattern: string): SymbolResoluti
     if (equals[0] && isTest(equals[0]) && usedLibrarySymbols(db, pattern).length > 0) return NOTHING;
     const first = equals
       .slice(0, ALTERNATIVES + 1)
-      .flatMap(({ id, file }) => declarationsOf(db, 'id', id).find(({ relativePath }) => relativePath === file) ?? []);
+      .flatMap(
+        ({ id, file }) => declarationsOf(db, 'id', [id]).find(({ relativePath }) => relativePath === file) ?? [],
+      );
     return resolutionOf(first, equals.length);
   });
 }
@@ -35,7 +37,16 @@ export const findFirstSymbolMatch = (db: ScipDatabase, pattern: string): SymbolM
   resolveSymbol(db, pattern).match;
 
 export function findExactSymbolMatch(db: ScipDatabase, symbol: string): SymbolMatch | null {
-  return declarationsOf(db, 'symbol', symbol)[0] ?? null;
+  return declarationsOf(db, 'symbol', [symbol])[0] ?? null;
+}
+
+/** The first declaration of each symbol that the index has. */
+export function findExactSymbolMatches(db: ScipDatabase, symbols: readonly string[]): Map<string, SymbolMatch> {
+  return new Map(
+    declarationsOf(db, 'symbol', symbols)
+      .reverse()
+      .map((match) => [match.symbol, match]),
+  );
 }
 
 function resolutionOf(matches: readonly SymbolMatch[], total = matches.length): SymbolResolution {
@@ -52,27 +63,34 @@ function resolutionOf(matches: readonly SymbolMatch[], total = matches.length): 
   };
 }
 
-/** Where a symbol is declared. A parameter or key covers nothing but its name. */
-function declarationsOf(db: ScipDatabase, column: 'id' | 'symbol', value: number | string): SymbolMatch[] {
+/** Where symbols are declared, in file and line order. A parameter or key covers nothing but its name. */
+function declarationsOf(
+  db: ScipDatabase,
+  column: 'id' | 'symbol',
+  values: readonly (number | string)[],
+): SymbolMatch[] {
+  const asked = `gs.${column} IN (SELECT value FROM json_each(?))`;
   const covered = db.all<SymbolMatch>(
     `SELECT gs.id AS symbolId, gs.symbol, der.document_id AS documentId, d.relative_path AS relativePath,
             der.start_line AS startLine, der.start_char AS startChar, der.end_line AS endLine, der.end_char AS endChar
        FROM global_symbols gs
        JOIN defn_enclosing_ranges der ON der.symbol_id = gs.id
        JOIN documents d ON d.id = der.document_id
-      WHERE gs.${column} = ? ORDER BY d.relative_path, der.start_line`,
-    value,
+      WHERE ${asked} ORDER BY d.relative_path, der.start_line`,
+    JSON.stringify(values),
   );
-  if (covered.length > 0) return covered;
-  return db
+  const found = new Set<number | string>(covered.map(({ symbolId, symbol }) => (column === 'id' ? symbolId : symbol)));
+  const rest = values.filter((value) => !found.has(value));
+  if (rest.length === 0) return covered;
+  const named = db
     .all<Pick<SymbolMatch, 'symbolId' | 'symbol' | 'documentId' | 'relativePath'>>(
       `SELECT DISTINCT gs.id AS symbolId, gs.symbol, d.id AS documentId, d.relative_path AS relativePath
          FROM global_symbols gs
          JOIN mentions m ON m.symbol_id = gs.id AND m.role = 1
          JOIN chunks c ON c.id = m.chunk_id
          JOIN documents d ON d.id = c.document_id
-        WHERE gs.${column} = ? ORDER BY d.relative_path`,
-      value,
+        WHERE ${asked} ORDER BY d.relative_path`,
+      JSON.stringify(rest),
     )
     .flatMap((declared) => {
       const name = fileOccurrences(db, declared.relativePath)?.find(
@@ -82,6 +100,7 @@ function declarationsOf(db: ScipDatabase, column: 'id' | 'symbol', value: number
       const { startLine, startChar, endLine, endChar } = name;
       return [{ ...declared, startLine, startChar, endLine, endChar }];
     });
+  return [...covered, ...named];
 }
 
 // By name

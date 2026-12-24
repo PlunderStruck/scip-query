@@ -30,6 +30,8 @@ This version replaces most of the tool. It has 28 commands instead of 81, a new 
 - `dead` lists code that only tests use separately.
 - `dead` follows what a package publishes: `exports` with its patterns, `main`, `files`, and compiled paths back to their source. A `"./*"` in `exports` no longer hides everything. Where a published package has no `exports`, `dead` and `cleanup-plan` say that others may load its files by path.
 - `refs` names the lines that call a method of the same name on a value of unknown type, and `dead` does not report such a method.
+- For a member of a class or interface, `refs` and `context` name the base and derived types that declare it as well, each with the number of its own uses.
+- `context` shows who uses a type or a constant, not only who calls a function, and which files re-export a symbol.
 - Files that a path put together leads to count as used: ``import(`./pages/${name}.js`)``, `require('./' + name)`, `import.meta.glob` and `require.context`.
 - `outline` nests declarations as the file does.
 - `diff-impact` lists every changed declaration, and changed code that belongs to none.
@@ -43,6 +45,7 @@ This version replaces most of the tool. It has 28 commands instead of 81, a new 
 
 - Answers are short. They name a folder once with its files below it, put the most important rows first and tests last, and leave out what no reader needs.
 - There are no pages to turn anymore. A list that gets long ends with how much more there is, and `--full` prints it. No answer is longer than about 2,500 tokens, or 6,000 with source, however large the project is.
+- Building the first index as part of a question prints one line, or two when a language is left out. `status` names the languages without an indexer on one line, and `doctor` says for each how to get one.
 - JSON always holds the whole answer. In `call-graph` and `context`, `site` names the file and line of each call.
 - `cycles` leaves out circles with tests unless you add `--include-tests`, and lists the largest first.
 

@@ -44,12 +44,13 @@ export async function bringIndexUpToDate(
     found = { published, backlog };
   } else warn('Building the index for this project. Later commands only update what changed.');
   try {
-    await reindexConfiguredProject(projectRoot, config, paths, {
+    const { skipped } = await reindexConfiguredProject(projectRoot, config, paths, {
       languageBudgetMs: LANGUAGE_BUDGET_MS,
       ...(published && { lockWaitMs: LOCK_WAIT_MS, found }),
       trigger: { kind: 'query', detail: `scip-query ${commandName}` },
-      onStatus: published ? undefined : warn,
     });
+    if (!published && skipped.length)
+      warn(`Not in the index: ${skipped.map(({ language }) => language).join(', ')} (scip-query doctor says why)`);
   } catch (error) {
     if (!published) throw error;
     const reason = error instanceof Error ? error.message : String(error);

@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { nameInFile } from '../../src/domain/scip-symbol.js';
@@ -263,11 +264,12 @@ const ANSWERS: Answer[] = [
     argv: ['context', 'hub'],
     said: (rows) => [
       ...edgesIn(rows),
-      ...filesOf(rows.filter(({ below }) => below.startsWith('Used through'))),
+      ...filesOf(rows.filter(({ below }) => /^(?:Used through|Imported or)/.test(below))),
       ...rows.flatMap(({ file, text }) => (file ? [] : (/^\d+(?= {2})/.exec(text) ?? []))),
     ],
     known: ({ context }) => [
       ...edges(context),
+      ...context.handedOnBy,
       ...new Set<string>(context.indirect.map(({ file }: any) => file)),
       ...context.source.split('\n').map((_: string, line: number) => String(context.startLine + line)),
     ],
@@ -316,18 +318,21 @@ function without(all: readonly string[], those: readonly string[]): string[] {
 async function withSprawl(size: Sizes, look: (project: TestProject, files: ReadonlySet<string>) => Promise<void>) {
   const project = new TestProject(sprawl(size));
   try {
+    // Writing thousands of files takes Windows so long that vitest would take the process for dead.
+    await setImmediate();
     project.commitAll();
     const files = project.files();
     for (const at of [1, 2, 3, 4]) {
       const touched = Object.keys(files).filter((file) => /copy\d|far\d*7/.test(file) && at < 4);
       project.write(Object.fromEntries(touched.map((file) => [file, `${files[file]}\n// ${at}`])));
       project.git('commit', '-qam', `change ${at}`, '--allow-empty');
+      await setImmediate();
     }
     project.become(worked(files));
     await runCli(project, ['reindex']);
     await look(project, new Set(Object.keys({ ...files, ...project.files() })));
   } finally {
-    project.delete();
+    await project.delete();
   }
 }
 

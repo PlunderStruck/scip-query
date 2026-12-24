@@ -66,7 +66,7 @@ test('processes killed at any moment leave an index that is whole, and the next 
         expect(callsIn(await runCli(project, ['refs', 'sound', '--json']))).toContain('src/caller99.ts');
         expect(readdirSync(project.cache).filter((name) => /^reindex-|journal/.test(name))).toEqual([]);
       } finally {
-        project.delete();
+        await project.delete();
       }
     }),
   );
@@ -99,7 +99,7 @@ test('any number of processes may ask and index at the same time, and all of the
           await sameAsNew(project);
         }
       } finally {
-        project.delete();
+        await project.delete();
       }
     }),
   );
@@ -126,7 +126,7 @@ test('whoever is reading keeps seeing the index as it was, and whoever comes lat
         await sameAsNew(project);
       } finally {
         for (const { db } of readers) db.close();
-        project.delete();
+        await project.delete();
       }
     }),
   );

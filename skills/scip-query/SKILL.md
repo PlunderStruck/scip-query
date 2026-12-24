@@ -1,6 +1,6 @@
 ---
 name: scip-query
-description: Answer questions about how TypeScript and JavaScript code fits together - who uses a symbol, how something works from start to effect, what a change can break, what repeats, what is unused, what an edit did. Use before and after a change that reaches other files, and when text search returns too much or cannot tell two names apart.
+description: Answer questions about how TypeScript and JavaScript code fits together - who uses a symbol, how something works from start to effect, what a change can break, what repeats, what is unused, what an edit did. Use before and after a change that reaches other files, and when text search returns too much or cannot tell two names apart. Not needed when AGENTS.md or CLAUDE.md has a section about scip-query already, unless an answer looks wrong or that section leaves a question open.
 ---
 
 # scip-query
@@ -26,6 +26,7 @@ Read files and search for text with your usual tools. Every command updates the 
 | Which files use what I changed                               | `scip-query diff-impact`                   |
 | Which files change together although no import connects them | `scip-query co-change <file>`              |
 | What nothing uses, and what can go with it                   | `scip-query dead`, `cleanup-plan`          |
+| Exports only their own file uses                             | `scip-query dead --exports`                |
 | What is worth fixing                                         | `scip-query health`                        |
 | Import circles, and the project's own dependency rules       | `scip-query cycles`, `architecture`        |
 
@@ -42,7 +43,8 @@ src/ui/
 
 A name below a folder is a file in it, a number is a line, and a name with a colon is the declaration around those lines. The most important rows come first, tests last. `… 40 more files (--full)` counts what is left out. `--json` prints everything for a program.
 
-- A listed use was resolved, not guessed. A use can be missing where the type cannot be worked out, mostly with `any`.
+- A listed use was resolved, not guessed, so there is no need to confirm it with a text search. Lines that may use a method on a value of unknown type stand apart, below the rest.
+- `Also declared by …` and `Uses may also go through …` name the same member in derived and in base types. Their uses are not in the list. A rename has to change all of them.
 - No command sees a use that happens only by name at run time: a file a framework loads by its place, a computed method name, a string in a config. Search for the name as text before you delete what `dead` or `cleanup-plan` lists.
 - `similar` compares structure. Whether two functions mean the same is for you to judge.
 
@@ -60,7 +62,7 @@ Stop when you can say what starts it, what decides, what it changes and what com
 1. Before: `context` on what you are about to change. `co-change <file>` names files that past commits had to change along with it.
 2. Before you write something new, find a working feature that does something like it, and extend what it goes through. After you wrote a helper, `similar <file>` shows whether it repeats something.
 3. After: `review` and `diff-impact`. Both compare with `HEAD`; add `--base <commit>` for committed work. Run `architecture` when files depend on each other in a new way. None of them runs the code, so run the type check and the tests too.
-4. After a replacement, `refs <old symbol>` lists nothing.
+4. After a replacement, `refs <old symbol>` finds nothing.
 
 Fix a finding, or accept it with a reason and commit the record this writes:
 

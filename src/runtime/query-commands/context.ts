@@ -1,7 +1,7 @@
 import { escapeRegExp } from '../../domain/text-pattern.js';
 import { count } from '../../domain/wording.js';
 import * as queries from '../../queries/index.js';
-import type { ContextExport, FileContext, ModuleContext, SymbolContext } from '../../queries/index.js';
+import type { ContextEdge, ContextExport, FileContext, ModuleContext, SymbolContext } from '../../queries/index.js';
 import { classifyFile } from '../../domain/file-kind.js';
 import { option, parsePositiveInteger } from '../command-kit/command-spec-builders.js';
 import {
@@ -15,6 +15,7 @@ import { linesFromOne } from '../command-kit/json-output.js';
 import { fewFiles, fewNames, fewRows, more } from './file-tree.js';
 import { displayLine, displayPathRange, sections, titled } from '../command-kit/render.js';
 import { calleeRows, callerRows, hasMaybe, MAYBE } from './call-edges.js';
+import { possibleRows, relatedRows } from './related-uses.js';
 import { nothingAbout, symbolNotice, withSymbolResolutionJson } from './symbol-resolution.js';
 
 /** Rows per section, names per list and lines of source printed before `--full`. */
@@ -61,14 +62,23 @@ export const contextCommandDescriptor = queryCommand<ReturnType<typeof queries.r
 );
 
 function symbolSections(context: SymbolContext, full: boolean): string[][] {
-  const { name, file, startLine, endLine, callers, callees, indirect, history } = context;
+  const { name, file, startLine, endLine, callees, handedOnBy, possible, related, indirect, history } = context;
+  const isUse = ({ relationship }: ContextEdge): number => Number(relationship === 'use');
+  const isTest = (path: string): number => Number(classifyFile(path) === 'test');
+  const callers = [...context.callers].sort(
+    (left, right) => isTest(left.file) - isTest(right.file) || isUse(left) - isUse(right),
+  );
   const limit = full ? Infinity : ROWS;
   const source = context.source.split('\n');
   const lines = full ? source : source.slice(0, SOURCE_LINES);
   const users = new Set(callers.map((edge) => edge.file)).size;
-  const reached = [...new Set(indirect.map((one) => one.file))].sort(
-    (left, right) => Number(classifyFile(left) === 'test') - Number(classifyFile(right) === 'test'),
-  );
+  const reached = [...new Set(indirect.map((one) => one.file))].sort((left, right) => isTest(left) - isTest(right));
+  const others = [
+    ...titled('Imported or re-exported only by', fewFiles(handedOnBy, full ? Infinity : NAMES)),
+    ...possibleRows(possible, full),
+    // Calls through those above are among the users already.
+    ...relatedRows(hasMaybe(callers) ? related.filter(({ place }) => place === 'below') : related, full),
+  ];
   return [
     [
       `${name}  ${displayPathRange(file, startLine, endLine)}`,
@@ -77,7 +87,8 @@ function symbolSections(context: SymbolContext, full: boolean): string[][] {
     ],
     callers.length > 0
       ? [`Used by ${callers.length} in ${count(users, 'file')}`, ...callerRows(callers, limit)]
-      : ['Nothing in the project uses it.'],
+      : [others.length > 0 ? 'Nothing uses it for certain.' : 'Nothing in the project uses it.'],
+    others,
     titled('Calls, first at line', calleeRows(callees, limit)),
     ...(hasMaybe([...callers, ...callees]) ? [[MAYBE]] : []),
     titled(

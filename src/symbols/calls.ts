@@ -39,7 +39,7 @@ export function isInvocation(form: UseForm): boolean {
  */
 export function callerRows(db: ScipDatabase, symbols: readonly SymbolMatch[]): Map<number, CallerRow[]> {
   const references = symbolReferences(db, symbols);
-  const declarations = new Map(symbols.map((symbol) => [symbol.symbolId, dispatchDeclarations(db, symbol)]));
+  const declarations = dispatchDeclarations(db, symbols);
   const throughDeclarations = symbolReferences(db, uniqueSymbols([...declarations.values()].flat()));
   const result = new Map<number, CallerRow[]>();
   for (const target of symbols) {

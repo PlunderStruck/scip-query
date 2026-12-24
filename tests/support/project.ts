@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { reindex, type ReindexResult } from '../../src/reindex/index.js';
@@ -103,8 +104,8 @@ export class TestProject {
     this.git('commit', '-qm', 'start');
   }
 
-  delete(): void {
-    rmSync(this.#folder, { recursive: true, force: true });
+  delete(): Promise<void> {
+    return rm(this.#folder, { recursive: true, force: true });
   }
 }
 
@@ -127,6 +128,6 @@ export async function withProject<T>(
       db.close();
     }
   } finally {
-    project.delete();
+    await project.delete();
   }
 }

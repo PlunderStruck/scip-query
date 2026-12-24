@@ -74,7 +74,7 @@ function impactClosure(
     depth++;
     const next: SymbolMatch[] = [];
     // A member is also reached through every interface or base class member it implements.
-    const queried = frontier.flatMap((symbol) => [symbol, ...dispatchDeclarations(db, symbol)]);
+    const queried = [...frontier, ...[...dispatchDeclarations(db, frontier).values()].flat()];
     for (const uses of symbolReferences(db, queried).values()) {
       for (const { form, owner, file } of uses) {
         if (form === 'import' || form === 'export') continue;
@@ -104,7 +104,13 @@ function impactClosure(
       depth: fileDepth,
     })),
   ].filter((row) => inScope(row.file));
-  rows.sort((a, b) => a.depth - b.depth || a.file.localeCompare(b.file) || a.shortName.localeCompare(b.shortName));
+  rows.sort(
+    (a, b) =>
+      a.depth - b.depth ||
+      a.file.localeCompare(b.file) ||
+      a.shortName.localeCompare(b.shortName) ||
+      a.symbol.localeCompare(b.symbol),
+  );
   const reasons =
     frontier.length > 0
       ? [

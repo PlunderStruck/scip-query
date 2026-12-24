@@ -351,6 +351,6 @@ test('setup prepares a project once, and its stop hook sends an agent back once'
     expect((await runCli(project, ['uninstall', '--project'])).code).toBe(0);
     expect(project.git('status', '--porcelain')).toBe(' M src/low/base.ts\n');
   } finally {
-    project.delete();
+    await project.delete();
   }
 });

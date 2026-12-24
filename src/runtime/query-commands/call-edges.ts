@@ -17,7 +17,7 @@ export const MAYBE =
 export const hasMaybe = (edges: readonly CallEdge[]): boolean =>
   edges.some(({ relationship }) => relationship === 'possible-call');
 
-/** Who uses a symbol, below the file that does, with the source line when the edge has it. */
+/** Who uses a symbol, below the file that does, with the source line when the edge has it, which says how as well. */
 export const callerRows = (edges: readonly (CallEdge & { code?: string })[], limit: number): string[] =>
   fewRows(
     edges,
@@ -26,7 +26,7 @@ export const callerRows = (edges: readonly (CallEdge & { code?: string })[], lim
     ({ file }) => file,
     ({ symbol, file, shortName, site, relationship, code }) =>
       [
-        `${displayLine(site.line)}${symbol === file ? '' : ` ${shortName}`}${MARKS[relationship]}`,
+        `${displayLine(site.line)}${symbol === file ? '' : ` ${shortName}`}${code && relationship === 'use' ? '' : MARKS[relationship]}`,
         ...(code ? [clip(code)] : []),
       ].join('  '),
   );

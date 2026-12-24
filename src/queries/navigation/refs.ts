@@ -1,5 +1,6 @@
 import type { ScipDatabase } from '../../storage/db.js';
 import { looseUses } from '../../storage/loose-names.js';
+import { dispatchDeclarations, dispatchImplementations } from '../../symbols/dispatch-declarations.js';
 import { findFirstSymbolMatch, librarySymbols } from '../../symbols/symbol-lookup.js';
 import { symbolReferences, type NamedSymbol, type SymbolReference } from '../../symbols/symbol-references.js';
 import { isCallableSymbol, isFunctionLikeSymbol, lookupName, nameInFile } from '../../symbols/symbol-parser.js';
@@ -59,6 +60,45 @@ export function possibleRefs(db: ScipDatabase, symbolPattern: string): { relativ
   const symbol = findFirstSymbolMatch(db, symbolPattern)?.symbol;
   const name = symbol && isCallableSymbol(symbol) && nameInFile(symbol).includes('.') && lookupName(symbol);
   return (name ? looseUses(db, name) : []).map(({ file, line }) => ({ relativePath: file, line }));
+}
+
+export interface RelatedMember {
+  symbol: string;
+  shortName: string;
+  file: string;
+  line: number;
+  /** `above`: a base class or interface declares it too, and a use may go through that. `below`: something derived does. */
+  place: 'above' | 'below';
+  /** Lines that use it, which are not among those of the member itself. */
+  uses: number;
+}
+
+/** The same member in the interfaces and classes above and below its own, the most used first. */
+export function relatedMembers(db: ScipDatabase, symbolPattern: string): RelatedMember[] {
+  const match = findFirstSymbolMatch(db, symbolPattern);
+  if (!match) return [];
+  const members = [
+    ...dispatchDeclarations(db, [match])
+      .get(match.symbolId)!
+      .map((member) => ({ member, place: 'above' as const })),
+    ...dispatchImplementations(db, [match])
+      .get(match.symbolId)!
+      .map((member) => ({ member, place: 'below' as const })),
+  ];
+  const uses = symbolReferences(
+    db,
+    members.map(({ member }) => member),
+  );
+  return members
+    .map(({ member, place }) => ({
+      symbol: member.symbol,
+      shortName: nameInFile(member.symbol),
+      file: member.relativePath,
+      line: member.startLine,
+      place,
+      uses: new Set(uses.get(member.symbolId)!.map(({ file, line }) => `${file}:${line}`)).size,
+    }))
+    .sort((left, right) => right.uses - left.uses);
 }
 
 function referenceRows(db: ScipDatabase, target: NamedSymbol): RefResult[] {

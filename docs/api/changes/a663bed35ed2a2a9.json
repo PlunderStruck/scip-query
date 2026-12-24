@@ -1,0 +1,61 @@
+{
+  "acceptedAt": "2026-12-24T14:47:45.091Z",
+  "automaticClassification": "breaking",
+  "baselineDigest": "a663bed35ed2a2a90d84a289e38dc26e647fcb63a75989424f9b46200fa77663",
+  "changes": [
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export RelatedMember.",
+      "target": "./queries:RelatedMember"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "SymbolContext changed from interface SymbolContext { kind: 'symbol'; symbol: string; name: string; file: string; startLine: number; endLine: number; signature: string | null; source: string; callers: Cont... to interface SymbolContext { kind: 'symbol'; symbol: string; name: string; file: string; startLine: number; endLine: number; signature: string | null; source: string; callers: Cont....",
+      "target": "./queries:SymbolContext"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export usersOf.",
+      "target": "./queries/call-graph:usersOf"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "SymbolContext changed from interface SymbolContext { kind: 'symbol'; symbol: string; name: string; file: string; startLine: number; endLine: number; signature: string | null; source: string; callers: Cont... to interface SymbolContext { kind: 'symbol'; symbol: string; name: string; file: string; startLine: number; endLine: number; signature: string | null; source: string; callers: Cont....",
+      "target": "./queries/context:SymbolContext"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export RelatedMember.",
+      "target": "./queries/index:RelatedMember"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "SymbolContext changed from interface SymbolContext { kind: 'symbol'; symbol: string; name: string; file: string; startLine: number; endLine: number; signature: string | null; source: string; callers: Cont... to interface SymbolContext { kind: 'symbol'; symbol: string; name: string; file: string; startLine: number; endLine: number; signature: string | null; source: string; callers: Cont....",
+      "target": "./queries/index:SymbolContext"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export RelatedMember.",
+      "target": "./queries/refs:RelatedMember"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export relatedMembers.",
+      "target": "./queries/refs:relatedMembers"
+    }
+  ],
+  "classification": "compatible-correction",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "24f108f384024a80111a0eabcc014833b92628cda8eb73a077ceaefa9774e2dc",
+  "reason": "refs and context name the same member in base and derived types, and context shows all users of a symbol",
+  "schemaVersion": 1
+}

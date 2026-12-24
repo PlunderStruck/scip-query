@@ -10,6 +10,7 @@ import {
 } from '../platform/indexer-toolchain.js';
 import { inheritedMaxOldSpaceMb, nodeOptionsWithMaxOldSpace } from '../platform/node-options.js';
 import { type PreparedIndexerRun, runPreparedIndexers } from './indexer-runner.js';
+import type { IndexerConfig } from '../domain/types.js';
 import { type ExternalLanguage, getIndexerConfig } from './indexers.js';
 import { tryInstallIndexer } from './install.js';
 
@@ -66,10 +67,7 @@ function prepareRun(
   const language = languages[0]!;
   const config = getIndexerConfig(language);
   const tool = locateIndexer(language, options);
-  if ('failure' in tool) {
-    options.onStatus(`Skipping ${languages.join(', ')}: ${tool.failure}`);
-    return { languages, failure: tool.failure };
-  }
+  if ('failure' in tool) return { languages, failure: tool.failure };
   const { binary: resolvedBinary, trusted } = tool;
   const scipPath = join(options.scratch, `${language}.scip`);
   const { binary, args } = config.indexArgs({
@@ -122,12 +120,7 @@ function locateIndexer(
         `${name} is available only as repository-local code at ${inProject}. ` +
         'Review that exact tool and rerun with --trust-project-tools.',
     };
-  if (!installMissing)
-    return {
-      failure:
-        `${name} not found on PATH. To install the reviewed version, run: scip-query reindex --install-missing` +
-        (config.installUrl ? ` (manual source: ${config.installUrl})` : ''),
-    };
+  if (!installMissing) return { failure: `${name} is not on PATH. ${howToInstall(config)}` };
   onStatus(`${name} not found. Attempting auto-install...`);
   if (isIndexerInstalled(config) || tryInstallIndexer(config, onStatus)) {
     const added = resolveIndexerBinary(config);
@@ -137,3 +130,8 @@ function locateIndexer(
     failure: `${name} could not be auto-installed. ${config.installUrl ? `Install manually from ${config.installUrl}` : `Install ${name} and put it on PATH.`}`,
   };
 }
+
+const howToInstall = ({ installMethods, installUrl }: IndexerConfig): string =>
+  installMethods?.length
+    ? 'Install it with: scip-query reindex --install-missing'
+    : `Install it from ${installUrl ?? 'its project'}`;

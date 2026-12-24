@@ -75,7 +75,7 @@ test('a suppression accepts its finding, and only until one of the files changes
           expect(replaced.code, replaced.err).toBe(0);
           expect((await runCli(project, ['config-validate'])).out).toBe('Config OK.\n');
         } finally {
-          project.delete();
+          await project.delete();
         }
       },
     ),

@@ -18,7 +18,7 @@ const ANONYMOUS_TYPE_MEMBER = /typeLiteral\$\d+:[^/#]+$/;
 /** The symbol of a file or module, which owns nothing in particular. */
 const MODULE = /\/$|__init__:$/;
 
-const DECLARATION_RANGES = createPerDbCache<number, readonly DeclarationRange[]>(4096);
+const DECLARATION_RANGES = createPerDbCache<number, readonly DeclarationRange[]>();
 
 /** Declarations of one document in source order, each linked to the one around it. */
 function declarationRanges(db: ScipDatabase, documentId: number, file: string): readonly DeclarationRange[] {

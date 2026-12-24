@@ -10,7 +10,13 @@ import {
 } from '../../queries/navigation/code.js';
 import { resolveFile } from '../../symbols/target.js';
 import { outline, type OutlineNode } from '../../queries/navigation/outline.js';
-import { possibleRefs, refs, type RefResult } from '../../queries/navigation/refs.js';
+import {
+  possibleRefs,
+  refs,
+  relatedMembers,
+  type RefResult,
+  type RelatedMember,
+} from '../../queries/navigation/refs.js';
 import { classifyFile } from '../../domain/file-kind.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { nothingFits } from '../../symbols/symbol-lookup.js';
@@ -28,6 +34,7 @@ import {
 import { linesFromOne } from '../command-kit/json-output.js';
 import { FILES, fewFiles, fewRows, fileTree, more, type FileEntry } from './file-tree.js';
 import { displayLine, displayPathRange, displayRange } from '../command-kit/render.js';
+import { possibleRows, relatedRows } from './related-uses.js';
 import { failIfUnknown, nothingAbout, symbolNotice, withSymbolResolutionJson } from './symbol-resolution.js';
 
 /** Declarations of a file printed before `--full`. */
@@ -91,6 +98,7 @@ function trimSignature(signature: string): string {
 interface References {
   all: RefResult[];
   possible: ReturnType<typeof possibleRefs>;
+  related: RelatedMember[];
 }
 
 /** Uses printed before `--full`. */
@@ -106,14 +114,18 @@ const refsCommandDescriptor = queryCommand<References>(
     examples: ['scip-query refs parseConfig', 'scip-query refs src/config.ts:42', 'scip-query refs react/useEffect'],
   },
   {
-    query: ({ db, args }) => ({ all: refs(db, stringArg(args, 0)), possible: possibleRefs(db, stringArg(args, 0)) }),
-    toJson: ({ all, possible }, { db, args }) => ({
+    query: ({ db, args }) => {
+      const asked = stringArg(args, 0);
+      return { all: refs(db, asked), possible: possibleRefs(db, asked), related: relatedMembers(db, asked) };
+    },
+    toJson: ({ all, possible, related }, { db, args }) => ({
       ...withSymbolResolutionJson(db, stringArg(args, 0), all, 'references'),
       possible: linesFromOne(possible),
+      related: linesFromOne(related),
     }),
-    text: ({ all, possible }, { db, args, opts }) => {
+    text: ({ all, possible, related }, { db, args, opts }) => {
       const asked = stringArg(args, 0);
-      if (all.length + possible.length === 0) return [nothingAbout(db, asked, 'No references found.')];
+      if (all.length + possible.length + related.length === 0) return [nothingAbout(db, asked, 'No references found.')];
       const limit = rowLimit(opts, USES);
       const ordered = [...all].sort((left, right) => Number(isTest(left)) - Number(isTest(right)));
       const shown = ordered.slice(0, limit);
@@ -128,6 +140,7 @@ const refsCommandDescriptor = queryCommand<References>(
         ...more(all.length - shown.length, 'line'),
         ...(others.length > 0 ? ['Other files that use it:', ...fewFiles(others)] : []),
         ...possibleRows(possible, limit === Infinity),
+        ...relatedRows(related, limit === Infinity),
       ];
     },
     after: ({ all }, { db, args }) => {
@@ -155,22 +168,6 @@ const linesByUse = (uses: readonly RefResult[]): string =>
   [...groupBy(uses, ({ evidence, use }) => (evidence === 'indexed-definition' ? 'definition' : (use ?? 'reference')))]
     .map(([use, own]) => `${use} ${own.map(({ line }) => displayLine(line)).join(', ')}`)
     .join('; ');
-
-/** More than this many lines with the same name say little about one method. */
-const MOST_POSSIBLE = 20;
-
-function possibleRows(possible: References['possible'], full: boolean): string[] {
-  if (possible.length === 0) return [];
-  const what = `${count(possible.length, 'more line')} ${possible.length === 1 ? 'uses' : 'use'} the name on a value whose type is not known`;
-  if (possible.length > MOST_POSSIBLE && !full) return [`${what} (--full)`];
-  const files = groupBy(possible, ({ relativePath }) => relativePath);
-  return [
-    `${what}, so it may be this one:`,
-    ...fileTree(
-      [...files].map(([file, lines]) => ({ file, text: lines.map(({ line }) => displayLine(line)).join(', ') })),
-    ),
-  ];
-}
 
 /** Lines of source printed before `--full`. */
 const LINES = 400;

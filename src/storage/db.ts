@@ -22,6 +22,11 @@ const READER_PRAGMAS = [
   'mmap_size = 268435456',
 ] as const;
 
+/** Values in groups small enough for the parameters of one statement. */
+export function* batches<T>(values: readonly T[], size = 750): Generator<readonly T[]> {
+  for (let start = 0; start < values.length; start += size) yield values.slice(start, start + size);
+}
+
 /**
  * Thin wrapper around better-sqlite3 with a pre-configured connection
  * and helper methods for the index schema, which is the same for every
@@ -37,11 +42,6 @@ const READER_PRAGMAS = [
  *   mentions              — references & definitions (chunk_id, symbol_id, role)
  *   chunks                — code segments (document_id, chunk_index, start/end line, occurrences)
  */
-/** Values in groups small enough for the parameters of one statement. */
-export function* batches<T>(values: readonly T[], size = 750): Generator<readonly T[]> {
-  for (let start = 0; start < values.length; start += size) yield values.slice(start, start + size);
-}
-
 export class ScipDatabase {
   readonly config: ScipQueryConfig;
   readonly generation: IndexSnapshot;

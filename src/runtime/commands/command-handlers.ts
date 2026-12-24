@@ -95,6 +95,10 @@ export async function handleStatus(rawOpts: unknown): Promise<void> {
   console.log(`Project:  ${projectRoot}`);
   console.log(`Index:    ${dbPath}`);
   renderFreshness(freshness);
+  if (freshness.incomplete?.length)
+    console.log(
+      `Missing:  ${freshness.incomplete.map(({ language }) => language).join(', ')} (scip-query doctor says why)`,
+    );
   for (const { language, files, of } of leftOut)
     console.log(
       `Left out: ${language}: ${files.length} of ${count(of, 'file')}, such as ${files[0]}. ` +
@@ -140,7 +144,7 @@ function leftOutFiles(db: ScipDatabase, { incomplete = [] }: IndexFreshness): St
   });
 }
 
-function renderFreshness({ state, reason, remedy, lastRefresh, incomplete = [] }: IndexFreshness): void {
+function renderFreshness({ state, reason, remedy, lastRefresh }: IndexFreshness): void {
   console.log(`State:    ${state}. ${reason}${remedy ? ` ${remedy}` : ''}`);
   if (lastRefresh) {
     const { trigger, startedAt, durationMs, indexedFiles, removedFiles } = lastRefresh;
@@ -150,7 +154,6 @@ function renderFreshness({ state, reason, remedy, lastRefresh, incomplete = [] }
         `(${count(indexedFiles, 'file')} indexed${removed}, ${(durationMs / 1000).toFixed(1)}s)`,
     );
   }
-  for (const { language, reason: failure } of incomplete) console.log(`Missing:  ${language}: ${failure}`);
 }
 
 export async function handleDoctor(rawOpts: unknown): Promise<void> {
@@ -170,6 +173,10 @@ export async function handleDoctor(rawOpts: unknown): Promise<void> {
     for (const { level, path, message } of configDiagnostics) console.log(`${level.toUpperCase()} ${path}: ${message}`);
     renderReadiness(readiness);
     renderFreshness(freshness);
+    // What has no indexer is said above.
+    const runnable = new Set(readiness.indexers.filter((one) => one.runnable).map(({ language }) => language));
+    for (const { language, reason } of freshness.incomplete ?? [])
+      if (runnable.has(language)) console.log(`Missing:  ${language}: ${reason}`);
   }
   process.exitCode = ok ? 0 : 1;
 }

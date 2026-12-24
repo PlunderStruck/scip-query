@@ -14,7 +14,7 @@ export { createBaseContentReader, readBaseContents } from '../analysis/base-cont
 export { diffImpact, diffImpactPlan } from './impact/diff-impact.js';
 export { codeBatch } from './navigation/code.js';
 
-export type { RefResult } from './navigation/refs.js';
+export type { RefResult, RelatedMember } from './navigation/refs.js';
 export type { DepResult } from './navigation/deps.js';
 export type { SystemLink, SystemMap, SystemPart } from './navigation/system.js';
 export type { UnusedCode, UnusedDeclaration, UnusedFile, UnusedReport } from './cleanup/unused.js';

@@ -1,4 +1,5 @@
 import type { ScipDatabase } from '../../storage/db.js';
+import type { SymbolMatch } from '../../domain/types.js';
 import { classifyFile } from '../../domain/file-kind.js';
 import { findFirstSymbolMatch } from '../../symbols/symbol-lookup.js';
 import { calleeRows, callerRows, type CallerRow } from '../../symbols/calls.js';
@@ -13,7 +14,7 @@ export interface CallEdge {
   file: string;
   /**
    * `possible-call`: the call names a member of an interface or a base class, so another implementation may run.
-   * `use`: passes the function on without calling it here.
+   * `use`: names it or passes it on without calling it here.
    */
   relationship: 'call' | 'possible-call' | 'use';
   /** Where the first call or use stands, line zero-based. */
@@ -41,9 +42,7 @@ export function callGraph(db: ScipDatabase, symbolPattern: string): CallGraphRes
   // value that can be passed along and called later. For a type it is only an
   // annotation, which belongs in refs.
   const passable = /(?:\(\+?\d*\))?\.$/.test(target.symbol);
-  const callers = callerRows(db, [target])
-    .get(target.symbolId)!
-    .filter((caller) => caller.invokes || passable);
+  const callers = usersOf(db, target).filter(({ relationship }) => passable || relationship !== 'use');
   const callees = calleeRows(db, [target])
     .get(target.symbolId)!
     .sort((left, right) => Number(right.certain) - Number(left.certain));
@@ -54,7 +53,7 @@ export function callGraph(db: ScipDatabase, symbolPattern: string): CallGraphRes
     file: target.relativePath,
     startLine: target.startLine,
     endLine: target.endLine,
-    callers: callers.map(callerEdge).sort((left, right) => Number(isTest(left)) - Number(isTest(right))),
+    callers,
     callees: distinct(
       callees.map(({ symbol, file, line, certain }) => ({
         symbol,
@@ -66,6 +65,13 @@ export function callGraph(db: ScipDatabase, symbolPattern: string): CallGraphRes
     ),
   };
 }
+
+/** Every declaration that names a symbol, other than to import or re-export it, and files that do so at module level. */
+export const usersOf = (db: ScipDatabase, target: SymbolMatch): CallEdge[] =>
+  callerRows(db, [target])
+    .get(target.symbolId)!
+    .map(callerEdge)
+    .sort((left, right) => Number(isTest(left)) - Number(isTest(right)));
 
 const callerEdge = ({ symbol, file, line, certain, invokes }: CallerRow): CallEdge => ({
   symbol,

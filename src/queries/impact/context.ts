@@ -2,8 +2,9 @@ import type { ScipDatabase } from '../../storage/db.js';
 import { fileHistory, type FileHistory } from '../../analysis/git-history.js';
 import { changesWithEverything } from '../cleanup/co-change.js';
 import { affected, type AffectedResult } from '../graph/affected.js';
-import { callGraph, type CallEdge } from '../navigation/call-graph.js';
+import { callGraph, usersOf, type CallEdge } from '../navigation/call-graph.js';
 import { deps, rdeps } from '../navigation/deps.js';
+import { possibleRefs, refs, relatedMembers, type RelatedMember } from '../navigation/refs.js';
 import { fileDependencyPaths } from '../../symbols/file-dep-graph.js';
 import { resolveTarget } from '../../symbols/target.js';
 import { getSourceLines } from '../../source/source-text.js';
@@ -45,8 +46,15 @@ export interface SymbolContext {
   endLine: number;
   signature: string | null;
   source: string;
+  /** Who uses it: `use` is a caller that names it without calling it, as all do that use a type or a constant. */
   callers: ContextEdge[];
   callees: ContextEdge[];
+  /** Files that import or re-export it and are not among the callers. */
+  handedOnBy: string[];
+  /** Lines that use the name on a value whose type is not known. */
+  possible: { relativePath: string; line: number }[];
+  /** The same member in the interfaces and classes above and below its own. */
+  related: RelatedMember[];
   /** Code reached through the direct callers, by number of steps. */
   indirect: AffectedResult[];
   history: FileHistory | null;
@@ -92,8 +100,10 @@ export function repositoryContext(
 
 function symbolContext(db: ScipDatabase, match: SymbolMatch, opts: ContextOptions): SymbolContext {
   const graph = callGraph(db, match.symbol);
-  const callers = (graph?.callers ?? []).map((edge) => withCode(db, edge));
+  const callers = usersOf(db, match).map((edge) => withCode(db, edge));
   const direct = new Set(callers.map(({ symbol }) => symbol));
+  const users = new Set(callers.map(({ file }) => file));
+  const naming = refs(db, match.symbol).filter(({ use }) => use === 'import' || use === 'export');
   return {
     kind: 'symbol',
     symbol: match.symbol,
@@ -110,6 +120,9 @@ function symbolContext(db: ScipDatabase, match: SymbolMatch, opts: ContextOption
       .join('\n'),
     callers,
     callees: (graph?.callees ?? []).map((edge) => withCode(db, edge)),
+    handedOnBy: [...new Set(naming.map(({ relativePath }) => relativePath))].filter((file) => !users.has(file)),
+    possible: possibleRefs(db, match.symbol),
+    related: relatedMembers(db, match.symbol),
     indirect: affected(db, match.symbol, { maxDepth: opts.impactDepth ?? 3, scope: opts.scope }).rows.filter(
       ({ symbol, depth }) => depth > 1 && !direct.has(symbol),
     ),

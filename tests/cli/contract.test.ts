@@ -107,7 +107,7 @@ test('whatever is typed, a command answers or says what is wrong, and leaves the
           for (const answer of answers) if (answer.status === 'rejected') throw answer.reason;
           expect(fingerprint(project.root)).toEqual(before);
         } finally {
-          project.delete();
+          await project.delete();
         }
       },
     ),
@@ -145,7 +145,7 @@ test('every command explains itself', async () => {
       expect(outcome.err).toContain('error:');
     }
   } finally {
-    project.delete();
+    await project.delete();
   }
 });
 
@@ -169,6 +169,6 @@ test('JSON written to a file is the JSON that would be printed', async () => {
     const refused = await runCli(project, ['--json-output', join(project.home, 'x.json'), 'init']);
     expect(refused).toMatchObject({ code: 1, err: 'error: init has no JSON output.\n' });
   } finally {
-    project.delete();
+    await project.delete();
   }
 });
