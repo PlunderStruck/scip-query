@@ -1,53 +1,51 @@
-import type { SupportedLanguage } from '../domain/types.js';
-import type { RefreshTrigger } from '../domain/maintenance-types.js';
-import { reindex, type ReindexResult } from '../reindex/index.js';
-import type { resolveIndexStoragePaths } from '../platform/cache-layout.js';
-import type { ProjectConfig } from '../domain/types.js';
+import { join } from 'node:path';
+import type { ProjectConfig, RefreshTrigger } from '../domain/types.js';
+import { resolveCacheDirPath } from '../platform/cache-layout.js';
+import { listGitWorktrees } from '../platform/git-worktree.js';
+import type { ReindexOptions, ReindexResult } from '../reindex/index.js';
+import type { IndexSelection } from '../reindex/index-backlog.js';
 
-export interface ConfiguredProjectReindexOptions {
-  languages?: SupportedLanguage[];
-  force?: boolean;
-  allowPartial?: boolean;
-  allowExpensiveRebuild?: boolean;
-  skipAutoInstall?: boolean;
-  installMissing?: boolean;
-  trustProjectTools?: boolean;
-  indexerConcurrency?: number;
-  trigger: RefreshTrigger;
-  onStatus?: (message: string) => void;
+/** What the project's configuration says to index. */
+export function configuredIndexSelection(config: ProjectConfig): IndexSelection {
+  return {
+    languages: config.languages,
+    clojureConfigPath: config.indexer?.clojure?.configPath,
+  };
 }
 
-/**
- * Run the one repository-configured index build used by both the explicit
- * reindex command and evidence-command freshness fallback.
- */
-export function reindexConfiguredProject(
+/** Bring the configured index up to date. */
+export async function reindexConfiguredProject(
   projectRoot: string,
   config: ProjectConfig,
-  paths: ReturnType<typeof resolveIndexStoragePaths>,
-  options: ConfiguredProjectReindexOptions,
+  { dbPath }: { dbPath: string },
+  {
+    languages,
+    indexerConcurrency,
+    ...options
+  }: Omit<ReindexOptions, 'projectRoot' | 'outputDb' | 'trigger'> & {
+    trigger: RefreshTrigger;
+  },
 ): Promise<ReindexResult> {
+  // Only loaded when there is something to index.
+  const { reindex } = await import('../reindex/index.js');
+  const configured = configuredIndexSelection(config);
   return reindex({
+    ...configured,
+    ...options,
     projectRoot,
-    languages: options.languages?.length ? options.languages : config.languages,
-    outputScip: paths.indexPath,
-    outputDb: paths.dbPath,
-    pnpmWorkspaces: config.indexer?.typescript?.pnpmWorkspaces,
-    typescriptProjectMode: config.indexer?.typescript?.projectMode,
-    typescriptProjects: config.indexer?.typescript?.projects,
-    maxHeapMb: config.indexer?.typescript?.maxHeapMb,
-    clojureConfigPath: config.indexer?.clojure?.configPath,
-    skipIfUnchanged: options.force !== true,
-    allowPartial: options.allowPartial === true,
-    // A forced reindex is an explicit request to rebuild everything, so it
-    // carries the whole-project rebuild permission with it; rebuild cost is
-    // bounded by compiler sharding rather than gated behind a second flag.
-    allowExpensiveRebuild: options.allowExpensiveRebuild === true || options.force === true,
-    skipAutoInstall: options.skipAutoInstall === true,
-    installMissing: options.installMissing === true,
-    trustProjectTools: options.trustProjectTools === true,
-    indexerConcurrency: options.indexerConcurrency ?? config.indexerConcurrency,
-    trigger: options.trigger,
-    ...(options.onStatus ? { onStatus: options.onStatus } : {}),
+    outputDb: dbPath,
+    languages: languages?.length ? languages : configured.languages,
+    indexerConcurrency: indexerConcurrency ?? config.indexerConcurrency,
+    seeds: () => siblingIndexes(projectRoot, config),
   });
+}
+
+/** Where the other worktrees of this repository keep their indexes. */
+function siblingIndexes(projectRoot: string, config: ProjectConfig): string[] {
+  const own = resolveCacheDirPath(projectRoot, config);
+  return listGitWorktrees(projectRoot)
+    .filter(({ bare, prunable }) => !bare && !prunable)
+    .map(({ path }) => resolveCacheDirPath(path, config))
+    .filter((folder) => folder !== own)
+    .map((folder) => join(folder, 'index.db'));
 }

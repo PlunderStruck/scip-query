@@ -12,10 +12,11 @@ export const PROCESS_TIMEOUT_MS = {
   git: 30_000,
   analysis: 180_000,
   install: 300_000,
-  indexer: 600_000,
+  // One compiler worker covers half of a large repository; 10 minutes cut off 17,000 files.
+  indexer: 3_600_000,
 } as const;
 
-export interface BoundedProcessOptions {
+interface BoundedProcessOptions {
   command: string;
   args?: readonly string[];
   label: string;
@@ -44,7 +45,7 @@ export interface BoundedProcessResult {
   stderrTruncated: boolean;
 }
 
-export type BoundedProcessFailureKind = 'spawn' | 'timeout' | 'aborted' | 'stdout-limit' | 'stderr-limit';
+type BoundedProcessFailureKind = 'spawn' | 'timeout' | 'aborted' | 'stdout-limit' | 'stderr-limit';
 
 export class BoundedProcessError extends Error {
   readonly timedOut: boolean;

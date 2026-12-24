@@ -15,7 +15,7 @@ import {
   type ArchitectureReport,
 } from './architecture.js';
 
-export interface ArchitectureBaselineEvaluation {
+interface ArchitectureBaselineEvaluation {
   comparison: BaselineComparison;
   report: ArchitectureReport;
 }
@@ -27,7 +27,7 @@ export function checkArchitectureBaseline(
   return evaluateArchitectureBaseline(db, opts).comparison;
 }
 
-export function evaluateArchitectureBaseline(
+function evaluateArchitectureBaseline(
   db: ScipDatabase,
   opts: { path?: string; scope?: string } = {},
 ): ArchitectureBaselineEvaluation {

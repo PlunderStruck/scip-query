@@ -1,30 +1,51 @@
-import { changeSurfaceSymbolRow } from './change-surface-render.js';
 import * as queries from '../../queries/index.js';
+import { nameInFile } from '../../domain/scip-symbol.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
 import {
-  analysisAgentContract,
+  agentContract,
   doc,
   fixedClaimFamily,
   mixedClaimContract,
   option,
   parseInteger,
-  parseNumber,
   withJsonOption,
 } from '../command-kit/command-spec-builders.js';
 import {
-  budgetedDbCommand,
   booleanOptionValue,
   dbCommand,
-  definedLimitOption,
   definedNumberOption,
   numberOptionValue,
+  optionalStringArg,
   printJsonEnvelope,
+  reportCommand,
   stringArg,
   stringOptionValue,
 } from '../command-kit/command-execution.js';
-import { renderHeuristicNotice } from '../cli-support.js';
-import { render } from '../render.js';
+import { sectionedQueryCommand } from '../command-kit/query-command-builders.js';
+import { render, type ReportSection } from '../render.js';
 import { symbolResolutionBefore, symbolResolutionEmptyMessage, withSymbolResolutionJson } from './symbol-resolution.js';
+
+/** Files shown per depth before the listing is cut; `--full` and JSON output keep every row. */
+const AFFECTED_FILES_PER_DEPTH = 40;
+
+function printImpactByDepth(rows: ReturnType<typeof queries.affected>['rows'], full: boolean): void {
+  const depths = new Map<number, Map<string, string[]>>();
+  for (const row of rows) {
+    const files = depths.get(row.depth) ?? new Map<string, string[]>();
+    depths.set(row.depth, files);
+    files.set(row.file, [
+      ...(files.get(row.file) ?? []),
+      row.symbol === row.file ? row.shortName : nameInFile(row.symbol),
+    ]);
+  }
+  for (const [depth, files] of depths) {
+    console.log(`\n  ── Depth ${depth} ──`);
+    const listed = [...files].slice(0, full ? undefined : AFFECTED_FILES_PER_DEPTH);
+    for (const [file, names] of listed) console.log(`  ${file}  ${names.join(', ')}`);
+    const omitted = files.size - listed.length;
+    if (omitted > 0) console.log(`  … ${omitted} more file(s) at this depth; use --scope, --full or --json.`);
+  }
+}
 
 const handleAffected = dbCommand(({ db, args, opts }) => {
   const query = stringArg(args, 0);
@@ -35,7 +56,7 @@ const handleAffected = dbCommand(({ db, args, opts }) => {
       '--full cannot be combined with --max-depth. Use --full for complete traversal or --max-depth N for a bounded traversal.',
     );
   }
-  const result = queries.possibleImpactClosure(db, query, {
+  const result = queries.affected(db, query, {
     maxDepth: full ? Number.MAX_SAFE_INTEGER : maxDepth,
     scope: stringOptionValue(opts, 'scope'),
   });
@@ -57,142 +78,75 @@ const handleAffected = dbCommand(({ db, args, opts }) => {
     );
   }
   symbolResolutionBefore(db, query);
-  let prevDepth = -1;
-  for (const r of results) {
-    if (r.depth !== prevDepth) {
-      console.log(`\n  ── Depth ${r.depth} ──`);
-      prevDepth = r.depth;
-    }
-    console.log(`  ${r.file}  ${r.shortName}`);
-  }
+  printImpactByDepth(results, full);
   console.log(
     `\n${results.length} possible-impact symbol(s) across ${new Set(results.map((r) => r.file)).size} files; reachability does not prove breakage.`,
   );
   console.log(`  coverage: ${result.coverage.status} — ${result.coverage.reasons.join(' ')}`);
 });
 
-const handleCoChange = budgetedDbCommand('co-change', ({ db, args, opts, budget }) => {
-  const file = args[0] === undefined ? undefined : stringArg(args, 0);
-  const full = booleanOptionValue(opts, 'full');
-  const result = queries.coChange(db, file, {
-    minTogether: definedNumberOption(opts, 'minTogether', 4),
-    limit: definedLimitOption(opts, 'limit', 30),
-    includeLinked: opts['all'] === true,
-    scanLimit: budget.scanLimit,
-    historyMode: full ? 'full' : 'bounded',
-  });
-  if (booleanOptionValue(opts, 'json')) {
-    printJsonEnvelope('co-change', args, opts, result, { analysisBudget: budget.analysisBudget });
-    return;
-  }
-  if (!result.available) return render.empty('No git history available (not a repository, or git missing).');
-  if (result.findings.length === 0) {
-    return render.empty(
-      file
-        ? `No co-change partners found for ${file} in ${result.commitsAnalyzed} commits.`
-        : `No hidden coupling found in ${result.commitsAnalyzed} commits.`,
-    );
-  }
-  renderHeuristicNotice('co-change candidates');
-  console.log(
-    file
-      ? `Co-change partners (${result.commitsAnalyzed} commits analyzed):\n`
-      : `Hidden coupling — pairs that co-change with no dependency edge (${result.commitsAnalyzed} commits analyzed):\n`,
-  );
-  renderCoChangeModeNote(file, result.findings);
-  for (const finding of result.findings) {
-    renderCoChangeFinding(finding);
-  }
-  console.log(`\n${result.findings.length} pair(s). Co-editing one side without the other is how drift starts.`);
+const handleDiffImpact = reportCommand({
+  commandName: 'diff-impact',
+  query: ({ db, opts }) => queries.diffImpact(db, { base: stringOptionValue(opts, 'base') }),
+  render: renderDiffImpact,
 });
 
-function formatUnixDate(timestampSeconds: number): string {
-  if (timestampSeconds <= 0) return 'unknown';
-  return new Date(timestampSeconds * 1000).toISOString().slice(0, 10);
-}
-
-function formatCoChangeSubjectContext(context: {
-  subjectLabels: readonly string[];
-  issueRefs: readonly string[];
-  sampleSubjects: readonly string[];
-  externalIssueLabelStatus: string;
-}): string {
-  const labels = context.subjectLabels.length > 0 ? context.subjectLabels.slice(0, 5).join(', ') : 'none inferred';
-  const refs = context.issueRefs.length > 0 ? context.issueRefs.slice(0, 5).join(', ') : 'none';
-  const samples =
-    context.sampleSubjects.length > 0
-      ? context.sampleSubjects
-          .slice(0, 3)
-          .map((subject) => `"${subject}"`)
-          .join('; ')
-      : 'none';
-  return `labels ${labels}; refs ${refs}; samples ${samples}; external issue/PR labels ${context.externalIssueLabelStatus}`;
-}
-
-const handleChangeSurface = budgetedDbCommand('change-surface', ({ db, args, opts, budget }) => {
-  const result = queries.changeSurface(db, stringArg(args, 0), { semantic: budget.semantic });
-  if (booleanOptionValue(opts, 'json')) {
-    printJsonEnvelope('change-surface', args, opts, result, { analysisBudget: budget.analysisBudget });
-    return;
-  }
-  if (!result) return render.empty('File not found in index.');
-  console.log(`File: ${result.file}`);
-  console.log(`External consumers: ${result.totalExternalConsumers}`);
-  if (result.fileRisk && result.fileRisk.reasons.length > 0) {
+function renderDiffImpact({
+  changedSymbols,
+  affectedConsumers,
+  outsideSymbols,
+  summary,
+}: ReturnType<typeof queries.diffImpact>): void {
+  console.log(`Changed files: ${summary.totalChangedFiles}`);
+  console.log(`Changed symbols: ${summary.totalChangedSymbols}`);
+  console.log(`Affected consumer files: ${summary.totalAffectedFiles}`);
+  if (summary.note) console.log(`Note: ${summary.note}`);
+  const partly = [...new Set(outsideSymbols.map(({ file }) => file))];
+  if (partly.length > 0)
     console.log(
-      `File risk factors (${result.fileRisk.coverage} metadata): ${result.fileRisk.reasons
-        .map((reason) => `${reason.kind}: ${reason.detail}`)
-        .join('; ')}`,
+      `Changed lines that belong to no symbol, such as imports and top-level statements, in ${partly.length} file(s): ` +
+        `${partly.slice(0, 5).join(', ')}${partly.length > 5 ? `, … ${partly.length - 5} more` : ''}`,
     );
+  if (changedSymbols.length) {
+    console.log('\nChanged symbols:');
+    render.list(changedSymbols, ({ file, shortName, fanIn }) => `  ${file}  ${shortName}  (used by ${fanIn} file(s))`);
   }
-  console.log('');
-  render.list(result.symbols, changeSurfaceSymbolRow);
-});
-
-const handleIncompleteMigration = budgetedDbCommand('incomplete-migration', ({ db, args, opts, budget }) => {
-  const result = queries.incompleteMigration(db, {
-    base: stringOptionValue(opts, 'base'),
-    minContainment: definedNumberOption(opts, 'minContainment', 0.7),
-    maxHelpers: numberOptionValue(opts, 'maxHelpers'),
-    limit: definedLimitOption(opts, 'limit', 20),
-    scanLimit: budget.scanLimit,
-    semantic: budget.semantic,
-  });
-  if (booleanOptionValue(opts, 'json')) {
-    printJsonEnvelope('incomplete-migration', args, opts, result, { analysisBudget: budget.analysisBudget });
-    if (!result.available || result.findings.length > 0) process.exitCode = 1;
-    return;
+  if (affectedConsumers.length) {
+    console.log('\nAffected consumer files:');
+    render.list(affectedConsumers, ({ file, symbols }) => `  ${file}  ${symbols.join(', ')}`);
   }
-  if (!result.available) {
-    console.error(`error: ${result.note ?? 'Required Git history is unavailable.'}`);
-    process.exitCode = 1;
-    return;
-  }
-  if (result.changedFiles.length === 0) return render.empty(`No changes vs ${result.base}.`);
-  console.log(
-    `Incomplete migrations vs ${result.base}: ${result.changedFiles.length} changed file(s), ${result.helpersChecked} new helper(s) scored.`,
-  );
-  if (result.note) console.log(`  note: ${result.note}`);
-  for (const skip of result.skipped) {
-    console.log(`  skipped ${skip.helperShortName} (${skip.helperFile}): ${skip.reason}`);
-  }
-  if (result.findings.length === 0) {
-    console.log('\nNo incomplete migrations detected.');
-    return;
-  }
-  renderHeuristicNotice('incomplete migration candidates');
-  renderIncompleteMigrationFindings(result.findings);
-  console.log(
-    `\n${result.findings.length} helper(s) with un-migrated sites. Finish the extraction or confirm the sites differ on purpose.`,
-  );
-});
+}
 
 export const impactQueryCommandDescriptors: CommandDescriptor[] = [
+  {
+    id: 'diff-impact',
+    command: 'diff-impact',
+    agent: agentContract(
+      'Which symbols changed in this diff and which downstream consumers are affected?',
+      'changed symbols, downstream consumer identities, and impact paths',
+      [],
+      'bounded',
+      'diff',
+    ),
+    description: 'Map changed symbols and downstream consumers from the current git diff',
+    options: withJsonOption([option('--base <ref>', 'Git ref to diff against (default: HEAD)')]),
+    claims: mixedClaimContract(
+      ['index-generation', 'live-workspace'],
+      [
+        fixedClaimFamily('changed-files', 'changedFiles[]', 'repository-source'),
+        fixedClaimFamily('changed-symbols', 'changedSymbols[]', 'compiler-graph'),
+        fixedClaimFamily('downstream-consumers', 'affectedConsumers[]', 'compiler-graph'),
+      ],
+    ),
+    renderShape: 'custom',
+    docs: doc('Impact'),
+    handler: handleDiffImpact,
+  },
   {
     id: 'affected',
     command: 'affected <symbol>',
     description: 'Conservative reverse caller/reference closure of symbols that may be impacted by a change',
-    agent: analysisAgentContract(
+    agent: agentContract(
       'Which downstream symbols are statically reachable as possible change impacts?',
       'possible-impact symbol identities, files, and traversal depths; not predicted failures',
       ['symbol'],
@@ -207,125 +161,61 @@ export const impactQueryCommandDescriptors: CommandDescriptor[] = [
     docs: doc('Impact'),
     handler: handleAffected,
   },
-  {
-    id: 'change-surface',
-    command: 'change-surface <file>',
-    description: 'Pre-change briefing: consumers, published API, operational roots, and explained change risk',
-    agent: analysisAgentContract(
-      'What public surface and consumers make this file risky to change?',
-      'defined symbols, external consumer counts, and risk levels',
-      ['file'],
-      'bounded',
-    ),
-    options: withJsonOption([option('--full', 'Run unbounded semantic analysis on large indexes')]),
-    budget: 'semantic',
-    renderShape: 'list',
-    docs: doc('Impact'),
-    handler: handleChangeSurface,
-  },
-  {
-    id: 'incomplete-migration',
-    command: 'incomplete-migration',
-    description:
-      'Partially-completed extraction candidates: new helpers in the diff wired into some sites while similar un-migrated sites remain',
-    agent: analysisAgentContract(
-      'Did this diff leave a helper extraction only partly migrated?',
-      'new helpers and similar unmigrated call sites',
-      [],
-      'bounded',
-      'diff',
-    ),
-    options: withJsonOption([
-      option('--base <ref>', 'Git ref to diff against (default: HEAD)'),
-      option('--min-containment <n>', 'Minimum share of helper callees a site must contain (0-1)', parseNumber, 0.7),
-      option('--max-helpers <n>', 'Maximum new helpers to score (default: all)', parseInteger),
-      option('-n, --limit <n>', 'Maximum findings to report', parseInteger, 20),
-      option('--full', 'Run unbounded git-history analysis on large indexes'),
-    ]),
-    heuristic: { label: 'incomplete migration candidates' },
-    renderShape: 'custom',
-    docs: doc('Impact', ['scip-query incomplete-migration', 'scip-query incomplete-migration --base origin/main']),
-    handler: handleIncompleteMigration,
-  },
-  {
+  sectionedQueryCommand({
     id: 'co-change',
     command: 'co-change [file]',
-    description: 'Files that change together in git history without a dependency edge — hidden coupling candidates',
-    agent: analysisAgentContract(
-      'Which files repeatedly change together without a declared dependency?',
-      'file pairs, co-change counts, confidence, and history context',
+    description: 'Files that commits keep changing together although nothing in the code connects them',
+    agent: agentContract(
+      'Which files must be changed together although neither depends on the other?',
+      'file pairs with the number of shared commits, the changes to each file, and the last shared commit',
       ['file'],
       'bounded',
       'repository',
     ),
-    options: withJsonOption([
-      option('--min-together <n>', 'Minimum commits where both files changed', parseInteger, 4),
+    options: [
+      option(
+        '--min-together <n>',
+        'Commits that must have changed both files (default: 4, for one file 2)',
+        parseInteger,
+      ),
       option('-n, --limit <n>', 'Maximum pairs to report', parseInteger, 30),
-      option('--all', 'Include pairs that already have a dependency edge'),
-      option('--full', 'Run unbounded analysis on large indexes'),
-    ]),
-    heuristic: { label: 'co-change candidates' },
+      option('--all', 'Include pairs that a dependency already connects'),
+    ],
     claims: mixedClaimContract(
       ['index-generation', 'live-workspace'],
       [
-        fixedClaimFamily('historical-pairs', 'findings[]', 'change-history'),
-        fixedClaimFamily('structural-link-classification', 'findings[].structurallyLinked', 'compiler-graph'),
+        fixedClaimFamily('historical-pairs', 'pairs[]', 'change-history'),
+        fixedClaimFamily('known-links', 'pairs[].link', 'compiler-graph'),
       ],
     ),
-    renderShape: 'custom',
     docs: doc('Impact', ['scip-query co-change', 'scip-query co-change src/runtime/config.ts']),
-    handler: handleCoChange,
-  },
+    query: ({ db, args, opts }) =>
+      queries.coChange(db, optionalStringArg(args, 0), {
+        minTogether: numberOptionValue(opts, 'minTogether'),
+        limit: definedNumberOption(opts, 'limit', 30),
+        includeLinked: booleanOptionValue(opts, 'all'),
+      }),
+    sections: coChangeSections,
+  }),
 ];
 
-function renderCoChangeFinding(finding: ReturnType<typeof queries.coChange>['findings'][number]): void {
-  const linked = finding.structurallyLinked ? '  [dep edge]' : '';
-  const partnerClass = `  [${finding.partnerClass}]`;
-  const historyContext = `  [${finding.commitScope}/${finding.recency}]`;
-  console.log(
-    `  ${finding.together}x (${Math.round(finding.confidence * 100)}%)  ${finding.fileA}  <->  ${finding.fileB}${partnerClass}${historyContext}${linked}`,
-  );
-  console.log(
-    `    history: ${finding.focusedTogether} focused, ${finding.broadTogether} broad-sweep (${Math.round(
-      finding.broadCommitRatio * 100,
-    )}% broad), ${finding.recentTogether} recent; last ${formatUnixDate(finding.lastTogetherAt)}`,
-  );
-  console.log(`    subjects: ${formatCoChangeSubjectContext(finding.subjectContext)}`);
-  if (finding.declaredCouplingSuggestion) {
-    console.log(
-      `    declare coupling: ${finding.declaredCouplingSuggestion.name} (${finding.declaredCouplingSuggestion.reason})`,
-    );
-  }
-}
+const LINK_NAMES = { dependency: '  [one depends on the other]', declared: '  [declared]' };
 
-function renderIncompleteMigrationFindings(findings: ReturnType<typeof queries.incompleteMigration>['findings']): void {
-  for (const finding of findings) {
-    console.log(`\n  ${finding.helperShortName}  (${finding.helperFile})`);
-    console.log(
-      `    helper shape: ${finding.helperShape} (${finding.specificHelperCalleeCount}/${finding.helperCalleeCount} specific callees)`,
-    );
-    console.log(`    wired into: ${finding.migratedFiles.join(', ')}`);
-    for (const leftover of finding.leftovers) {
-      console.log(
-        `    un-migrated: ${Math.round(leftover.containment * 100)}% helper / ${Math.round(
-          leftover.siteCoverage * 100,
-        )}% site  [${leftover.migrationScope}]  ${leftover.shortName}  (${leftover.file})`,
-      );
-      console.log(`      scope: ${leftover.migrationScopeReasons.join('; ')}`);
-      if (leftover.uniqueSiteCalleeCount > 0)
-        console.log(`      extra site callees: ${leftover.uniqueSiteCalleeCount}`);
-      console.log(`      shared: ${leftover.sharedCallees.join(', ')}`);
-    }
-  }
-}
-
-function renderCoChangeModeNote(
-  file: string | undefined,
-  findings: ReturnType<typeof queries.coChange>['findings'],
-): void {
-  if (file && findings.some((finding) => finding.structurallyLinked || finding.declaredCouplingSuggestion)) {
-    console.log(
-      'note: file mode lists all historical partners; [dep edge]/[declared] pairs are excluded from hidden-coupling findings.\n',
-    );
-  }
+function coChangeSections({ file, commits, pairs }: queries.CoChange): ReportSection[] {
+  if (commits === null) return [{ rows: ['No git history.'] }];
+  const rows = pairs.flatMap(({ files: [first, second], changes, together, last, link }) => {
+    const names =
+      file === null
+        ? `${first}  <->  ${second}  (${together} of ${changes[0]} and ${changes[1]} commits)`
+        : `${first === file ? second : first}  (${together} of ${changes[first === file ? 0 : 1]} commits)`;
+    const day = new Date(last.at * 1000).toISOString().slice(0, 10);
+    return [`  ${names}${link ? LINK_NAMES[link] : ''}`, `      last ${day}: ${last.subject}`];
+  });
+  return [
+    {
+      title: file === null ? 'CHANGED TOGETHER, BUT NOT CONNECTED' : `CHANGED TOGETHER WITH ${file}`,
+      rows: rows.length > 0 ? rows : [`  nothing in ${commits} commit(s)`],
+    },
+    { rows: [`From the last ${commits} commit(s)${file === null ? '' : ' to this file'}, strongest first.`] },
+  ];
 }

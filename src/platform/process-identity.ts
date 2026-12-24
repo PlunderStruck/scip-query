@@ -5,7 +5,7 @@ import { readTextStreamPathWithinLimit } from './bounded-file.js';
 
 export { parseProcessIdentity, sameProcessIdentity, type ProcessIdentity } from '../domain/process-identity.js';
 
-export interface ProcessIdentityRuntime {
+interface ProcessIdentityRuntime {
   platform: NodeJS.Platform;
   readFile(path: string): string;
   run(binary: string, args: readonly string[]): string;

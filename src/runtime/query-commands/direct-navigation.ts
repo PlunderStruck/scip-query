@@ -7,27 +7,22 @@ import {
   type CodeFileMemberMode,
   type CodeResult,
 } from '../../queries/navigation/code.js';
+import { resolveFile } from '../../queries/internal/file-resolution.js';
 import { outline } from '../../queries/navigation/outline.js';
-import { refs } from '../../queries/navigation/refs.js';
-import { commandOperation, REPOSITORY_OBSERVATION_OPERATION } from '../command-operation.js';
-import { compareReferenceKey, referencePage } from '../refs-pagination.js';
-import type { CommandDescriptor, InvocationCoverage } from '../command-kit/command-descriptor-types.js';
+import { refs, type RefResult } from '../../queries/navigation/refs.js';
+import { REPOSITORY_OBSERVATION_OPERATION } from '../command-operation.js';
+import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
 import {
   doc,
   agentContract,
-  analysisSemanticContract,
-  locatorSemanticContract,
-  maintenanceAgentContract,
   option,
   parseNonNegativeInteger,
   parsePositiveInteger,
   withCompactJsonOptions,
   withJsonOption,
-  sourceReadSemanticContract,
 } from '../command-kit/command-spec-builders.js';
 import {
   booleanOptionValue,
-  budgetedDbCommand,
   dbCommand,
   definedNumberOption,
   numberOptionValue,
@@ -36,9 +31,8 @@ import {
   stringArrayArg,
   stringOptionValue,
 } from '../command-kit/command-execution.js';
-import { decodeCompatibleResultCursor, encodeResultCursor, indexGenerationIdentity } from '../result-pagination.js';
 import { displayLine, displayPathRange, displayRange, render } from '../render.js';
-import { renderSourceEvidence, sourceEmissionSessionSummary } from '../source-emission-session.js';
+import { renderSourceEvidence } from '../source-emission-session.js';
 import {
   noMatchMessage,
   symbolResolutionBefore,
@@ -59,21 +53,23 @@ const handleOutline = dbCommand(({ db, args, opts }) => {
     printJsonEnvelope('outline', args, opts, roots);
     return;
   }
-  if (roots.length === 0) {
-    console.log(`No indexed symbols found for ${JSON.stringify(filePattern)}; current source may still contain code.`);
-    return;
-  }
-  console.log(filePattern);
+  const file = resolveFile(db, filePattern);
+  if (roots.length === 0) return render.empty(`${file} declares nothing the index knows of.`);
+  console.log(file);
 
-  function printTree(nodes: typeof roots, indent: number): void {
-    for (const node of nodes) {
-      const prefix = '  '.repeat(indent);
-      const signature = showSignatures && node.signature ? `  - ${trimSignature(node.signature)}` : '';
-      console.log(`${prefix}${displayRange(node.startLine, node.endLine)}  ${node.shortName}${signature}`);
-      printTree(node.children, indent + 1);
+  function printTree(nodes: typeof roots, indent: number, owner: string): void {
+    for (const { shortName, startLine, endLine, signature, children } of nodes) {
+      const name = shortName.startsWith(`${owner}.`) ? shortName.slice(owner.length + 1) : shortName;
+      const shown = showSignatures && signature ? `  - ${trimSignature(signature)}` : '';
+      console.log(`${'  '.repeat(indent)}${displayRange(startLine, endLine)}  ${name}${shown}`);
+      printTree(children, indent + 1, shortName);
     }
   }
-  printTree(roots, 0);
+  // The file itself is the first line already.
+  for (const root of roots) {
+    if (root.symbol.endsWith('/')) printTree(root.children, 0, '');
+    else printTree([root], 0, '');
+  }
 });
 
 function trimSignature(signature: string): string {
@@ -81,175 +77,34 @@ function trimSignature(signature: string): string {
   return signature.length > maxLength ? `${signature.slice(0, maxLength - 3)}...` : signature;
 }
 
-const handleRefs = budgetedDbCommand('refs', ({ db, args, opts, budget }) => {
+const handleRefs = dbCommand(({ db, args, opts }) => {
   const target = stringArg(args, 0);
-  const cursor = stringOptionValue(opts, 'cursor');
-  const requestedLimit = numberOptionValue(opts, 'limit');
-  const indexGeneration = indexGenerationIdentity(db);
-  const decodedCursor = cursor
-    ? decodeCompatibleResultCursor(cursor, { command: 'refs', target, indexGeneration })
-    : undefined;
-  const unpaginated = !decodedCursor && requestedLimit === undefined;
-  const page = unpaginated
-    ? completeUnpaginatedRefs(db, target, budget.semantic)
-    : decodedCursor?.version === 1
-      ? legacyOffsetPage(db, target, decodedCursor.offset, requestedLimit ?? 50, budget.semantic)
-      : keysetReferencePage(db, target, {
-          limit: requestedLimit ?? 50,
-          cursor: decodedCursor,
-          semantic: decodedCursor?.semanticEnrichment ?? booleanOptionValue(opts, 'full'),
-          indexGeneration,
-        });
-  const { rows, coverage } = page;
-
+  const all = refs(db, target);
+  const rows = all.slice(0, numberOptionValue(opts, 'limit'));
+  const omitted = all.length - rows.length;
   if (booleanOptionValue(opts, 'json')) {
-    const result = {
-      ...withSymbolResolutionJson(db, target, rows, 'references'),
-      pagination: page.pagination,
-    };
-    printJsonEnvelope('refs', args, opts, result, {
-      analysisBudget: budget.analysisBudget,
-      coverage,
+    const counted = { totalKnown: true, returned: rows.length, total: all.length } as const;
+    printJsonEnvelope('refs', args, opts, withSymbolResolutionJson(db, target, rows, 'references'), {
+      coverage: omitted > 0 ? { ...counted, complete: false, omitted } : { ...counted, complete: true, omitted: 0 },
     });
     return;
   }
-  return renderReferencePage(db, target, page, unpaginated);
+  if (rows.length === 0) return render.empty(symbolResolutionEmptyMessage(db, target, 'No references found.'));
+  symbolResolutionBefore(db, target);
+  render.groupedByFile(rows, referenceText);
+  if (omitted > 0) console.log(`\n${omitted} more reference(s) not shown; run again without --limit to see them.`);
 });
-
-interface RenderedRefPage {
-  rows: ReturnType<typeof refs>;
-  continuation?: { cursor: string; indexGeneration: string };
-  coverage: InvocationCoverage;
-  pagination: {
-    cursorVersion: 1 | 2;
-    producer: 'source-keyset' | 'complete-only';
-    semanticEnrichment: boolean;
-  };
-}
-
-function completeUnpaginatedRefs(db: Parameters<typeof refs>[0], target: string, semantic: boolean): RenderedRefPage {
-  const rows = refs(db, target, { semantic }).sort(compareReferenceKey);
-  return {
-    rows,
-    coverage: {
-      complete: true,
-      totalKnown: true,
-      returned: rows.length,
-      total: rows.length,
-      omitted: 0,
-    },
-    pagination: { cursorVersion: 2, producer: 'complete-only', semanticEnrichment: semantic },
-  };
-}
-
-function legacyOffsetPage(
-  db: Parameters<typeof refs>[0],
-  target: string,
-  offset: number,
-  limit: number,
-  semantic: boolean,
-): RenderedRefPage {
-  const allRows = refs(db, target, { semantic }).sort(compareReferenceKey);
-  if (offset > allRows.length) {
-    throw new Error('This cursor points past the current result set. Run again without --cursor.');
-  }
-  const rows = allRows.slice(offset, offset + limit);
-  const nextOffset = offset + rows.length;
-  const lastRow = rows[rows.length - 1];
-  const complete = offset === 0 && rows.length === allRows.length;
-  const continuation =
-    nextOffset < allRows.length && lastRow
-      ? {
-          cursor: encodeResultCursor({
-            command: 'refs',
-            target,
-            after: lastRow,
-            producer: 'complete-only',
-            semanticEnrichment: semantic,
-            indexGeneration: indexGenerationIdentity(db),
-          }),
-          indexGeneration: indexGenerationIdentity(db),
-        }
-      : undefined;
-  return {
-    rows,
-    continuation,
-    coverage: complete
-      ? { complete: true, totalKnown: true, returned: rows.length, total: rows.length, omitted: 0 }
-      : {
-          complete: false,
-          totalKnown: true,
-          returned: rows.length,
-          total: allRows.length,
-          omitted: allRows.length - rows.length,
-          ...(continuation ? { continuation } : {}),
-        },
-    pagination: { cursorVersion: 2, producer: 'complete-only', semanticEnrichment: semantic },
-  };
-}
-
-function keysetReferencePage(
-  db: Parameters<typeof refs>[0],
-  target: string,
-  input: {
-    limit: number;
-    cursor?: Extract<ReturnType<typeof decodeCompatibleResultCursor>, { version: 2 }>;
-    semantic: boolean;
-    indexGeneration: string;
-  },
-): RenderedRefPage {
-  const result = referencePage(db, target, {
-    limit: input.limit,
-    after: input.cursor?.after,
-    producer: input.cursor?.producer,
-    semantic: input.semantic,
-  });
-  const lastRow = result.rows[result.rows.length - 1];
-  const continuation =
-    result.hasMore && lastRow
-      ? {
-          cursor: encodeResultCursor({
-            command: 'refs',
-            target,
-            after: lastRow,
-            producer: result.producer,
-            semanticEnrichment: result.semanticEnrichment,
-            indexGeneration: input.indexGeneration,
-          }),
-          indexGeneration: input.indexGeneration,
-        }
-      : undefined;
-  const complete = !input.cursor && !result.hasMore;
-  return {
-    rows: result.rows,
-    continuation,
-    coverage: complete
-      ? {
-          complete: true,
-          totalKnown: true,
-          returned: result.rows.length,
-          total: result.rows.length,
-          omitted: 0,
-        }
-      : {
-          complete: false,
-          totalKnown: false,
-          returned: result.rows.length,
-          ...(continuation ? { continuation } : {}),
-        },
-    pagination: {
-      cursorVersion: 2,
-      producer: result.producer,
-      semanticEnrichment: result.semanticEnrichment,
-    },
-  };
-}
 
 const handleCode = dbCommand(({ db, args, opts }) => {
   const selectors = stringArrayArg(args, 0);
   const context = definedNumberOption(opts, 'context', 0);
   const members = codeFileMemberMode(opts);
-  const result = codeBatch(db, selectors, { context, members, localCalls: booleanOptionValue(opts, 'localCalls') });
+  const result = codeBatch(db, selectors, {
+    context,
+    members,
+    localCalls: booleanOptionValue(opts, 'localCalls'),
+    literals: booleanOptionValue(opts, 'bindings'),
+  });
   const single = singleExactCodeResult(result);
   if (booleanOptionValue(opts, 'json')) {
     if (single) {
@@ -271,10 +126,7 @@ const handleCode = dbCommand(({ db, args, opts }) => {
     });
     return;
   }
-  const bindings = booleanOptionValue(opts, 'bindings');
-  const packet = single
-    ? codeResultText(single, bindings ? result.bindingClosure : undefined, true)
-    : codeBatchText(result, true, bindings);
+  const packet = single ? codeResultText(single, result.literalValues, true) : codeBatchText(result, true);
   if (single) {
     process.stdout.write(packet);
     return;
@@ -286,33 +138,17 @@ const handleCode = dbCommand(({ db, args, opts }) => {
   process.stdout.write(packet);
 });
 
-const handleSourceSession = dbCommand(({ opts }) => {
-  const reset = booleanOptionValue(opts, 'reset');
-  const summary = sourceEmissionSessionSummary(reset);
-  if (!summary.enabled) {
-    render.empty(summary.reason ?? 'Exploration-session deduplication is unavailable.');
-    return;
-  }
-  console.log(
-    reset
-      ? 'Exploration-session ledger reset; subsequent exploration will emit evidence again.'
-      : `Exploration session: ${summary.uniqueLines.toLocaleString()} unique source line(s) and ` +
-          `${summary.evidenceItems.toLocaleString()} graph evidence item(s) delivered across ${summary.emissions.toLocaleString()} emission(s).`,
-  );
-  if (!reset && summary.rows.length > 0) console.log(summary.rows.join('\n'));
-});
-
 function codeFileMemberMode(opts: Readonly<Record<string, unknown>>): CodeFileMemberMode {
   const value = stringOptionValue(opts, 'members') ?? CODE_CLI_DEFAULTS.members;
   if (value === 'exported' || value === 'all') return value;
   throw new RangeError(`--members must be "exported" or "all", got "${value}".`);
 }
 
-function codeBatchText(result: CodeBatchResult, sessionAware = false, bindings = false): string {
+function codeBatchText(result: CodeBatchResult, sessionAware = false): string {
   const lines: string[] = [];
   appendCodeBatchSources(lines, result, sessionAware);
   appendCodeBatchSections(lines, result);
-  if (bindings) appendCodeBindingClosure(lines, result.bindingClosure);
+  appendLiteralValues(lines, result.literalValues);
   appendCodeFreshness(
     lines,
     result.entries.flatMap((entry) => entry.results),
@@ -390,10 +226,14 @@ function appendCodeRangeCoverage(lines: string[], entry: CodeBatchEntry): void {
   }
 }
 
-function codeResultText(result: CodeResult, closure?: CodeResult['bindingClosure'], sessionAware = false): string {
+function codeResultText(
+  result: CodeResult,
+  literals: CodeBatchResult['literalValues'] = [],
+  sessionAware = false,
+): string {
   const lines: string[] = [];
   appendCodeResult(lines, result, sessionAware);
-  appendCodeBindingClosure(lines, closure);
+  appendLiteralValues(lines, literals);
   appendCodeFreshness(lines, [result]);
   return `${lines.join('\n')}\n`;
 }
@@ -493,15 +333,11 @@ function appendCodeAmbiguity(lines: string[], entry: CodeBatchEntry): void {
   }
 }
 
-function appendCodeBindingClosure(lines: string[], closure: CodeResult['bindingClosure']): void {
-  if (!closure || closure.inline.length === 0) return;
+function appendLiteralValues(lines: string[], values: CodeBatchResult['literalValues']): void {
+  if (values.length === 0) return;
   lines.push('', 'LITERAL VALUES');
-  for (const binding of closure.inline) {
-    lines.push(
-      `  inline  ${binding.name} @ ${displayPathRange(binding.relativePath, binding.startLine, binding.endLine)}`,
-    );
-    lines.push(`    ${binding.source ?? ''}`);
-  }
+  for (const { name, relativePath, startLine, endLine, source } of values)
+    lines.push(`  inline  ${name} @ ${displayPathRange(relativePath, startLine, endLine)}`, `    ${source}`);
 }
 
 /**
@@ -511,60 +347,18 @@ function appendCodeBindingClosure(lines: string[], closure: CodeResult['bindingC
  */
 export const directNavigationQueryCommandDescriptors: CommandDescriptor[] = [
   {
-    id: 'session',
-    command: 'session',
-    description: 'Show evidence already delivered in this agent exploration session',
-    options: [option('--reset', 'Clear this agent exploration-session ledger')],
-    agent: maintenanceAgentContract(
-      'Which indexed source ranges and graph facts have already been delivered in this exploration session?',
-      'prior command ordinals, exact source ranges, and content-bound graph receipts',
-      [],
-      'complete',
-      'repository',
-      commandOperation('repository-observation', [
-        { when: { kind: 'option', name: 'reset', equals: true }, role: 'mutation' },
-      ]),
-    ),
-    renderShape: 'custom',
-    docs: doc('Navigation'),
-    handler: handleSourceSession,
-  },
-  {
     id: 'refs',
     command: 'refs <symbol>',
     description: 'Find all files referencing a symbol',
     options: withCompactJsonOptions([
-      option('--full', 'Run unbounded semantic analysis on large indexes'),
-      option('-n, --limit <n>', 'Maximum reference sites to return', parsePositiveInteger),
-      option('--cursor <cursor>', 'Continue a prior bounded result (implies --limit 50 when omitted)'),
+      option('-n, --limit <n>', 'Maximum reference sites to return; default is every one', parsePositiveInteger),
     ]),
-    budget: 'semantic',
     agent: {
       operation: REPOSITORY_OBSERVATION_OPERATION,
       answers: ['Which files reference this symbol?', 'Is this symbol used anywhere, or only defined?'],
       returns: ['referencing file paths', 'reference line numbers grouped by file'],
       inputs: ['symbol'],
-      // Semantic analysis is budgeted on large indexes; --full lifts the cap.
-      coverage: 'bounded',
-      semantic: analysisSemanticContract(
-        'Locate compiler-bound references and explicitly marked source/chunk candidates for one symbol identity.',
-        'Referencing file paths and reference line numbers grouped by file.',
-        [
-          'Source/chunk candidates require confirmation; non-callable symbols include their definition site. Reference sites do not establish runtime execution or complete absence of uses.',
-        ],
-      ),
-      contrasts: [
-        {
-          command: 'imported-by',
-          distinction:
-            'imported-by lists files importing the symbol; refs covers every reference site, imported or not.',
-        },
-        {
-          command: 'affected',
-          distinction:
-            'refs lists observed locations; affected follows indexed dependency paths and does not prove that a consumer will break.',
-        },
-      ],
+      coverage: 'complete',
     },
     renderShape: 'grouped-by-file',
     docs: doc('Navigation', ['scip-query refs login']),
@@ -582,28 +376,7 @@ export const directNavigationQueryCommandDescriptors: CommandDescriptor[] = [
         'complete',
         undefined,
         REPOSITORY_OBSERVATION_OPERATION,
-        locatorSemanticContract(
-          ['file', 'symbol', 'construct'],
-          ['File ownership and nesting do not establish execution or task relevance.'],
-          {
-            ranking: 'identity-only',
-            manualInput: 'One exact current project file path.',
-            evidenceCeiling:
-              'Exact compiler-owned constructs and ranges when the file is indexed; no invented semantic overlay.',
-          },
-        ),
       ),
-      contrasts: [
-        {
-          command: 'search',
-          distinction:
-            'outline enumerates constructs in one known file; search locates exact text across current project text.',
-        },
-        {
-          command: 'code',
-          distinction: 'outline returns identities and ranges; code materializes exact source for selected identities.',
-        },
-      ],
     },
     options: withJsonOption([option('--signatures', 'Show trimmed symbol signatures')]),
     renderShape: 'custom',
@@ -622,29 +395,8 @@ export const directNavigationQueryCommandDescriptors: CommandDescriptor[] = [
         'complete',
         undefined,
         REPOSITORY_OBSERVATION_OPERATION,
-        sourceReadSemanticContract(
-          ['construct', 'exact-source'],
-          ['Source materialization does not establish callers, runtime reachability, or task relevance by itself.'],
-          undefined,
-          {
-            manualInput: 'One or more exact symbols, file:line ranges, or file paths.',
-            evidenceCeiling:
-              'Exact current source bytes for every resolved selector, with omitted file-local constructs disclosed.',
-          },
-        ),
       ),
       resultUnits: { kind: 'field', field: 'code' },
-      contrasts: [
-        {
-          command: 'inspect',
-          distinction: 'code materializes complete exact source; inspect batches bounded behavior or source gaps.',
-        },
-        {
-          command: 'outline',
-          distinction:
-            'code reads selected implementations; outline enumerates file structure without reading every body.',
-        },
-      ],
     },
     options: withJsonOption([
       option(
@@ -668,26 +420,8 @@ export const directNavigationQueryCommandDescriptors: CommandDescriptor[] = [
   },
 ];
 
-function renderReferencePage(
-  db: Parameters<typeof refs>[0],
-  target: string,
-  page: RenderedRefPage,
-  unpaginated: boolean,
-): void {
-  const { rows, continuation, coverage } = page;
-  if (rows.length === 0) return render.empty(symbolResolutionEmptyMessage(db, target, 'No references found.'));
-  symbolResolutionBefore(db, target);
-  render.groupedByFile(
-    rows,
-    (reference) => `  line ${displayLine(reference.line)} [${reference.evidence ?? 'source-or-chunk-candidate'}]`,
-  );
-  if (page.pagination.producer === 'complete-only' && !unpaginated) {
-    console.error(
-      '\nThis evidence provider required complete analysis; --limit bounded the returned rows, not analysis work.',
-    );
-  }
-  if (continuation) {
-    const omitted = coverage.totalKnown ? `${coverage.omitted} omitted; ` : 'More references are available; ';
-    console.log(`\n${omitted}continue with --cursor ${continuation.cursor}`);
-  }
+function referenceText(reference: RefResult): string {
+  const use = reference.evidence === 'indexed-definition' ? 'definition' : (reference.use ?? 'reference');
+  const place = reference.enclosing ? ` in ${reference.enclosing}` : '';
+  return `  line ${displayLine(reference.line)}  ${use}${place}`;
 }

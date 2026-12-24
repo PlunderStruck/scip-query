@@ -1,12 +1,3 @@
-import type { IndexedDefinition } from '../domain/types.js';
-import { definitionLoc } from '../symbols/definition-loc.js';
-
-export { definitionLoc } from '../symbols/definition-loc.js';
-
-export function compareDefinitionsBySmallestLoc(left: IndexedDefinition, right: IndexedDefinition): number {
-  return definitionLoc(left) - definitionLoc(right) || left.relativePath.localeCompare(right.relativePath);
-}
-
 export function applyScanLimit<T>(items: T[], scanLimit: number | undefined): T[] {
   if (typeof scanLimit !== 'number' || scanLimit <= 0 || items.length <= scanLimit) {
     return items;

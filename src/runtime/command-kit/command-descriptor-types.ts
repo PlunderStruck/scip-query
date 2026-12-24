@@ -1,21 +1,14 @@
 import type { CommandOperationSelector } from '../command-operation.js';
 import type { CommandClaimContract } from '../claim-qualification.js';
-import type {
-  GraphCompressionMode,
-  GraphEvidenceFamily,
-  GraphProjectionDirection,
-  GraphProjectionOperation,
-  ProgramGraphRootKind,
-} from '../../domain/graph-exploration-contract.js';
 
 export type CommandOptionParser = (value: string, previous: unknown) => unknown;
 export type CommandHandler = (...args: unknown[]) => void | Promise<void>;
 
-export interface CommandArgumentDescriptor {
+interface CommandArgumentDescriptor {
   name: string;
 }
 
-export interface CommandOptionDescriptor {
+interface CommandOptionDescriptor {
   flags: string;
   description: string;
   parser?: CommandOptionParser;
@@ -24,17 +17,16 @@ export interface CommandOptionDescriptor {
   hidden?: boolean;
 }
 
-export interface CommandDocumentation {
+interface CommandDocumentation {
   category: string;
   examples?: readonly string[];
 }
 
-export interface CommandHeuristicNotice {
+interface CommandHeuristicNotice {
   label: string;
 }
 
-export type CommandBudgetPolicy = 'none' | 'semantic' | 'candidate-scan';
-export type CommandRenderShape = 'custom' | 'empty' | 'list' | 'grouped-by-file' | 'sectioned-report' | 'table';
+type CommandRenderShape = 'custom' | 'empty' | 'list' | 'grouped-by-file' | 'sectioned-report' | 'table';
 export type CommandEvidenceTier = 'graph-fact' | 'heuristic' | 'mixed';
 
 /**
@@ -45,7 +37,7 @@ export type CommandEvidenceTier = 'graph-fact' | 'heuristic' | 'mixed';
  * `heuristic` is therefore not a coverage value — keep the two fields separate.
  *
  * This is the DEFAULT policy only. What actually happened on one invocation
- * depends on `--full`, index size, and analysis budgets, so it is reported at
+ * depends on `--full` and `--limit`, so it is reported at
  * runtime by the handler (see `InvocationCoverage`) rather than inferred here.
  */
 export type CoveragePolicy =
@@ -63,7 +55,7 @@ export type CoveragePolicy =
  * union because the command set does not fit a single value: `similar <a> <b>`
  * is two symbols, `coupling <f1> <f2>` two files, and `hotspots` takes nothing.
  */
-export type CommandInputKind = 'symbol' | 'file' | 'module' | 'pattern' | 'path' | 'action' | 'finding' | 'record';
+type CommandInputKind = 'symbol' | 'file' | 'module' | 'pattern' | 'path' | 'action' | 'finding' | 'record';
 
 /**
  * What a command reads when it is given no target: the working-tree diff, or
@@ -73,14 +65,7 @@ export type CommandInputKind = 'symbol' | 'file' | 'module' | 'pattern' | 'path'
  */
 export type CommandScope = 'diff' | 'repository';
 
-export interface InvocationContinuation {
-  /** Resume token bound to the exact command inputs and result ordering. */
-  cursor: string;
-  /** Index generation against which the resume token is valid. */
-  indexGeneration: string;
-}
-
-export interface InvocationResolution {
+interface InvocationResolution {
   /** Symbol-selection truth, independent from result enumeration and transport pagination. */
   state: 'exact' | 'ambiguous' | 'missing';
   totalCandidates: number;
@@ -96,7 +81,7 @@ interface InvocationCoverageBase {
  * What one invocation can prove about the result it returned.
  *
  * Known-complete coverage names the entire answer and therefore has no
- * omissions or continuation. Known-incomplete coverage names a strict subset
+ * omissions. Known-incomplete coverage names a strict subset
  * of a known total. Unknown coverage cannot claim counts or identities it did
  * not establish.
  */
@@ -108,7 +93,6 @@ export type InvocationCoverage = InvocationCoverageBase &
         total: number;
         omitted: 0;
         omittedIdentities?: never;
-        continuation?: never;
       }
     | {
         complete: false;
@@ -116,7 +100,6 @@ export type InvocationCoverage = InvocationCoverageBase &
         total: number;
         omitted: number;
         omittedIdentities?: readonly string[];
-        continuation?: InvocationContinuation;
       }
     | {
         complete: false | null;
@@ -124,7 +107,6 @@ export type InvocationCoverage = InvocationCoverageBase &
         total?: never;
         omitted?: never;
         omittedIdentities?: never;
-        continuation?: InvocationContinuation;
       }
   );
 
@@ -138,67 +120,6 @@ export type CommandResultUnitPolicy = { kind: 'rows' } | { kind: 'report' } | { 
  * `<required>` from `[optional]`, and duplicating it would let the two drift.
  */
 export type CommandInputSlot = CommandInputKind | readonly CommandInputKind[];
-
-export type CommandOutputCost = 'small' | 'bounded' | 'potentially-large' | 'variable';
-
-export interface CommandSemanticOperationalContract {
-  /** Approximate repository-evidence volume before universal transport paging. */
-  outputCost: CommandOutputCost;
-  /** Commands that can resolve a material limitation disclosed by this operation. */
-  frontierClosure: readonly string[];
-  /** Concrete referent or selector the operator must supply to use this control deliberately. */
-  manualInput?: string;
-  /** Strongest claim this control can establish when its declared providers and coverage are available. */
-  evidenceCeiling?: string;
-}
-
-export interface CommandLocatorSemanticContract extends CommandSemanticOperationalContract {
-  kind: 'locator';
-  locates: readonly ProgramGraphRootKind[];
-  ranking: 'identity-only' | 'none';
-  nonClaims: readonly string[];
-  compatibility?: 'deprecated';
-}
-
-export interface CommandGraphProjectionSemanticContract extends CommandSemanticOperationalContract {
-  kind: 'graph-projection';
-  rootKinds: readonly ProgramGraphRootKind[];
-  edgeFamilies: readonly GraphEvidenceFamily[];
-  directions: readonly GraphProjectionDirection[];
-  operations: readonly GraphProjectionOperation[];
-  compression: readonly GraphCompressionMode[];
-  nonClaims: readonly string[];
-  compatibility?: 'deprecated';
-}
-
-export interface CommandSourceReadSemanticContract extends CommandSemanticOperationalContract {
-  kind: 'source-read';
-  reads: readonly ('behavior' | 'construct' | 'exact-source')[];
-  nonClaims: readonly string[];
-  compatibility?: 'deprecated';
-}
-
-export interface CommandAnalysisSemanticContract extends CommandSemanticOperationalContract {
-  kind: 'analysis';
-  analysis: string;
-  resultMeaning: string;
-  nonClaims: readonly string[];
-  compatibility?: 'deprecated';
-}
-
-export interface CommandMaintenanceSemanticContract extends CommandSemanticOperationalContract {
-  kind: 'maintenance';
-  effect: string;
-  nonClaims: readonly string[];
-  compatibility?: 'deprecated';
-}
-
-export type CommandSemanticContract =
-  | CommandLocatorSemanticContract
-  | CommandGraphProjectionSemanticContract
-  | CommandSourceReadSemanticContract
-  | CommandAnalysisSemanticContract
-  | CommandMaintenanceSemanticContract;
 
 /**
  * What an agent needs to know before choosing this command: which questions it
@@ -229,18 +150,10 @@ export interface CommandAgentContract {
    */
   operation: CommandOperationSelector;
   /**
-   * Executable meaning used to generate the compact agent capability surface.
-   * Every agent-visible descriptor owns this declaration; renderers never
-   * infer semantic kind from prose or operation roles.
-   */
-  semantic: CommandSemanticContract;
-  /**
-   * Descriptor-owned semantic unit extraction. When omitted, registration
+   * Descriptor-owned result unit extraction. When omitted, registration
    * derives rows vs. one report from the descriptor's render shape.
    */
   resultUnits?: CommandResultUnitPolicy;
-  /** Neighbouring commands this one is commonly confused with. */
-  contrasts?: readonly { command: string; distinction: string }[];
 }
 
 export interface CommandDescriptor {
@@ -262,7 +175,6 @@ export interface CommandDescriptor {
   /** Agent-facing return/coverage contract. Required for public commands — see cli-contract. */
   agent?: CommandAgentContract;
   heuristic?: CommandHeuristicNotice;
-  budget?: CommandBudgetPolicy;
   renderShape: CommandRenderShape;
   docs?: CommandDocumentation;
   handler: CommandHandler;

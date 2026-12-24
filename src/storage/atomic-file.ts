@@ -20,9 +20,8 @@ import {
 } from '../filesystem/durable-path.js';
 import { writeFileCompletely } from '../filesystem/file-descriptor.js';
 
-export type AtomicFileDurability = 'visibility' | 'durable';
-export type AchievedFileDurability = 'visibility' | 'file-flushed' | 'directory-durable';
-export type { DirectoryDurabilityRuntime, DirectorySyncStatus } from '../filesystem/durable-path.js';
+type AtomicFileDurability = 'visibility' | 'durable';
+type AchievedFileDurability = 'visibility' | 'file-flushed' | 'directory-durable';
 
 export interface AtomicFileWriteResult {
   requestedDurability: AtomicFileDurability;
@@ -52,7 +51,7 @@ export const NODE_ATOMIC_FILE_RUNTIME: AtomicFileRuntime = Object.freeze({
   removeFile: (path: string) => unlinkSync(path),
 });
 
-export interface ReplaceFileAtomicOptions {
+interface ReplaceFileAtomicOptions {
   durability?: AtomicFileDurability;
   mode?: number;
   runtime?: AtomicFileRuntime;
@@ -163,13 +162,7 @@ function atomicFileWriteResult(
   };
 }
 
-export { ensureDirectoryDurable, mergeDirectorySyncStatus, syncDirectoryDurable } from '../filesystem/durable-path.js';
-export {
-  cloneFileDurable,
-  NODE_DURABLE_FILE_CLONE_RUNTIME,
-  type DurableFileCloneOptions,
-  type DurableFileCloneRuntime,
-} from '../filesystem/durable-file.js';
+export { syncDirectoryDurable } from '../filesystem/durable-path.js';
 
 function cleanupOwnedAtomicFile(
   runtime: AtomicFileRuntime,

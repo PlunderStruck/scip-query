@@ -1,10 +1,10 @@
 import type { ScipDatabase } from '../../storage/db.js';
 import { nearestSymbolNames, resolveSymbol } from '../../symbols/symbol-lookup.js';
-import { shortenSymbol } from '../../symbols/symbol-parser.js';
+import { nameInFile } from '../../symbols/symbol-parser.js';
 import type { CodeBatchResult, CodeResult } from './code.js';
 
 /** Stable machine-readable views shared by direct and persistent navigation paths. */
-export interface SymbolResolutionJson {
+interface SymbolResolutionJson {
   matched: boolean;
   resolved?: {
     symbol: string;
@@ -20,7 +20,7 @@ export interface SymbolResolutionJson {
   suggestions?: string[];
 }
 
-export function symbolResolutionJson(db: ScipDatabase, query: string): SymbolResolutionJson {
+function symbolResolutionJson(db: ScipDatabase, query: string): SymbolResolutionJson {
   const resolution = resolveSymbol(db, query);
   if (!resolution.match) {
     return {
@@ -32,7 +32,7 @@ export function symbolResolutionJson(db: ScipDatabase, query: string): SymbolRes
     matched: true,
     resolved: {
       symbol: resolution.match.symbol,
-      shortName: shortenSymbol(resolution.match.symbol),
+      shortName: nameInFile(resolution.match.symbol),
       relativePath: resolution.match.relativePath,
     },
     otherMatches: resolution.candidates.map((candidate) => ({
@@ -126,17 +126,8 @@ export function codeBatchResultOnlyJson(result: CodeBatchResult): unknown {
       suggestions: entry.suggestions,
       ...(entry.reason ? { reason: entry.reason } : {}),
     })),
-    literalValues: result.bindingClosure.inline,
+    literalValues: result.literalValues,
   };
-}
-
-export function codeBatchResultOnlyJsonForSelectors(
-  db: ScipDatabase,
-  selectors: readonly string[],
-  result: CodeBatchResult,
-): unknown {
-  const single = singleExactCodeResult(result);
-  return single ? codeResultOnlyJson(db, selectors[0]!, single) : codeBatchResultOnlyJson(result);
 }
 
 function displayLine(line: number): number {

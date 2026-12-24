@@ -1,0 +1,133 @@
+/** What a cleanup plan does to each file, import and export lists of the files that stay included. */
+import { join } from 'node:path';
+import { groupBy } from '../../domain/group-by.js';
+import type { CleanupPlan } from '../../queries/cleanup/cleanup-plan.js';
+import type { SourceRange } from '../../queries/cleanup/unused.js';
+import { readTextFileWithinLimit, SOURCE_ARTIFACT_MAX_BYTES } from '../../platform/bounded-file.js';
+import type { ScipDatabase } from '../../storage/db.js';
+import { importsInto } from '../../storage/file-imports.js';
+import { fileOccurrences } from '../../storage/scip-occurrences.js';
+import { leafName } from '../../symbols/symbol-parser.js';
+import { withoutLines } from './line-removal.js';
+import { withoutCuts } from './source-removal.js';
+
+/** New text by file, or null for a file to delete. */
+export type FileEdits = Map<string, string | null>;
+
+const PARSED = /\.[cm]?[jt]sx?$/;
+
+export function removalEdits(db: ScipDatabase, plan: CleanupPlan): FileEdits {
+  const edits: FileEdits = new Map(plan.files.map(({ file }) => [file, null]));
+  const gone = goneSymbols(db, plan);
+  const declared = declarationRanges(db, plan);
+  for (const [file, own] of groupBy(plan.declarations, ({ file }) => file))
+    if (!PARSED.test(file)) edits.set(file, withoutLines(read(db, file), own));
+
+  const rewrite = (file: string, modules: ReadonlySet<string>): void => {
+    const text = read(db, file);
+    const names = (fileOccurrences(db, file) ?? [])
+      .filter(({ form, symbol }) => (form === 'import' || form === 'export') && gone.has(symbol))
+      .map(({ startLine, startChar }) => ({ line: startLine, char: startChar }));
+    const rest = withoutCuts(file, text, { declarations: declared.get(file) ?? [], names, modules });
+    if (rest !== text) edits.set(file, rest);
+  };
+  const modules = new Map<string, Set<string>>();
+  let waiting = new Set([...declared.keys(), ...filesNaming(db, [...gone])]);
+  // Taking the last name out of a barrel deletes it, which in turn touches the files that import the barrel.
+  for (let deleted = plan.files.map(({ file }) => file); deleted.length > 0 || waiting.size > 0; ) {
+    for (const { file, specifier } of importsInto(db, deleted)) {
+      modules.set(file, (modules.get(file) ?? new Set()).add(specifier));
+      waiting.add(file);
+    }
+    const kept = [...waiting].filter((file) => PARSED.test(file) && edits.get(file) !== null);
+    waiting = new Set();
+    for (const file of kept) rewrite(file, modules.get(file) ?? new Set());
+    deleted = kept.filter((file) => edits.get(file) === null);
+  }
+  return edits;
+}
+
+/** Names that leave the project with the plan. */
+export const goneNames = (db: ScipDatabase, plan: CleanupPlan): Set<string> =>
+  new Set([...goneSymbols(db, plan)].map((symbol) => leafName(symbol).replace(/^`|`$/g, '')));
+
+/**
+ * The files the edits can break: the edited ones, and those that import from
+ * them, over any number of `export * from`, and hold a gone name that was
+ * there. It goes by text, so as not to depend on the index being right.
+ */
+export function filesAtRisk(db: ScipDatabase, edits: FileEdits, gone: ReadonlySet<string>): string[] {
+  const atRisk = new Set(edits.keys());
+  const passed = new Set<string>();
+  const queue = [...edits].map(([file, text]) => {
+    const rest = new Set(words(text ?? ''));
+    return { file, lost: new Set(words(read(db, file)).filter((word) => gone.has(word) && !rest.has(word))) };
+  });
+  const texts = new Map<string, readonly string[]>();
+  const wordsOf = (file: string): readonly string[] => {
+    const known = texts.get(file) ?? words(read(db, file)).filter((word) => gone.has(word));
+    texts.set(file, known);
+    return known;
+  };
+  const importers = groupBy(importsInto(db, [...edits.keys()]), ({ target }) => target!);
+  for (let next = queue.pop(); next; next = queue.pop()) {
+    const { file: source, lost } = next;
+    const isDeleted = edits.get(source) === null;
+    if (lost.size === 0 && !isDeleted) continue;
+    for (const { file, form } of importers.get(source) ?? importsInto(db, [source])) {
+      if (form === 'reexport-all' && !passed.has(`${source} ${file}`)) queue.push({ file, lost });
+      passed.add(`${source} ${file}`);
+      if (isDeleted || wordsOf(file).some((word) => lost.has(word))) atRisk.add(file);
+    }
+  }
+  return [...atRisk];
+}
+
+const words = (text: string): string[] => text.match(/[\w$]+/g) ?? [];
+
+const read = (db: ScipDatabase, file: string): string =>
+  readTextFileWithinLimit(join(db.config.projectRoot, file), {
+    maxBytes: SOURCE_ARTIFACT_MAX_BYTES,
+    inputKind: 'source file',
+  });
+
+/** Removed declarations and everything removed files export. */
+function goneSymbols(db: ScipDatabase, plan: CleanupPlan): Set<string> {
+  const inFiles = db.all<{ symbol: string }>(
+    `SELECT DISTINCT g.symbol FROM json_each(?) file
+       JOIN documents d ON d.relative_path = file.value
+       JOIN defn_enclosing_ranges r ON r.document_id = d.id AND r.exported > 0
+       JOIN global_symbols g ON g.id = r.symbol_id`,
+    JSON.stringify(plan.files.map(({ file }) => file)),
+  );
+  return new Set([...plan.declarations, ...inFiles].map(({ symbol }) => symbol));
+}
+
+function declarationRanges(db: ScipDatabase, plan: CleanupPlan): Map<string, SourceRange[]> {
+  const ranges = new Map<string, SourceRange[]>();
+  for (const { file, ...range } of db.all<SourceRange & { file: string }>(
+    `SELECT d.relative_path AS file, r.start_line AS startLine, r.start_char AS startChar, r.end_line AS endLine, r.end_char AS endChar
+       FROM json_each(?) id
+       JOIN defn_enclosing_ranges r ON r.symbol_id = id.value
+       JOIN documents d ON d.id = r.document_id`,
+    JSON.stringify(plan.declarations.map(({ symbolId }) => symbolId)),
+  )) {
+    const known = ranges.get(file);
+    if (known) known.push(range);
+    else ranges.set(file, [range]);
+  }
+  return ranges;
+}
+
+function filesNaming(db: ScipDatabase, symbols: readonly string[]): string[] {
+  return db
+    .all<{ file: string }>(
+      `SELECT DISTINCT d.relative_path AS file FROM json_each(?) name
+         JOIN global_symbols g ON g.symbol = name.value
+         JOIN mentions m ON m.symbol_id = g.id AND m.role != 1
+         JOIN chunks c ON c.id = m.chunk_id
+         JOIN documents d ON d.id = c.document_id`,
+      JSON.stringify(symbols),
+    )
+    .map(({ file }) => file);
+}

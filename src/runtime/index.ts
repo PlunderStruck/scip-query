@@ -1,24 +1,6 @@
 export { resolveIndexStoragePaths } from '../platform/cache-layout.js';
 export { loadProjectConfig, initProjectConfig } from './config.js';
-export { Watcher, createReindexRunner, resolveReindexWorkerLaunch } from './watch.js';
-export type {
-  ReindexCancellationResult,
-  ReindexCompletionContext,
-  ReindexDiagnostics,
-  ReindexOperation,
-  ReindexRunner,
-  ReindexRunnerOptions,
-  ReindexRunRequest,
-  ReindexWorkerLaunch,
-  WatchClock,
-  WatcherOptions,
-  WatcherStopResult,
-  WatchSubscription,
-  WatchSubscriptionFactory,
-  WatchSubscriptionOptions,
-} from './watch.js';
 export { installSkills } from './setup.js';
-export { isScipInstalled, getScipVersion, printScipInstallInstructions } from '../platform/scip-cli.js';
 export {
   CLI_ANALYSIS_MANIFEST_SCHEMA_VERSION,
   CLI_EVIDENCE_CONTEXT_SCHEMA_VERSION,
@@ -91,7 +73,7 @@ export {
   observationReceiptGenerationIdentity,
   observationReceiptStabilityLabel,
   observationReceiptWorkspaceIdentity,
-} from './observation-receipt.js';
+} from '../domain/observation-receipt.js';
 export type {
   DecodedObservationReceipt,
   DerivedObservationStateAuthority,
@@ -112,7 +94,7 @@ export type {
   ObservationStateAuthority,
   RelevantInputIdentity,
   RelevantInputRelationshipJudgment,
-} from './observation-receipt.js';
+} from '../domain/observation-receipt.js';
 export type {
   CliAnalysisManifestV1,
   CliEvidenceContextV1,

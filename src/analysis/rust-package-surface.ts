@@ -13,9 +13,8 @@ import type { ScipDatabase } from '../storage/db.js';
 import { createPerDbValue } from '../storage/per-db-cache.js';
 import { getDefinitionsForFile } from '../symbols/definition-catalog.js';
 import { getSourceLines } from '../source/primitives/source-text.js';
-import { packagePath } from './package-surface.js';
 
-export interface RustLibrarySurface {
+interface RustLibrarySurface {
   rootFiles: Set<string>;
   sourcePrefixes: string[];
 }
@@ -24,9 +23,7 @@ const EMPTY_RUST_LIBRARY_SURFACE: RustLibrarySurface = { rootFiles: new Set(), s
 const CARGO_SCAN_EXCLUSIONS = new Set(['.git', '.scipquery', 'node_modules', 'target']);
 const MAX_CARGO_MANIFEST_DEPTH = 6;
 
-const rustLibrarySurfaceCache = createPerDbValue<RustLibrarySurface>('rust-library-surface', {
-  clearGroups: ['whole-project'],
-});
+const rustLibrarySurfaceCache = createPerDbValue<RustLibrarySurface>();
 
 // scip-query: ignore-wrapper — this is the public policy boundary consumed by
 // file-classifier; target ownership, definition lookup, and Rust visibility
@@ -40,7 +37,7 @@ export function isRustPublicLibrarySymbol(db: ScipDatabase, symbol: string, rela
   return isExternallyPublicRustDeclaration(getSourceLines(db, relativePath)[definition.startLine] ?? '');
 }
 
-export function getRustLibrarySurface(db: ScipDatabase): RustLibrarySurface {
+function getRustLibrarySurface(db: ScipDatabase): RustLibrarySurface {
   return rustLibrarySurfaceCache.get(db, () => deriveRustLibrarySurface(db.config.projectRoot));
 }
 
@@ -143,4 +140,8 @@ function isCargoNonLibraryTargetPath(relativePath: string): boolean {
     /(?:^|\/)src\/bin\//.test(relativePath) ||
     /(?:^|\/)(?:examples|tests|benches)\//.test(relativePath)
   );
+}
+
+function packagePath(packageRoot: string, relativePath: string): string {
+  return packageRoot ? `${packageRoot}/${relativePath}` : relativePath;
 }

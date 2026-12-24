@@ -3,12 +3,12 @@ import type { ScipDatabase } from '../../storage/db.js';
 import { indexedDocumentPaths } from '../../storage/scip-documents.js';
 import * as queries from '../../queries/index.js';
 
-export interface ArchitectureStopHookOutput {
+interface ArchitectureStopHookOutput {
   decision?: 'block';
   reason?: string;
 }
 
-export interface ArchitectureStopEvaluation {
+interface ArchitectureStopEvaluation {
   kind: 'allow' | 'block';
   checkedSourceFiles: string[];
   findings: string[];
@@ -17,13 +17,13 @@ export interface ArchitectureStopEvaluation {
 
 export interface ArchitectureStopDependencies {
   changedPaths(projectRoot: string): string[];
-  indexedPaths(db: ScipDatabase): string[];
+  indexedPaths(db: ScipDatabase): readonly string[];
   architectureFindings(db: ScipDatabase): string[];
 }
 
 const DEFAULT_DEPENDENCIES: ArchitectureStopDependencies = {
   changedPaths: listChangedPaths,
-  indexedPaths: (db) => indexedDocumentPaths(db, { includeIgnored: false }),
+  indexedPaths: indexedDocumentPaths,
   architectureFindings: (db) => queries.architectureFindingIdentities(queries.architecture(db)),
 };
 

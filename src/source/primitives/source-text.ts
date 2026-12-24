@@ -1,62 +1,22 @@
-/**
- * Source-file reader with a per-database cache. Tiny module, but the cache
- * itself is hot — every per-language parser, every source-text-driven
- * query (refs/dataflow/trace), and the AST runtime all read source
- * through here so we pay the disk cost once per file per process.
- */
+/** Source files as they are now, read once per command. */
 import type { ScipDatabase } from '../../storage/db.js';
-import {
-  recordFileAccess,
-  recordSourceTextAccess,
-  recordSourceEvidenceUnavailable,
-} from '../../domain/file-access-recorder.js';
 import { isMissingProjectFileError, readProjectFileText } from '../../platform/project-files.js';
-import { createPerDbFileCache, createPerDbSourceCache } from '../../storage/per-db-cache.js';
+import { createPerDbCache } from '../../storage/per-db-cache.js';
 
-interface SourceTextRead {
-  text: string;
-  available: boolean;
-}
+const SOURCE_TEXTS = createPerDbCache<string, string>(256);
+const SOURCE_LINES = createPerDbCache<string, readonly string[]>(256);
 
-const SOURCE_TEXT_CACHE = createPerDbFileCache<SourceTextRead>('source-text', {
-  clearGroups: ['whole-project', 'source-file'],
-});
-
-const SOURCE_LINES_CACHE = createPerDbSourceCache<readonly string[]>('source-lines', {
-  clearGroups: ['whole-project', 'source-file'],
-});
-
+/** Empty for a file that is gone. */
 export function getSourceText(db: ScipDatabase, relativePath: string): string {
-  const normalized = relativePath.replace(/\\/g, '/');
-  // Cache hits are still dependencies: a recorder armed around a derived
-  // computation must learn about every consulted file, not just cold reads.
-  recordFileAccess(normalized);
-  const source = SOURCE_TEXT_CACHE.get(db, normalized, () => readSourceTextResult(db, normalized));
-  return reportSourceText(normalized, source);
+  return SOURCE_TEXTS.get(db, relativePath, () => readSourceTextUncached(db, relativePath));
 }
 
-/** Reads one source file without retaining its bytes in the per-database analysis cache. */
+/** The same, for passes over many files that need each only once. */
 export function readSourceTextUncached(db: ScipDatabase, relativePath: string): string {
-  const normalized = relativePath.replace(/\\/g, '/');
-  recordFileAccess(normalized);
-  return reportSourceText(normalized, readSourceTextResult(db, normalized));
-}
-
-function reportSourceText(file: string, result: SourceTextRead): string {
-  recordSourceTextAccess(file, result.text);
-  if (!result.available) recordSourceEvidenceUnavailable(file);
-  return result.text;
-}
-
-function readSourceTextResult(db: ScipDatabase, file: string): SourceTextRead {
   try {
-    return {
-      text: readProjectFileText(db.config.projectRoot, file, { inputKind: 'indexed source file' }),
-      available: true,
-    };
+    return readProjectFileText(db.config.projectRoot, relativePath, { inputKind: 'indexed source file' });
   } catch (error) {
-    recordSourceEvidenceUnavailable(file);
-    if (isMissingProjectFileError(error)) return { text: '', available: false };
+    if (isMissingProjectFileError(error)) return '';
     throw error;
   }
 }
@@ -70,9 +30,8 @@ export function splitSearchableSourceLines(text: string): string[] {
 }
 
 export function getSourceLines(db: ScipDatabase, relativePath: string): readonly string[] {
-  const normalized = relativePath.replace(/\\/g, '/');
-  const source = getSourceText(db, normalized);
-  return SOURCE_LINES_CACHE.get(db, normalized, source, () => {
+  return SOURCE_LINES.get(db, relativePath, () => {
+    const source = getSourceText(db, relativePath);
     return source ? source.split('\n') : [];
   });
 }
@@ -83,16 +42,6 @@ export function suppressionCommentCategory(line: string): string | null {
   const match = SUPPRESS_COMMENT_RE.exec(line);
   if (!match) return null;
   return match[1]?.toLowerCase() ?? '';
-}
-
-/**
- * True when a `// scip-query: ignore-...` (or similar) comment appears on
- * the line immediately preceding `startLine` (0-indexed). Used by the
- * health-suite heuristics to let users opt out of false positives without
- * touching the detector.
- */
-export function hasSuppressionComment(db: ScipDatabase, relativePath: string, startLine: number): boolean {
-  return suppressionCommentsBeforeDefinition(db, relativePath, startLine).length > 0;
 }
 
 export function hasSuppressionCommentCategory(

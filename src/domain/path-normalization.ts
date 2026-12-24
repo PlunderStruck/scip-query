@@ -1,6 +1,6 @@
 import { isAbsolute, relative } from 'node:path';
 
-export type ProjectFileFailure =
+type ProjectFileFailure =
   | 'empty-path'
   | 'nul-byte'
   | 'absolute-path'
@@ -24,7 +24,7 @@ export class UnsafeProjectPathError extends Error {
 
 // scip-query: ignore-wrapper — names the cross-module path-equivalence contract:
 // project-relative paths compare after separator and leading-dot normalization.
-export function normalizeRelativePath(path: string): string {
+function normalizeRelativePath(path: string): string {
   return path.replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
@@ -37,9 +37,8 @@ export function normalizePathSeparators(path: string): string {
   return path.replace(/\\/g, '/');
 }
 
-export function pathsResolveSame(a: string, b: string): boolean {
-  return normalizeRelativePath(a) === normalizeRelativePath(b);
-}
+/** The file ending in lower case, without its dot. */
+export const extensionOf = (path: string): string => /\.([^./\\]+)$/.exec(path)?.[1]!.toLowerCase() ?? '';
 
 /** Whether `candidate` resolves to `root` itself or somewhere beneath it. */
 export function isPathInsideProject(root: string, candidate: string): boolean {

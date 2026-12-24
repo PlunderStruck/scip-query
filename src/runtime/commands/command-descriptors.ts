@@ -1,80 +1,27 @@
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
 import { commandOperation } from '../command-operation.js';
 import {
-  analysisAgentContract,
+  agentContract,
   collectValues,
   doc,
-  fieldClaimFamily,
   fixedClaimContract,
-  fixedClaimFamily,
-  maintenanceAgentContract,
-  mixedClaimContract,
   option,
-  parseNonNegativeInteger,
   parsePositiveInteger,
   withJsonOption,
 } from '../command-kit/command-spec-builders.js';
-import { DIFF_IMPACT_BATCH_COMMAND, HEALTH_PHASE_COMMAND, HEALTH_SEMANTIC_PREWARM_COMMAND } from '../cli-support.js';
 import * as handlers from './command-handlers.js';
 import { outputContinuationCommandDescriptor } from './output-continuation-command.js';
 import { orderedQueryCommandDescriptors } from './query-command-specs.js';
-import { handleSourceReview } from '../query-commands/maintenance.js';
+import { healthCommandDescriptor, reviewCommandDescriptor } from '../query-commands/health.js';
 
 export const commandDescriptors: CommandDescriptor[] = [
   outputContinuationCommandDescriptor,
-  {
-    id: 'review',
-    command: 'review',
-    agent: analysisAgentContract(
-      'What did this diff change in function complexity, duplication, dependencies, and declared architecture?',
-      'all changed source functions, before/after metrics, exact finding sites, source freshness and coverage limits',
-      [],
-      'bounded',
-      'diff',
-    ),
-    description: 'Review current TS/JS changes against a Git commit, including new and untracked functions',
-    options: withJsonOption([
-      option('--base <ref>', 'Git commit to compare with current files (default HEAD)'),
-      option('--coverage <path>', 'Source-matched Istanbul coverage artifact from record-review-coverage.mjs'),
-      option(
-        '-s, --scope <path>',
-        'Show changes under this exact file or directory; comparison still scans repository peers',
-      ),
-      option('--include-tests', 'Also analyze tests, fixtures and benchmarks'),
-      option('--include-references', 'Also analyze reference source and vendored copies'),
-      option('--include-generated', 'Also analyze generated source'),
-      option('--max-files <n>', 'Maximum eligible source files per snapshot (default 10000)', parsePositiveInteger),
-      option(
-        '--limit <n>',
-        'Maximum displayed findings (default 20; function changes are always listed)',
-        parsePositiveInteger,
-      ),
-      option('--full', 'Display every finding in the analyzed source snapshots'),
-      option(
-        '--check',
-        'Exit 1 for introduced/worsened derived findings, 2 for incomplete source coverage; candidates require review',
-      ),
-    ]),
-    claims: mixedClaimContract(
-      ['live-workspace'],
-      [
-        fieldClaimFamily('findings', 'findings[]', 'evidence', {
-          derived: 'repository-source',
-          candidate: 'heuristic',
-        }),
-        fixedClaimFamily('changed-functions', 'functions[]', 'repository-source'),
-        fixedClaimFamily('coverage-notes', 'coverage', 'repository-source'),
-      ],
-    ),
-    renderShape: 'custom',
-    docs: doc('Health', ['scip-query review --base HEAD', 'scip-query review --include-tests']),
-    handler: handleSourceReview,
-  },
+  reviewCommandDescriptor,
   {
     id: 'hook-architecture-stop',
     command: 'hook-architecture-stop',
     hidden: true,
-    agent: maintenanceAgentContract(
+    agent: agentContract(
       'Did indexed source changes preserve the repository architecture policy?',
       'architecture policy decision and enforced finding identities',
       [],
@@ -89,23 +36,19 @@ export const commandDescriptors: CommandDescriptor[] = [
   {
     id: 'reindex',
     command: 'reindex',
-    agent: maintenanceAgentContract(
-      'Can the repository index be refreshed, and which language shards succeeded?',
-      'index generation, shard statuses, reuse diagnostics, and failures',
+    agent: agentContract(
+      'Can the repository index be refreshed, and which languages succeeded?',
+      'indexed and removed file counts, languages, and languages that failed with the reason',
       [],
       'complete',
       'repository',
       commandOperation('composite'),
     ),
-    description: 'Index the codebase and convert to SQLite',
+    description: 'Update the index now; queries also do this themselves',
     options: withJsonOption([
       option('-l, --language <lang>', 'Index only this language (can be repeated)', collectValues, []),
-      option('--force', 'Rebuild even if source inputs are unchanged'),
+      option('--force', 'Rebuild everything instead of updating what changed'),
       option('--allow-partial', 'Write an incomplete index when one or more detected languages fail'),
-      option(
-        '--allow-expensive-rebuild',
-        'Explicitly permit a whole-project indexer when incremental and shared-generation paths are unavailable',
-      ),
       option('--trust-project-tools', 'Permit reviewed indexers from this repository for this run'),
       option('--install-missing', 'Install missing global tools at reviewed immutable versions for this run'),
       option('--indexer-concurrency <n>', 'Number of language indexers to run at once', parsePositiveInteger),
@@ -114,160 +57,12 @@ export const commandDescriptors: CommandDescriptor[] = [
     docs: doc('Indexing', ['scip-query reindex']),
     handler: handlers.handleReindex,
   },
-  {
-    id: 'augment-sources',
-    command: 'augment-sources',
-    agent: maintenanceAgentContract(
-      'Can source files omitted by upstream indexers be added to the index?',
-      'added document counts and augmentation status',
-      [],
-      'complete',
-      'repository',
-      commandOperation('composite'),
-    ),
-    description: 'Add source files skipped by upstream SCIP indexers to the SQLite documents table',
-    renderShape: 'custom',
-    docs: doc('Indexing'),
-    handler: handlers.handleAugmentSources,
-  },
-  {
-    id: 'augment-vue',
-    command: 'augment-vue',
-    agent: maintenanceAgentContract(
-      'Can Vue SFC references be compiler-resolved and added to the index?',
-      'Vue augmentation counts, project, and diagnostics',
-      [],
-      'complete',
-      'repository',
-      commandOperation('composite'),
-    ),
-    description: 'Add compiler-resolved Vue SFC references to the SQLite index using Volar',
-    options: [option('--project <tsconfig>', 'Vue tsconfig path', undefined, 'frontend/tsconfig.scip.json')],
-    renderShape: 'custom',
-    docs: doc('Indexing'),
-    handler: handlers.handleAugmentVue,
-  },
   ...orderedQueryCommandDescriptors,
-  {
-    id: DIFF_IMPACT_BATCH_COMMAND,
-    command: DIFF_IMPACT_BATCH_COMMAND,
-    description: 'Internal diff-impact batch worker',
-    hidden: true,
-    options: [
-      option('--json', 'Emit the private worker envelope without transport pagination'),
-      option('--base <ref>', 'Git ref to diff against (default: HEAD)'),
-    ],
-    renderShape: 'custom',
-    handler: handlers.handleDiffImpactBatch,
-  },
-  {
-    id: 'diff-impact',
-    command: 'diff-impact',
-    agent: analysisAgentContract(
-      'Which symbols changed in this diff and which downstream consumers are affected?',
-      'changed symbols, downstream consumer identities, and impact paths',
-      [],
-      'bounded',
-      'diff',
-    ),
-    description: 'Map changed symbols and downstream consumers from the current git diff',
-    options: withJsonOption([option('--base <ref>', 'Git ref to diff against (default: HEAD)')]),
-    claims: mixedClaimContract(
-      ['index-generation', 'live-workspace'],
-      [
-        fixedClaimFamily('changed-files', 'changedFiles[]', 'repository-source'),
-        fixedClaimFamily('changed-symbols', 'changedSymbols[]', 'compiler-graph'),
-        fixedClaimFamily('downstream-consumers', 'affected[]', 'compiler-graph'),
-      ],
-    ),
-    renderShape: 'custom',
-    docs: doc('Impact'),
-    handler: handlers.handleDiffImpact,
-  },
-  {
-    id: HEALTH_PHASE_COMMAND,
-    command: HEALTH_PHASE_COMMAND,
-    description: 'Internal health phase worker',
-    hidden: true,
-    arguments: [{ name: '<phase>' }],
-    options: [
-      option('--json', 'Emit the private worker envelope without transport pagination'),
-      option('-s, --scope <path>', 'Limit to files matching path'),
-      option('--full', 'Run unbounded candidate analyses on large indexes'),
-    ],
-    renderShape: 'custom',
-    handler: handlers.handleHealthPhase,
-  },
-  {
-    id: HEALTH_SEMANTIC_PREWARM_COMMAND,
-    command: HEALTH_SEMANTIC_PREWARM_COMMAND,
-    description: 'Internal health semantic prewarm worker',
-    hidden: true,
-    options: [
-      option('--json', 'Emit the private worker envelope without transport pagination'),
-      option('-s, --scope <path>', 'Limit to files matching path'),
-      option('--full', 'Materialize complete semantic evidence'),
-      option('--shard-index <n>', 'Warm only this zero-based slice of the indexed files'),
-      option('--shard-count <n>', 'Number of parallel prewarm slices'),
-    ],
-    renderShape: 'custom',
-    handler: handlers.handleHealthSemanticPrewarm,
-  },
-  {
-    id: 'health',
-    command: 'health',
-    agent: maintenanceAgentContract(
-      'Where has this repository accumulated drift, duplication, complexity, or cleanup pressure?',
-      'concrete source findings and coverage limits; optional indexed specialist findings and baselines',
-      [],
-      'bounded',
-      'repository',
-      commandOperation('repository-observation', [
-        { when: { kind: 'option', name: 'writeBaseline', equals: true }, role: 'composite' },
-      ]),
-    ),
-    description: 'Find concrete TS/JS complexity, duplication, and dependency issues without an index',
-    options: withJsonOption([
-      option('-s, --scope <path>', 'Limit to files matching path'),
-      option('--full', 'Display all source findings; with --indexed, run unbounded candidate analyses'),
-      option('--indexed', 'Run the specialist indexed report including React, Vue, drift and cleanup candidates'),
-      option('--coverage <path>', 'Source-matched Istanbul coverage artifact'),
-      option('--include-tests', 'Also analyze tests, fixtures and benchmarks'),
-      option('--include-references', 'Also analyze reference source and vendored copies'),
-      option('--include-generated', 'Also analyze generated source'),
-      option('--max-files <n>', 'Maximum eligible source files (default 10000)', parsePositiveInteger),
-      option(
-        '--limit <n>',
-        'Maximum source findings per category (default 5; --full shows every finding and suppression decision)',
-        parsePositiveInteger,
-      ),
-      option('--check', 'Exit 1 for derived source findings, 2 for incomplete source coverage'),
-      option('--baseline', 'Compare findings against the committed baseline; exit 1 on new findings'),
-      option('--write-baseline', 'Snapshot current finding identities to the baseline file'),
-    ]),
-    claims: mixedClaimContract(
-      ['index-generation', 'live-workspace', 'process'],
-      [
-        fieldClaimFamily('actions', 'actions[]', 'evidence', {
-          'graph-fact': 'compiler-graph',
-          heuristic: 'heuristic',
-          'change-graph': 'change-history',
-        }),
-        fieldClaimFamily('source-findings', 'findings[]', 'evidence', {
-          derived: 'repository-source',
-          candidate: 'heuristic',
-        }),
-        fixedClaimFamily('coverage-notes', 'coverage', 'repository-source'),
-      ],
-    ),
-    renderShape: 'custom',
-    docs: doc('Health', ['scip-query health --json', 'scip-query health --baseline']),
-    handler: handlers.handleHealth,
-  },
+  healthCommandDescriptor,
   {
     id: 'install-skills',
     command: 'install-skills',
-    agent: maintenanceAgentContract(
+    agent: agentContract(
       'Which scip-query skills were installed, updated, skipped, or conflicted?',
       'skill target paths and install outcomes',
       [],
@@ -282,42 +77,9 @@ export const commandDescriptors: CommandDescriptor[] = [
     handler: handlers.handleInstallSkills,
   },
   {
-    id: 'check-deps',
-    command: 'check-deps',
-    agent: analysisAgentContract(
-      'Which scip-query and language-indexer dependencies are runnable?',
-      'dependency readiness statuses and remediation',
-      [],
-      'complete',
-      'repository',
-      commandOperation('environment-observation'),
-    ),
-    description: 'Check whether scip-query and the detected language indexers are runnable',
-    renderShape: 'custom',
-    docs: doc('Maintenance'),
-    handler: handlers.handleCheckDeps,
-  },
-  {
-    id: 'capabilities',
-    command: 'capabilities',
-    agent: analysisAgentContract(
-      'Which repository-mapping and analysis capabilities are available here?',
-      'capability matrix with availability and reasons',
-      [],
-      'complete',
-      'repository',
-      commandOperation('environment-observation'),
-    ),
-    description: 'Report which mapping and analysis capabilities are available in this project',
-    options: withJsonOption([option('--matrix', 'Add exhaustive provider and language support details')]),
-    renderShape: 'custom',
-    docs: doc('Maintenance'),
-    handler: handlers.handleCapabilities,
-  },
-  {
     id: 'init',
     command: 'init',
-    agent: maintenanceAgentContract(
+    agent: agentContract(
       'Can a starter scip-query configuration be created for this project?',
       'configuration path and creation outcome',
       [],
@@ -333,7 +95,7 @@ export const commandDescriptors: CommandDescriptor[] = [
   {
     id: 'config-validate',
     command: 'config-validate',
-    agent: analysisAgentContract(
+    agent: agentContract(
       'Is this project configuration valid and internally consistent?',
       'validation diagnostics with configuration paths',
       [],
@@ -350,7 +112,7 @@ export const commandDescriptors: CommandDescriptor[] = [
   {
     id: 'suppress',
     command: 'suppress <id>',
-    agent: maintenanceAgentContract(
+    agent: agentContract(
       'Can this accepted finding be recorded with an auditable reason?',
       'suppression identity, path, scope, and expiry',
       ['finding'],
@@ -375,15 +137,15 @@ export const commandDescriptors: CommandDescriptor[] = [
   {
     id: 'doctor',
     command: 'doctor',
-    agent: analysisAgentContract(
+    agent: agentContract(
       'Why is scip-query unhealthy or unavailable in this project?',
-      'configuration, freshness, dependency, and capability diagnostics',
+      'configuration problems, missing indexers, detected checkers, and index freshness',
       [],
       'complete',
       'repository',
       commandOperation('environment-observation'),
     ),
-    description: 'Diagnose configuration, index freshness, dependencies, and project capabilities',
+    description: 'Diagnose configuration, missing indexers and index freshness',
     options: withJsonOption(),
     renderShape: 'custom',
     docs: doc('Maintenance'),
@@ -392,9 +154,9 @@ export const commandDescriptors: CommandDescriptor[] = [
   {
     id: 'setup',
     command: 'setup',
-    agent: maintenanceAgentContract(
+    agent: agentContract(
       'Can scip-query be bootstrapped end to end in this project?',
-      'setup step outcomes, files, capabilities, smoke tests, and warnings',
+      'the outcome of each step, what it changed, and readiness',
       [],
       'complete',
       'repository',
@@ -405,28 +167,16 @@ export const commandDescriptors: CommandDescriptor[] = [
       option('--guided', 'Require and open the interactive terminal checklist'),
       option('--yes', 'Accept recommended setup defaults without prompting'),
       option('--no-skills', 'Skip user-level agent skill installation'),
-      option('--no-parsers', 'Skip Tree-sitter AST parser installation and repair'),
       option('--install-missing', 'Install missing global tools at reviewed immutable versions'),
-      option(
-        '--health',
-        'Run optional indexed health specialists and write their dossier; use health for an index-free source scan',
-      ),
-      { flags: '--no-health', description: 'Compatibility inverse of --health', hidden: true },
-      option('--dossier-dir <path>', 'Directory for generated setup health dossier files'),
     ]),
     renderShape: 'custom',
-    docs: doc('Maintenance', [
-      'scip-query setup',
-      'scip-query setup --health',
-      'scip-query setup --install-missing',
-      'scip-query setup --json',
-    ]),
+    docs: doc('Maintenance', ['scip-query setup', 'scip-query setup --install-missing', 'scip-query setup --json']),
     handler: handlers.handleSetup,
   },
   {
     id: 'setup-agent',
     command: 'setup-agent',
-    agent: maintenanceAgentContract(
+    agent: agentContract(
       'Can concise project guidance for scip-query be written?',
       'written, unchanged, and skipped agent instruction files',
       [],
@@ -442,7 +192,7 @@ export const commandDescriptors: CommandDescriptor[] = [
   {
     id: 'uninstall',
     command: 'uninstall',
-    agent: maintenanceAgentContract(
+    agent: agentContract(
       'Which scip-query-owned integrations can be removed without touching user-owned files?',
       'removed, retained, skipped, and dry-run targets',
       [],
@@ -464,51 +214,18 @@ export const commandDescriptors: CommandDescriptor[] = [
     handler: handlers.handleUninstall,
   },
   {
-    id: 'watch',
-    command: 'watch',
-    agent: maintenanceAgentContract(
-      'What is the watcher doing, or can background services be started, stopped, or pruned?',
-      'watcher state, generation, activity, and errors',
-      [],
-      'complete',
-      'repository',
-      commandOperation('composite', [
-        { when: { kind: 'option', name: 'status', equals: true }, role: 'environment-observation' },
-      ]),
-    ),
-    description: 'Watch in the foreground or manage the project refresh service',
-    options: withJsonOption([
-      option('--daemon', 'Make sure that the background service is running'),
-      option('--status', 'Show the watcher state'),
-      option('--stop', 'Stop the watcher for this project'),
-      option('--prune', 'Stop watcher services whose owned worktree roots no longer exist'),
-      option('--debounce <ms>', 'Milliseconds after the last change', parseNonNegativeInteger),
-      option('--cooldown <ms>', 'Minimum milliseconds between indexes', parseNonNegativeInteger),
-      option('--git-poll <ms>', 'Milliseconds between Git state checks', parseNonNegativeInteger),
-      option('--idle-timeout <ms>', 'Milliseconds before a clean idle daemon exits', parseNonNegativeInteger),
-    ]),
-    renderShape: 'custom',
-    docs: doc('Maintenance'),
-    handler: handlers.handleWatch,
-  },
-  {
     id: 'status',
     command: 'status',
-    agent: analysisAgentContract(
+    agent: agentContract(
       'Is the index fresh, complete, and usable for this project?',
-      'freshness, generation, language shards, and watcher state',
+      'freshness, last update, incomplete languages, and index size',
       [],
       'complete',
       'repository',
       commandOperation('environment-observation'),
     ),
     description: 'Show index status for this project',
-    options: withJsonOption([
-      {
-        ...option('--capabilities', 'Compatibility: include a concise capability-readiness summary'),
-        hidden: true,
-      },
-    ]),
+    options: withJsonOption(),
     renderShape: 'custom',
     docs: doc('Maintenance'),
     handler: handlers.handleStatus,

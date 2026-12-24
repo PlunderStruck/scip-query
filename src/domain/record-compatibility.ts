@@ -6,7 +6,7 @@ export interface RecordCompatibilityObservation {
   reason?: string;
 }
 
-export interface RecordCompatibilityIssue {
+interface RecordCompatibilityIssue {
   path: string;
   state: Exclude<RecordCompatibilityState, 'legacy' | 'current'>;
   reason: string;
@@ -77,14 +77,6 @@ export function summarizeRecordCompatibility(
     omitted,
     issues,
   };
-}
-
-export function formatRecordCompatibilityWarning(
-  label: string,
-  summary: RecordCompatibilitySummary,
-): string | undefined {
-  if (summary.complete) return undefined;
-  return `${label} coverage is incomplete: accepted ${summary.accepted} of ${summary.total} record(s); omitted ${summary.omitted} (${summary.unsupportedOlder} unsupported older, ${summary.unsupportedFuture} unsupported future, ${summary.malformed} malformed).`;
 }
 
 function issueFromObservation(observation: RecordCompatibilityObservation): RecordCompatibilityIssue {

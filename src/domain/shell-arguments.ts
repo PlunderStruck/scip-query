@@ -1,6 +1,6 @@
 const SAFE_UNQUOTED_ARGUMENT = /^[A-Za-z0-9_@%+=:,./-]+$/u;
 
-export interface QuoteShellArgumentOptions {
+interface QuoteShellArgumentOptions {
   platform?: NodeJS.Platform;
   omitSafeQuotes?: boolean;
 }

@@ -1,0 +1,258 @@
+import type { ArchitectureConfig } from '../../domain/config-types.js';
+import type { FileImport } from '../../storage/file-imports.js';
+import { FUNCTION_TRAITS, type ComplexityPoint, type FunctionRow } from '../../storage/function-rows.js';
+import { analyzeArchitectureGraph, type ArchitectureReport } from '../graph/architecture.js';
+import { importGraph, type DependencyCycle } from '../graph/cycles.js';
+import { nameInFile } from '../../symbols/symbol-parser.js';
+import { architectureBoundaryForFile } from '../internal/architecture-policy.js';
+import { LEAST_COPIED_TOKENS, type Copy } from './copies.js';
+import type { FunctionCoverage } from './coverage.js';
+import type { Finding, FindingSite } from './finding.js';
+import type { SharedCalls } from './shared-calls.js';
+
+/** A function above either is worth a second look. */
+export const COMPLEXITY_LIMITS = { cyclomatic: 10, cognitive: 15 } as const;
+const CRAP_LIMIT = 30;
+
+const functionSite = ({ file, name, startLine }: FunctionRow): FindingSite => ({
+  file,
+  line: startLine + 1,
+  name,
+});
+
+export const isComplex = ({ cyclomatic, cognitive }: Pick<FunctionRow, 'cyclomatic' | 'cognitive'>): boolean =>
+  cyclomatic > COMPLEXITY_LIMITS.cyclomatic || cognitive > COMPLEXITY_LIMITS.cognitive;
+
+/** How many times over the limit a function is. */
+const excess = ({ cyclomatic, cognitive }: FunctionRow): number =>
+  Math.max(cyclomatic / COMPLEXITY_LIMITS.cyclomatic, cognitive / COMPLEXITY_LIMITS.cognitive);
+
+export function complexityFindings(
+  functions: readonly FunctionRow[],
+  pointsOf: (row: FunctionRow) => readonly ComplexityPoint[] = () => [],
+): Finding[] {
+  const sameName = new Map<string, number>();
+  return functions.filter(isComplex).map((row) => {
+    const name = `complexity:${row.file}:${row.name}`;
+    const earlier = sameName.get(name) ?? 0;
+    sameName.set(name, earlier + 1);
+    return {
+      id: earlier === 0 ? name : `${name}~${earlier + 1}`,
+      rule: 'complexity',
+      evidence: 'derived',
+      summary: `${row.name}: cyclomatic ${row.cyclomatic}, cognitive ${row.cognitive}`,
+      sites: [functionSite(row)],
+      score: excess(row),
+      details: pointsOf(row)
+        .filter(({ cognitive }) => cognitive > 1)
+        .map(({ line, column, kind, cognitive }) => `${row.file}:${line + 1}:${column + 1} ${kind} adds ${cognitive}`),
+    };
+  });
+}
+
+/** Functions that say themselves that nobody wrote them yet. */
+export const unfinishedFindings = (functions: readonly FunctionRow[]): Finding[] =>
+  functions.filter(isUnfinished).map((row) => ({
+    id: `unfinished:${row.file}:${row.name}`,
+    rule: 'unfinished',
+    evidence: 'candidate',
+    summary: `${row.name} is still to be written`,
+    sites: [functionSite(row)],
+    score: 1,
+    details: [],
+  }));
+
+const isUnfinished = ({ traits }: FunctionRow): boolean => (traits & FUNCTION_TRAITS.unfinished) !== 0;
+
+/** Functions whose bodies are the same apart from the names they declare themselves. */
+export function duplicationFindings(groups: Iterable<readonly FunctionRow[]>): Finding[] {
+  return [...groups]
+    .filter(({ length }) => length > 1)
+    .map((group) => {
+      const [first] = group as [FunctionRow];
+      const identical = group.every(({ body }) => body === first.body);
+      return {
+        id: `duplication:${first.shape.toString(16)}`,
+        rule: 'duplication',
+        evidence: 'candidate',
+        summary: `${group.length} functions with ${identical ? 'the same body' : 'the same body after renaming'}, ${first.tokens} tokens each`,
+        sites: group.map(functionSite),
+        score: first.tokens * (group.length - 1),
+        details: [],
+      };
+    });
+}
+
+/** A new function nearly the same as one that was there. */
+export const nearCopyFinding = (row: FunctionRow, { row: other, alike }: Copy): Finding => ({
+  id: `duplication:${row.file}:${row.name}`,
+  rule: 'duplication',
+  evidence: 'candidate',
+  summary: `${row.name} is ${percent(alike)} the same as ${other.name}`,
+  sites: [functionSite(row), functionSite(other)],
+  score: row.tokens,
+  details: [],
+});
+
+/** Functions that still do by hand what a new one does. */
+export const sameCallsFinding = (row: FunctionRow, others: readonly SharedCalls[]): Finding => ({
+  id: `duplication:calls:${row.file}:${row.name}`,
+  rule: 'duplication',
+  evidence: 'candidate',
+  summary: `${count(others.length, 'function')} ${others.length === 1 ? 'makes' : 'make'} the same calls as ${row.name} without using it`,
+  sites: [
+    functionSite(row),
+    ...others.map(({ caller }) => ({
+      file: caller.relativePath,
+      line: caller.startLine + 1,
+      name: nameInFile(caller.symbol),
+    })),
+  ],
+  score: others.length,
+  details: others.map(
+    ({ caller, shared }) =>
+      `${nameInFile(caller.symbol)} calls ${shared.map((symbol) => nameInFile(symbol)).join(', ')}`,
+  ),
+});
+
+/** Never 100% unless there is no difference. */
+export const percent = (share: number): string => `${share === 1 ? 100 : Math.min(99, Math.round(share * 100))}%`;
+
+export function groupByShape(functions: Iterable<FunctionRow>): Map<number, FunctionRow[]> {
+  const groups = new Map<number, FunctionRow[]>();
+  for (const row of functions) {
+    if (row.tokens < LEAST_COPIED_TOKENS) continue;
+    const group = groups.get(row.shape);
+    if (group) group.push(row);
+    else groups.set(row.shape, [row]);
+  }
+  return groups;
+}
+
+export const cycleFinding = ({ files, steps }: DependencyCycle): Finding => ({
+  id: `dependency-cycle:${files.length > 4 ? `${files[0]}+${files.length - 1}` : files.join('+')}`,
+  rule: 'dependency-cycle',
+  evidence: 'derived',
+  summary:
+    files.length > steps.length
+      ? `${files.length} files import each other in circles; the smallest has ${steps.length}`
+      : `${files.length} files import each other in a circle`,
+  sites: steps.map(({ from, line }) => ({ file: from, line: line! + 1 })),
+  score: files.length,
+  details: files.length > steps.length ? files : [],
+});
+
+export function brokenImportFindings(imports: readonly FileImport[]): Finding[] {
+  const seen = new Set<string>();
+  return imports
+    .filter(({ destination }) => destination === 'nowhere')
+    .flatMap(({ file, specifier, line }) => {
+      const id = `broken-dependency:${file}:${specifier}`;
+      if (seen.has(id)) return [];
+      seen.add(id);
+      return {
+        id,
+        rule: 'broken-dependency' as const,
+        // A generated file may be missing only because nothing has generated it yet.
+        evidence: 'candidate' as const,
+        summary: `${JSON.stringify(specifier)} matches no file`,
+        sites: [{ file, line: line + 1 }],
+        score: 1,
+        details: [],
+      };
+    });
+}
+
+export function riskFindings(functions: Iterable<readonly [FunctionRow, FunctionCoverage]>): Finding[] {
+  return [...functions].flatMap(([row, coverage]) =>
+    coverage.status === 'available' && coverage.crap >= CRAP_LIMIT
+      ? {
+          id: `crap:${row.file}:${row.name}`,
+          rule: 'crap' as const,
+          evidence: 'derived' as const,
+          summary: `${row.name}: cyclomatic ${row.cyclomatic} with ${Math.round(coverage.fraction * 100)}% of its lines tested, CRAP ${coverage.crap}`,
+          sites: [functionSite(row)],
+          score: coverage.crap,
+          details: [],
+        }
+      : [],
+  );
+}
+
+/** Violations of the rules the project declares for its own architecture. */
+export function architectureFindings(
+  files: readonly string[],
+  imports: readonly FileImport[],
+  config: ArchitectureConfig | undefined,
+): Finding[] {
+  if (!config || config.boundaries.length === 0) return [];
+  const report = analyzeArchitectureGraph(importGraph(imports), files, config);
+  const owners = new Map(files.map((file) => [file, architectureBoundaryForFile(config, file)]));
+  const sitesBetween = (
+    crosses: (from: string, to: string) => boolean,
+  ): { sites: FindingSite[]; details: string[] } => {
+    const crossing = imports.filter(({ file, target }) => {
+      const from = owners.get(file);
+      const to = target && owners.get(target);
+      return from && to && from !== to && crosses(from, to);
+    });
+    return {
+      sites: crossing.map(({ file, line }) => ({ file, line: line + 1 })),
+      details: crossing.map(({ file, line, target }) => `${file}:${line + 1} imports ${target}`),
+    };
+  };
+  return [
+    ...report.forbiddenEdges.map(({ from, to, fileEdgeCount }) => ({
+      ...architectureFinding(
+        `${from}:${to}`,
+        `${from} may not depend on ${to}, but ${count(fileEdgeCount, 'file pair')} do`,
+      ),
+      ...sitesBetween((source, target) => source === from && target === to),
+      score: fileEdgeCount,
+    })),
+    ...report.cycles
+      .filter(({ violatesPolicy }) => violatesPolicy)
+      .map(({ boundaries }) => ({
+        ...architectureFinding(
+          `group-cycle:${[...boundaries].sort().join('+')}`,
+          `${boundaries.join(', ')} depend on each other in a circle, which requireAcyclic forbids`,
+        ),
+        ...sitesBetween((source, target) => boundaries.includes(source) && boundaries.includes(target)),
+        score: boundaries.length,
+      })),
+    ...report.boundaryLimits.map(({ boundary, kind, observed, limit }) => ({
+      ...architectureFinding(
+        `limit:${boundary}:${kind}`,
+        `${boundary} has ${observed} ${kind === 'files' ? 'files' : 'dependencies'}, over its limit of ${limit}`,
+      ),
+      score: observed / limit,
+    })),
+    ...unownedFileFindings(report),
+  ];
+}
+
+function unownedFileFindings({ coverage, policyCoverage }: ArchitectureReport): Finding[] {
+  if (!policyCoverage.requiresCompleteCoverage) return [];
+  return [
+    ...coverage.unmappedFiles.map((file) => ({
+      ...architectureFinding(`unmapped:${file}`, `${file} belongs to no boundary`),
+      sites: [{ file, line: 1 }],
+    })),
+    ...coverage.ambiguousFiles.map(({ file, boundaries }) => ({
+      ...architectureFinding(`ambiguous:${file}`, `${file} belongs to ${boundaries.join(' and ')}`),
+      sites: [{ file, line: 1 }],
+    })),
+  ];
+}
+
+const architectureFinding = (id: string, summary: string): Finding => ({
+  id: `architecture:${id}`,
+  rule: 'architecture',
+  evidence: 'derived',
+  summary,
+  sites: [],
+  score: 1,
+  details: [],
+});
+
+export const count = (amount: number, noun: string): string => `${amount} ${noun}${amount === 1 ? '' : 's'}`;

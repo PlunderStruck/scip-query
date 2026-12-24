@@ -38,12 +38,6 @@ import { quoteShellArgument } from '../platform/shell-arguments.js';
 import { writeJsonAtomic } from '../storage/atomic-json.js';
 import { isNonNegativeInteger, isRecordObject, isSha256Hex, isScipQueryProducer } from '../domain/record-validation.js';
 import { finalizeSourceEmission, runWithSourceEmissionInvocation } from './source-emission-session.js';
-export {
-  CLIENT_SAFE_OUTPUT_BYTES,
-  DEFAULT_OUTPUT_PAGE_SIZE,
-  HUMAN_OUTPUT_PAGE_CONTENT_BYTES,
-  JSON_OUTPUT_PAGE_CONTENT_BYTES,
-} from '../platform/terminal-output.js';
 
 export const CLI_OUTPUT_PAGE_KIND = 'scip-query-output-page' as const;
 export const CLI_OUTPUT_PAGE_SCHEMA_VERSION = 1 as const;

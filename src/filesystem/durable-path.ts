@@ -13,7 +13,7 @@ export interface DirectoryDurabilityRuntime {
   closeFile(fd: number): void;
 }
 
-export const NODE_DIRECTORY_DURABILITY_RUNTIME: DirectoryDurabilityRuntime = Object.freeze({
+const NODE_DIRECTORY_DURABILITY_RUNTIME: DirectoryDurabilityRuntime = Object.freeze({
   platform: process.platform,
   pathExists: (path: string) => existsSync(path),
   makeDirectory: (path: string) => mkdirSync(path, { recursive: true }),

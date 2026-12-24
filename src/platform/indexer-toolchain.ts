@@ -12,7 +12,7 @@ import { cliPackageRoot } from './cli-version.js';
 
 const requireFromHere = createRequire(import.meta.url);
 
-export type IndexerToolchain = Pick<
+type IndexerToolchain = Pick<
   IndexerConfig,
   'language' | 'indexerBinary' | 'binaryAliases' | 'projectLocalBinaries' | 'bundledNpmPackage' | 'installUrl'
 >;

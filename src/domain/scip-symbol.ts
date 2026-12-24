@@ -225,6 +225,30 @@ export function shortenSymbol(raw: string): string {
   return parts.join(':');
 }
 
+/** Name of a symbol within its own file, such as `Store.read()`, for output that already names the file. */
+export function nameInFile(raw: string): string {
+  const parsed = parseSymbol(raw);
+  if (!('descriptors' in parsed)) return shortenSymbol(raw);
+  const names = parsed.descriptors
+    .filter((descriptor) => descriptor.suffix !== 'namespace')
+    .map(shortDescriptorName)
+    .filter(Boolean);
+  return names.length > 0 ? names.join('.') : shortenSymbol(raw);
+}
+
+/** A name as people write it, without what an indexer adds to tell accessors and unnamed objects apart. */
+export const plainName = ({ name }: ScipDescriptor): string => name.replace(/^<[gs]et>|\$\d+$|^["'<]|["'>]$/g, '');
+
+/** What people call a symbol. `null` for parameters and for what has no name of its own. The engine names its own symbols. */
+export function lookupName(raw: string): string | null {
+  const parsed = parseSymbol(raw);
+  const last = 'descriptors' in parsed ? parsed.descriptors.at(-1) : undefined;
+  if (!last || last.suffix === 'parameter' || last.suffix === 'type-param') return null;
+  // scip-python's name for a whole file.
+  if (last.suffix === 'meta' && last.name === '__init__') return null;
+  return plainName(last) || null;
+}
+
 function shortDescriptorName(desc: ScipDescriptor): string {
   const name = desc.suffix === 'namespace' ? stripSourceExtension(desc.name) : desc.name;
   if (!name) return '';
@@ -262,32 +286,6 @@ export function leafName(raw: string): string {
   return last.name;
 }
 
-/**
- * The leaf name qualified by its enclosing type when it has one
- * (`BaseLogger log`, `StatusBadgeRelay normalizeBadgeStatus`); a free function
- * is its leaf alone. Package, directory, and file descriptors are never
- * included, so a detector reading names for vocabulary does not see the
- * directory a symbol lives in.
- */
-export function ownerQualifiedLeafName(raw: string): string {
-  const parsed = parseSymbol(raw);
-  if ('kind' in parsed && parsed.kind === 'local') return parsed.id;
-  const descriptors = (parsed as ScipSymbol).descriptors;
-  const last = descriptors[descriptors.length - 1];
-  if (!last) return '';
-  const owner = descriptors[descriptors.length - 2];
-  return owner && owner.suffix === 'type' ? `${owner.name} ${last.name}` : last.name;
-}
-
-/** The enclosing type's name when the symbol is a member declared on one, else null. */
-export function ownerTypeName(raw: string): string | null {
-  const parsed = parseSymbol(raw);
-  if ('kind' in parsed && parsed.kind === 'local') return null;
-  const descriptors = (parsed as ScipSymbol).descriptors;
-  const owner = descriptors[descriptors.length - 2];
-  return owner && owner.suffix === 'type' ? owner.name : null;
-}
-
 /** Return the suffix of the last descriptor, if the symbol parsed cleanly. */
 export function leafSuffix(raw: string): DescriptorSuffix | null {
   const parsed = parseSymbol(raw);
@@ -304,6 +302,8 @@ export function leafSuffix(raw: string): DescriptorSuffix | null {
 export function isCallableSymbol(raw: string): boolean {
   return raw.endsWith('().') || leafSuffix(raw) === 'method';
 }
+
+export const isTypeSymbol = (raw: string): boolean => leafSuffix(raw) === 'type';
 
 /** True when the symbol represents a callable/function-like definition. */
 export function isFunctionLikeSymbol(raw: string): boolean {
@@ -357,36 +357,6 @@ export function isInRustTestModule(symbol: string): boolean {
     if (d?.suffix === 'namespace' && d.name && TEST_MOD_NAMES.has(d.name)) return true;
   }
   return false;
-}
-
-/**
- * Determine whether `candidateRaw` is a direct child of `parentRaw`
- * in the SCIP descriptor chain.
- */
-export function isDirectChildSymbol(parentRaw: string, candidateRaw: string): boolean {
-  const parent = parseSymbol(parentRaw);
-  const candidate = parseSymbol(candidateRaw);
-
-  if ('kind' in parent || 'kind' in candidate) {
-    return false;
-  }
-
-  const parentDescriptors = (parent as ScipSymbol).descriptors;
-  const candidateDescriptors = (candidate as ScipSymbol).descriptors;
-
-  if (candidateDescriptors.length !== parentDescriptors.length + 1) {
-    return false;
-  }
-
-  for (let i = 0; i < parentDescriptors.length; i++) {
-    const parentDesc = parentDescriptors[i]!;
-    const candidateDesc = candidateDescriptors[i]!;
-    if (parentDesc.name !== candidateDesc.name || parentDesc.suffix !== candidateDesc.suffix) {
-      return false;
-    }
-  }
-
-  return true;
 }
 
 /**

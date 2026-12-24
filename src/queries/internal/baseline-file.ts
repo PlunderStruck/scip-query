@@ -14,9 +14,9 @@ import type { ScipDatabase } from '../../storage/db.js';
 import { shortenSymbol } from '../../symbols/symbol-parser.js';
 import { readSmallArtifactText } from '../../storage/bounded-artifact.js';
 
-export const DEFAULT_BASELINE_FILENAME = '.scipquery-baseline.json';
+const DEFAULT_BASELINE_FILENAME = '.scipquery-baseline.json';
 
-export interface HealthBaselineFile {
+interface HealthBaselineFile {
   version: 1;
   findings: string[];
 }
@@ -34,7 +34,7 @@ export interface BaselineComparison {
  * repository-qualified symbol names. Other detector identities, including
  * architecture findings, pass through unchanged.
  */
-export function normalizeBaselineFindingIdentity(finding: string): string {
+function normalizeBaselineFindingIdentity(finding: string): string {
   if (finding.startsWith('similar:')) {
     const symbols = finding.slice('similar:'.length).split('|');
     if (symbols.length !== 2) return finding;
@@ -54,7 +54,7 @@ export function normalizeBaselineFindingIdentity(finding: string): string {
   return finding;
 }
 
-export function resolveBaselinePath(db: ScipDatabase, path?: string): string {
+function resolveBaselinePath(db: ScipDatabase, path?: string): string {
   if (path && isAbsolute(path)) return path;
   return join(db.config.projectRoot, path ?? DEFAULT_BASELINE_FILENAME);
 }

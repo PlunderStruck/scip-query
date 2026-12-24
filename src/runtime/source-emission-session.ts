@@ -125,26 +125,6 @@ export interface SourceEvidenceRenderOptions {
   blankAfterHeader?: boolean;
 }
 
-export interface SessionEvidenceRenderOptions {
-  kind: PersistedEvidenceItem['kind'];
-  /** Stable compiler/topology identity for the returned fact. */
-  identity: string;
-  /** Complete rendered evidence that may be replaced only by an exact receipt. */
-  content: string;
-  /** Short human identity retained in the visible receipt reference. */
-  label?: string;
-  indent?: string;
-}
-
-export interface SourceEmissionSessionSummary {
-  enabled: boolean;
-  reason?: string;
-  uniqueLines: number;
-  evidenceItems: number;
-  emissions: number;
-  rows: string[];
-}
-
 const invocationStorage = new AsyncLocalStorage<SourceEmissionInvocation>();
 
 /**
@@ -279,126 +259,6 @@ export function renderSourceEvidence(options: SourceEvidenceRenderOptions): stri
       ].join('\n');
     })
     .join('\n');
-}
-
-/**
- * Render one complete graph unit or edge, or a visible reference to the exact
- * same generation-bound evidence delivered by an earlier command.
- */
-export function renderSessionEvidence(options: SessionEvidenceRenderOptions): string {
-  const invocation = invocationStorage.getStore();
-  if (!invocation || !invocation.enabled) return options.content;
-  const active = activateSession(invocation);
-  if (!active) return options.content;
-  const contentHash = digest(options.content);
-  const prior = findLastMatching(
-    active.ledger.evidence,
-    (item) => item.kind === options.kind && item.identity === options.identity && item.contentHash === contentHash,
-  );
-  if (prior && !invocation.reemit) {
-    const label = options.label ? `; ${boundedEvidenceLabel(options.label)}` : '';
-    return (
-      `${options.indent ?? ''}[${options.kind} evidence previously emitted: receipt ${prior.receiptId}; ` +
-      `session #${prior.ordinal} via ${prior.command}${label}; not repeated]`
-    );
-  }
-  invocation.stagedEvidence.push({
-    kind: options.kind,
-    identity: options.identity,
-    contentHash,
-    receiptId: evidenceReceiptId(options.kind, options.identity, contentHash),
-    ...(options.label ? { label: boundedEvidenceLabel(options.label) } : {}),
-  });
-  return options.content;
-}
-
-export function sourceEmissionSessionSummary(reset = false): SourceEmissionSessionSummary {
-  const invocation = invocationStorage.getStore();
-  if (!invocation?.enabled) {
-    return {
-      enabled: false,
-      reason: 'No explicit SCIP_QUERY_SESSION is active; source packets render independently.',
-      uniqueLines: 0,
-      evidenceItems: 0,
-      emissions: 0,
-      rows: [],
-    };
-  }
-  const active = activateSession(invocation);
-  if (!active) {
-    return {
-      enabled: false,
-      reason:
-        'The exploration-session ledger was unavailable or contended; evidence output is fail-open for this command.',
-      uniqueLines: 0,
-      evidenceItems: 0,
-      emissions: 0,
-      rows: [],
-    };
-  }
-  if (reset) {
-    active.ledger.ranges = [];
-    active.ledger.evidence = [];
-    active.ledger.nextOrdinal = 1;
-    active.ledger.updatedAt = new Date().toISOString();
-    try {
-      writeJsonAtomic(active.ledgerPath, active.ledger, { spacing: 2, trailingNewline: true });
-    } catch {
-      return {
-        enabled: false,
-        reason: 'The exploration-session ledger could not be reset; evidence output remains fail-open.',
-        uniqueLines: 0,
-        evidenceItems: 0,
-        emissions: 0,
-        rows: [],
-      };
-    }
-  }
-  const byOrdinal = new Map<number, PersistedSourceRange[]>();
-  for (const range of active.ledger.ranges) {
-    const ranges = byOrdinal.get(range.ordinal) ?? [];
-    ranges.push(range);
-    byOrdinal.set(range.ordinal, ranges);
-  }
-  const evidenceByOrdinal = new Map<number, PersistedEvidenceItem[]>();
-  for (const item of active.ledger.evidence) {
-    const items = evidenceByOrdinal.get(item.ordinal) ?? [];
-    items.push(item);
-    evidenceByOrdinal.set(item.ordinal, items);
-  }
-  const ordinals = [...new Set([...byOrdinal.keys(), ...evidenceByOrdinal.keys()])].sort((left, right) => left - right);
-  const rows = ordinals.map((ordinal) => {
-    const ranges = byOrdinal.get(ordinal) ?? [];
-    const items = evidenceByOrdinal.get(ordinal) ?? [];
-    const command = ranges[0]?.command ?? items[0]?.command ?? 'unknown';
-    const sourceRow =
-      ranges.length === 0
-        ? null
-        : (() => {
-            const citations = ranges
-              .slice(0, 8)
-              .map((range) => displayPathRange(range.relativePath, range.startLine, range.endLine))
-              .join(', ');
-            const omitted = ranges.length > 8 ? `, ... ${ranges.length - 8} more range(s)` : '';
-            return `  #${ordinal} ${command}: ${citations}${omitted}`;
-          })();
-    if (items.length === 0) return sourceRow!;
-    const receipts = items
-      .slice(0, 8)
-      .map((item) => `${item.receiptId} ${item.kind}${item.label ? ` ${item.label}` : ''}`)
-      .join(', ');
-    const omitted = items.length > 8 ? `, ... ${items.length - 8} more item(s)` : '';
-    return sourceRow
-      ? `${sourceRow}\n     evidence: ${receipts}${omitted}`
-      : `  #${ordinal} ${command}: ${receipts}${omitted}`;
-  });
-  return {
-    enabled: true,
-    uniqueLines: uniqueCoveredLineCount(active.ledger.ranges),
-    evidenceItems: active.ledger.evidence.length,
-    emissions: new Set([...byOrdinal.keys(), ...evidenceByOrdinal.keys()]).size,
-    rows,
-  };
 }
 
 function sourceChunks(
@@ -754,35 +614,6 @@ function uniqueStagedEvidence(items: readonly StagedEvidenceItem[]): StagedEvide
   return result;
 }
 
-function uniqueCoveredLineCount(ranges: readonly PersistedSourceRange[]): number {
-  const byPath = new Map<string, Array<{ startLine: number; endLine: number }>>();
-  for (const range of ranges) {
-    const pathRanges = byPath.get(range.relativePath) ?? [];
-    pathRanges.push(range);
-    byPath.set(range.relativePath, pathRanges);
-  }
-  let total = 0;
-  for (const pathRanges of byPath.values()) {
-    pathRanges.sort((left, right) => left.startLine - right.startLine || left.endLine - right.endLine);
-    let start = -1;
-    let end = -1;
-    for (const range of pathRanges) {
-      if (start < 0) {
-        start = range.startLine;
-        end = range.endLine;
-      } else if (range.startLine <= end + 1) {
-        end = Math.max(end, range.endLine);
-      } else {
-        total += end - start + 1;
-        start = range.startLine;
-        end = range.endLine;
-      }
-    }
-    if (start >= 0) total += end - start + 1;
-  }
-  return total;
-}
-
 function sourceEmissionRoot(): string {
   const configured = process.env[SOURCE_EMISSION_ROOT_ENV];
   if (!configured) return join(tmpdir(), `scip-query-source-sessions-${process.getuid?.() ?? 'user'}`);
@@ -795,18 +626,6 @@ function resolveSourceEmissionSessionIdentity(): string | undefined {
   if (!explicit) return undefined;
   if (explicit.length > MAX_SESSION_NAME_CHARACTERS || !/^[A-Za-z0-9._:-]+$/.test(explicit)) return undefined;
   return `explicit:${explicit}`;
-}
-
-function evidenceReceiptId(kind: PersistedEvidenceItem['kind'], identity: string, contentHash: string): string {
-  return `ev-${createHash('sha256').update(kind).update('\0').update(identity).update('\0').update(contentHash).digest('hex').slice(0, 12)}`;
-}
-
-function boundedEvidenceLabel(label: string): string {
-  const normalized = label
-    .replace(/[\r\n\t]+/gu, ' ')
-    .replace(/\s+/gu, ' ')
-    .trim();
-  return normalized.length <= 160 ? normalized : `${normalized.slice(0, 157)}...`;
 }
 
 function digest(value: string): string {

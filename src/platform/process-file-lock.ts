@@ -25,7 +25,7 @@ export interface ProcessFileLockRecord {
   detail?: Record<string, unknown>;
 }
 
-export interface ProcessFileLockOwner {
+interface ProcessFileLockOwner {
   pid: number;
   processIdentity?: ProcessIdentity;
 }
@@ -91,7 +91,7 @@ export interface ProcessFileLock {
  * restart, a missing name is harmless and a resurrected record names a dead
  * process instance that the normal guarded recovery path can reclaim.
  */
-export type ProcessFileLockDirectoryDurability = 'durable' | 'recoverable';
+type ProcessFileLockDirectoryDurability = 'durable' | 'recoverable';
 
 // scip-query: ignore-stale -- Capability port isolates process and filesystem effects for fault testing.
 export interface ProcessFileLockRuntime {
@@ -129,16 +129,9 @@ export const NODE_PROCESS_FILE_LOCK_RUNTIME: ProcessFileLockRuntime = Object.fre
   removeFile: (path: string) => unlinkSync(path),
 });
 
-export type LegacyProcessLockDecoder = (value: unknown) => ProcessFileLockOwner | null;
+type LegacyProcessLockDecoder = (value: unknown) => ProcessFileLockOwner | null;
 
-/** Reads the PID-only ownership records written before versioned lock publication. */
-export const decodeLegacyPidLock: LegacyProcessLockDecoder = (value) => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const pid = (value as { pid?: unknown }).pid;
-  return typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 ? { pid } : null;
-};
-
-export interface TryAcquireProcessFileLockOptions {
+interface TryAcquireProcessFileLockOptions {
   kind: string;
   detail?: Record<string, unknown>;
   pid?: number;
@@ -150,7 +143,7 @@ export interface TryAcquireProcessFileLockOptions {
   runtime?: ProcessFileLockRuntime;
 }
 
-export type TryAcquireProcessFileLockResult =
+type TryAcquireProcessFileLockResult =
   | { kind: 'acquired'; lock: ProcessFileLock; reclaimed?: ProcessFileLockObservation }
   | { kind: 'contended'; observation: ProcessFileLockObservation };
 
@@ -227,7 +220,7 @@ export function readProcessFileLock(
   return { state: 'malformed', raw, identity, parsed };
 }
 
-export function parseProcessFileLockRecord(value: unknown): ProcessFileLockRecord | null {
+function parseProcessFileLockRecord(value: unknown): ProcessFileLockRecord | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const parsed = value as Partial<ProcessFileLockRecord>;
   if (!validProcessLockOwner(parsed) || !validProcessLockMetadata(parsed)) return null;

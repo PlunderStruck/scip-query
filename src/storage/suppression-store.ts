@@ -26,7 +26,7 @@ import {
   type RecordCompatibilitySummary,
 } from '../domain/record-compatibility.js';
 
-export const SUPPRESSION_DIR = join('.scipquery', 'suppressions');
+const SUPPRESSION_DIR = join('.scipquery', 'suppressions');
 export const SUPPRESSION_FILE_KIND = 'scip-query-suppression';
 export const LEGACY_SUPPRESSION_FILE_SCHEMA_VERSION = 1;
 export const SUPPRESSION_FILE_SCHEMA_VERSION = 2;
@@ -49,7 +49,7 @@ export type SuppressionFileRecordV1 = Omit<FindingSuppression, 'createdAt' | 'de
     decision?: never;
   };
 
-export type SuppressionFileRecordV2 = Omit<FindingSuppression, 'createdAt' | 'decision'> &
+type SuppressionFileRecordV2 = Omit<FindingSuppression, 'createdAt' | 'decision'> &
   SuppressionFileRecordEnvelope & {
     schemaVersion: typeof SUPPRESSION_FILE_SCHEMA_VERSION;
     decision: SuppressionDecision;
@@ -57,19 +57,19 @@ export type SuppressionFileRecordV2 = Omit<FindingSuppression, 'createdAt' | 'de
 
 export type SuppressionFileRecord = SuppressionFileRecordV1 | SuppressionFileRecordV2;
 
-export interface DecodedSuppressionFile {
+interface DecodedSuppressionFile {
   state: 'legacy' | 'current';
   suppression: FindingSuppression;
   record: FindingSuppression | (Omit<SuppressionFileRecord, 'kind'> & { kind?: typeof SUPPRESSION_FILE_KIND });
   schemaVersion: 0 | typeof LEGACY_SUPPRESSION_FILE_SCHEMA_VERSION | typeof SUPPRESSION_FILE_SCHEMA_VERSION;
 }
 
-export interface RejectedSuppressionFile {
+interface RejectedSuppressionFile {
   state: Exclude<RecordCompatibilityState, 'legacy' | 'current'>;
   error: string;
 }
 
-export interface SuppressionDirReadResult {
+interface SuppressionDirReadResult {
   suppressions: FindingSuppression[];
   compatibility: RecordCompatibilitySummary;
   /** Human-readable notes corresponding one-to-one with omitted record candidates. */

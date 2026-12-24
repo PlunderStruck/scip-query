@@ -1,18 +1,25 @@
 import type { ScipDatabase } from '../../storage/db.js';
-import { resolveSymbol } from '../../symbols/symbol-lookup.js';
-import { getCalleeRowsForSymbol, calleeEvidenceStrength } from '../../symbols/graph/call-graph-evidence.js';
-import { getCallerRowsForSymbol } from '../../symbols/graph/call-graph-evidence.js';
-import { isFunctionLikeSymbol, shortenSymbol } from '../../symbols/symbol-parser.js';
-import { symbolSemanticEvidence } from '../../semantic/symbol-evidence.js';
+import { findFirstSymbolMatch } from '../../symbols/symbol-lookup.js';
+import {
+  calleeEvidenceStrength,
+  calleeRows,
+  callerRows,
+  type CalleeRow,
+  type CallEvidence,
+  type CallerRow,
+} from '../../symbols/graph/calls.js';
+import { nameInFile } from '../../symbols/symbol-parser.js';
 import { uniqueSymbolFileRows } from '../query-utils.js';
 
 export interface CallGraphEvidenceRow {
   symbol: string;
   shortName: string;
   file: string;
-  relationship: 'resolved-call' | 'source-call-candidate' | 'reference-candidate' | 'chunk-candidate';
+  relationship: 'resolved-call' | 'source-call-candidate' | 'reference-candidate';
   evidenceStrength: 'exact' | 'candidate';
-  evidenceSource: string;
+  evidenceSource: CallEvidence;
+  /** Zero-based line of the first use inside the caller, or of the call inside the target. */
+  line: number;
   /** `render` when the edge is a rendered component element (`<Child />`) rather than a call expression. */
   interaction?: 'render';
 }
@@ -20,21 +27,11 @@ export interface CallGraphEvidenceRow {
 export interface CallGraphResult {
   symbol: string;
   shortName: string;
-  /** Symbols that call this one (incoming) */
-  callers: Array<{
-    symbol: string;
-    shortName: string;
-    file: string;
-  }>;
-  /** Symbols called by this one (outgoing) */
-  callees: Array<{
-    symbol: string;
-    shortName: string;
-    file: string;
-  }>;
-  callerEvidence?: CallGraphEvidenceRow[];
-  calleeEvidence?: CallGraphEvidenceRow[];
-  coverage?: {
+  /** Declarations that call this one, and files that do so at module level. */
+  callers: CallGraphEvidenceRow[];
+  /** What this one calls. */
+  callees: CallGraphEvidenceRow[];
+  coverage: {
     scope: 'indexed-static-call-graph';
     blindSpots: string[];
   };
@@ -44,87 +41,65 @@ export interface CallGraphResult {
  * Build a call graph for a symbol: who calls it (incoming) and
  * what it calls (outgoing).
  *
- * Incoming: other symbols whose definition ranges contain a reference to this symbol.
- * Outgoing: symbols referenced within this symbol's definition range.
+ * Incoming: declarations that call this symbol or pass it on, and files that do so at module level.
+ * Outgoing: symbols called within this symbol's body.
  */
-export function callGraph(
-  db: ScipDatabase,
-  symbolPattern: string,
-  opts: { semantic?: boolean } = {},
-): CallGraphResult | null {
-  // Find the target symbol and its definition range
-  const resolution = resolveSymbol(db, symbolPattern);
-  if (resolution.candidates.length > 0) throw new Error(`Ambiguous symbol: ${symbolPattern}. Use an exact symbol.`);
-  const target = resolution.match;
-
+export function callGraph(db: ScipDatabase, symbolPattern: string): CallGraphResult | null {
+  const target = findFirstSymbolMatch(db, symbolPattern);
   if (!target) return null;
 
-  const includeSemantic = opts.semantic !== false;
-  // Reference evidence also contains imports, type annotations, and module
-  // ownership rows. Those belong in refs/dataflow, not in a graph whose
-  // contract says every incoming row is a symbol that calls the target.
-  const callerRows = getCallerRowsForSymbol(db, target, {
-    semantic: includeSemantic,
-    semanticEvidence: symbolSemanticEvidence,
-  }).filter((caller) => isFunctionLikeSymbol(caller.symbol));
-
-  // CALLEES: symbols referenced within our target's definition range.
-  const calleeRows = uniqueSymbolFileRows(
-    getCalleeRowsForSymbol(db, target, {
-      additive: true,
-      callableOnly: true,
-      semantic: includeSemantic,
-      semanticEvidence: symbolSemanticEvidence,
-    }).sort(
-      (left, right) =>
-        Number(calleeEvidenceStrength(right.source) === 'exact') -
-        Number(calleeEvidenceStrength(left.source) === 'exact'),
-    ),
+  // A use that does not invoke the target still matters when the target is a
+  // value that can be passed along and called later. For a type it is only an
+  // annotation, which belongs in refs.
+  const passable = /(?:\(\+?\d*\))?\.$/.test(target.symbol);
+  const callers = callerRows(db, [target])
+    .get(target.symbolId)!
+    .filter((caller) => caller.invokes || passable);
+  const callees = uniqueSymbolFileRows(
+    calleeRows(db, [target])
+      .get(target.symbolId)!
+      .sort((left, right) => Number(isExact(right.source)) - Number(isExact(left.source))),
   );
 
-  const callerEvidence: CallGraphEvidenceRow[] = callerRows.map((r) => ({
-    symbol: r.symbol,
-    shortName: shortenSymbol(r.symbol),
-    file: r.file,
-    relationship:
-      r.source !== 'caller-map-inversion'
-        ? 'reference-candidate'
-        : r.callEvidence === 'scip-chunk'
-          ? 'chunk-candidate'
-          : calleeEvidenceStrength(r.callEvidence) === 'exact'
-            ? 'resolved-call'
-            : 'source-call-candidate',
-    evidenceStrength: r.source === 'caller-map-inversion' ? calleeEvidenceStrength(r.callEvidence) : 'candidate',
-    evidenceSource: r.callEvidence ?? r.source,
-  }));
-  const calleeEvidence: CallGraphEvidenceRow[] = calleeRows.map((r) => ({
-    symbol: r.symbol,
-    shortName: shortenSymbol(r.symbol),
-    file: r.file,
-    relationship:
-      r.source === 'scip-chunk'
-        ? 'chunk-candidate'
-        : calleeEvidenceStrength(r.source) === 'exact'
-          ? 'resolved-call'
-          : 'source-call-candidate',
-    evidenceStrength: calleeEvidenceStrength(r.source),
-    evidenceSource: r.source,
-    ...(r.kind === 'jsx-render' ? { interaction: 'render' as const } : {}),
-  }));
   return {
     symbol: target.symbol,
-    shortName: shortenSymbol(target.symbol),
-    callers: callerEvidence.map(({ symbol, shortName, file }) => ({ symbol, shortName, file })),
-    callees: calleeEvidence.map(({ symbol, shortName, file }) => ({ symbol, shortName, file })),
-    callerEvidence,
-    calleeEvidence,
+    shortName: nameInFile(target.symbol),
+    callers: callers.map(callerEvidenceRow),
+    callees: callees.map(calleeEvidenceRow),
     coverage: {
       scope: 'indexed-static-call-graph',
       blindSpots: [
-        'unresolved dynamic dispatch and reflection',
-        'external or unindexed callees without a resolved symbol identity',
-        'SCIP chunk co-occurrence and source-name resolution are candidate call evidence',
+        'dynamic dispatch and reflection',
+        'calls into packages outside this project',
+        'candidate rows rest on imports or an interface member rather than on the function that runs',
       ],
     },
   };
 }
+
+function callerEvidenceRow({ symbol, file, source, line, invokes }: CallerRow): CallGraphEvidenceRow {
+  return {
+    symbol,
+    shortName: symbol === file ? '(module level)' : nameInFile(symbol),
+    file,
+    relationship: !invokes ? 'reference-candidate' : isExact(source) ? 'resolved-call' : 'source-call-candidate',
+    evidenceStrength: invokes ? calleeEvidenceStrength(source) : 'candidate',
+    evidenceSource: source,
+    line,
+  };
+}
+
+function calleeEvidenceRow({ symbol, file, source, line, kind }: CalleeRow): CallGraphEvidenceRow {
+  return {
+    symbol,
+    shortName: nameInFile(symbol),
+    file,
+    relationship: isExact(source) ? 'resolved-call' : 'source-call-candidate',
+    evidenceStrength: calleeEvidenceStrength(source),
+    evidenceSource: source,
+    line,
+    ...(kind === 'jsx-render' && { interaction: 'render' }),
+  };
+}
+
+const isExact = (source: CallEvidence): boolean => calleeEvidenceStrength(source) === 'exact';

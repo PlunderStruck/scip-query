@@ -2,7 +2,7 @@ import type { ObservationReceipt } from './observation-receipt.js';
 
 // ── Auto-Install Types ────────────────────────────────────
 
-export interface InstallMethod {
+interface InstallMethod {
   /** Human-readable label (e.g., "npm", "pip", "go install") */
   label: string;
   /** Immutable package/module identity requested from the installer. */
@@ -56,8 +56,6 @@ export const SUPPORTED_LANGUAGES: readonly SupportedLanguage[] = [
   'clojure',
 ];
 
-export type TypeScriptProjectMode = 'single' | 'workspace';
-
 export interface IndexerConfig {
   language: SupportedLanguage;
   /** Preferred executable name for the indexer */
@@ -69,14 +67,7 @@ export interface IndexerConfig {
   /** Command to check if the indexer is installed */
   checkCommand: string;
   /** Returns the binary + args array for execFileSync (no shell injection) */
-  indexArgs: (opts: {
-    projectRoot: string;
-    outputPath: string;
-    pnpmWorkspaces?: boolean;
-    indexerBinary: string;
-    projectPath?: string;
-    configPath?: string;
-  }) => {
+  indexArgs: (opts: { projectRoot: string; outputPath: string; indexerBinary: string; configPath?: string }) => {
     binary: string;
     args: string[];
   };
@@ -102,34 +93,20 @@ export interface IndexerConfig {
 export interface ScipQueryConfig {
   /** Path to the SQLite database (index.db) */
   dbPath: string;
-  /** Path to the SCIP protobuf index (index.scip) */
-  indexPath: string;
   /** Project root directory */
   projectRoot: string;
   /** Committed identity shared by branches, clones, and forks intended to merge into one project history. */
   collaborationDomainId?: string;
-  /** Persistent cache path used when the indexed database is a temporary publish candidate. */
-  evidenceDbPath?: string;
-  /** Internal repository-level read-through cache for proven content-addressed evidence products. */
-  sharedEvidenceDbPath?: string;
   /** Project-specific externally-live roots for dead-code filtering */
   entryRoots?: EntryRootsConfig;
   /** Paths to .gitignore files to load for filtering */
   gitignorePaths?: string[];
-  /** Optional semantic-provider configuration */
-  semantic?: SemanticConfig;
   /** Machine-readable accepted findings. */
   suppressions?: FindingSuppression[];
   /** Project-declared file groups that intentionally change together. */
   declaredCouplings?: DeclaredCouplingConfig[];
-  /** Optional analyzer configuration. */
-  locality?: LocalityConfig;
   /** Project-owned architectural boundaries and dependency rules. */
   architecture?: ArchitectureConfig;
-  /** Enumeration-rot contracts: a declared key set that must track a ground-truth source. */
-  coverageContracts?: CoverageContractConfig[];
-  /** Documentation policy (snapshot-doc exemptions, ...). */
-  docs?: DocsConfig;
 }
 
 // ── Project Config (.scipquery.json) ───────────────────────
@@ -149,68 +126,21 @@ export interface ProjectConfig {
   languages?: SupportedLanguage[];
   /** Number of indexer workers to run at once (default: adaptive, max 8) */
   indexerConcurrency?: number;
-  /** Watch mode settings */
-  watch?: WatchConfig;
   /** Per-language indexer overrides */
   indexer?: Partial<Record<SupportedLanguage, IndexerOverrides>>;
   /** Override the database storage path (default: ~/.cache/scip-query/<hash>/) */
   dbPath?: string;
   /** Project-specific externally-live roots for dead-code filtering */
   entryRoots?: EntryRootsConfig;
-  /** Optional semantic-provider configuration */
-  semantic?: SemanticConfig;
   /** Machine-readable accepted findings. */
   suppressions?: FindingSuppression[];
   /** Project-declared file groups that intentionally change together. */
   declaredCouplings?: DeclaredCouplingConfig[];
-  /** Optional locality analyzer configuration. */
-  locality?: LocalityConfig;
   /** Project-owned architectural boundaries and dependency rules. */
   architecture?: ArchitectureConfig;
-  /** Enumeration-rot contracts: a declared key set that must track a ground-truth source. */
-  coverageContracts?: CoverageContractConfig[];
-  /** Documentation policy (snapshot-doc exemptions, ...). */
-  docs?: DocsConfig;
 }
 
-// ── Coverage Contracts ─────────────────────────────────────
-// "Enumeration rot": a hand-written key set (an object literal, a string
-// array, a markdown list) that is supposed to enumerate the same things as
-// some ground-truth source (a directory listing, the registered-command
-// list, ...) but drifts because nothing enforces it. A coverage contract
-// declares that relationship so health and focused detectors can catch the drift the
-// day it happens instead of via a human audit months later.
-
-export type CoverageContractKeySpec =
-  | { type: 'object-literal-keys'; identifier: string }
-  | { type: 'string-array'; identifier: string }
-  | { type: 'markdown-list'; marker: string };
-
-export type CoverageContractSourceSpec =
-  | { type: 'top-level-dirs'; path: string }
-  | { type: 'file-glob'; pattern: string }
-  | { type: 'registered-commands' }
-  | { type: 'builtin-skills' };
-
-export interface CoverageContractConfig {
-  /** Human-readable name for the contract, used in finding messages. */
-  name: string;
-  /** File the declared key set is extracted from. */
-  file: string;
-  /** How to extract the declared key set from `file`. */
-  keys: CoverageContractKeySpec;
-  /** The ground-truth source the declared key set must track. */
-  mustEqual: CoverageContractSourceSpec;
-  /** When false (the default), declared keys with no ground-truth match are also flagged. */
-  allowExtra?: boolean;
-}
-
-export interface LocalityConfig {
-  /** Folder names that should be treated as architectural ownership boundaries. */
-  architecturalBoundarySegments?: string[];
-}
-
-export interface ArchitectureBoundaryConfig {
+interface ArchitectureBoundaryConfig {
   /** Stable name used by dependency rules and reports. */
   name: string;
   /** Project-relative exact paths or trailing /* and /** patterns owned by this boundary. */
@@ -308,18 +238,7 @@ export interface ArchitectureConfig {
   testPaths?: string[];
 }
 
-export interface DocsConfig {
-  /**
-   * Glob patterns (see src/analysis/glob-match.ts for supported syntax) for
-   * dated snapshot docs that intentionally cite code "as of" a moment in
-   * time — excluded from doc-drift's
-   * default findings. A `<!-- scip-query: snapshot -->` marker inside a doc
-   * has the same effect regardless of its path.
-   */
-  snapshotPaths?: string[];
-}
-
-export interface DeclaredCouplingConfig {
+interface DeclaredCouplingConfig {
   /** Human-readable name for the maintenance unit. */
   name: string;
   /** Exact relative file paths that form one intentional co-change group. */
@@ -386,21 +305,7 @@ export interface FindingSuppression {
   decision?: SuppressionDecision;
 }
 
-export interface SemanticConfig {
-  typescript?: TypeScriptSemanticConfig;
-  rust?: {
-    /** Optional rust-analyzer executable path/name for future semantic backend use. */
-    rustAnalyzerPath?: string;
-  };
-}
-
-// scip-query: ignore-stale — exported config surface even when only referenced structurally.
-export interface TypeScriptSemanticConfig {
-  /** Explicit tsconfig paths, relative to project root unless absolute */
-  tsconfigs?: string[];
-}
-
-export interface EntryRootsConfig {
+interface EntryRootsConfig {
   /** Any symbol defined in these path prefixes is externally live */
   pathPrefixes?: string[];
   /** Any symbol defined in these exact files is externally live */
@@ -411,57 +316,7 @@ export interface EntryRootsConfig {
   qualifiedVars?: string[];
 }
 
-export interface WatchConfig {
-  /** Enable file watching (default: false, must opt in) */
-  enabled?: boolean;
-  /** Let ordinary commands start the background watch service (default: false). */
-  autoStart?: boolean;
-  /** Permit watcher-triggered whole-project indexers after an incremental miss (default: false). */
-  allowExpensiveRebuild?: boolean;
-  /** Ms to wait after the last file change before triggering reindex (default: 2000) */
-  debounceMs?: number;
-  /** Requested ms between reindex completions; values below 5000 use the 5000ms safety floor. */
-  cooldownMs?: number;
-  /** Ms between Git HEAD/index state checks (default: 2000) */
-  gitPollMs?: number;
-  /** Ms of clean inactivity before the background watcher exits; 0 keeps it running (default: 900000) */
-  idleTimeoutMs?: number;
-  /** Let project agent hooks refresh stale indexes without a live watch process (default: true) */
-  autoRefresh?: boolean;
-  /** Extra glob patterns to ignore beyond .gitignore */
-  ignore?: string[];
-  /** Rolling admission guard for automatic watcher rebuilds. */
-  resourceBudget?: WatchResourceBudgetConfig;
-}
-
-export interface WatchResourceBudgetConfig {
-  /** Enable automatic rebuild admission limits (default: true). */
-  enabled?: boolean;
-  /** Rolling observation window in milliseconds (default: 900000 / 15 minutes). */
-  windowMs?: number;
-  /** Completed rebuilds allowed inside the window before automatic work pauses (default: 2). */
-  maxRebuilds?: number;
-  /** Estimated bytes written inside the window before automatic work pauses (default: 1 GiB). */
-  maxEstimatedWriteBytes?: number;
-}
-
-export interface IndexerOverrides {
-  /** Enable pnpm workspace support (TypeScript) */
-  pnpmWorkspaces?: boolean;
-  /** TypeScript indexing strategy: one inferred project, or parallel workspace project roots */
-  projectMode?: TypeScriptProjectMode;
-  /** Explicit TypeScript project roots or tsconfig paths, relative to project root unless absolute */
-  projects?: string[];
+interface IndexerOverrides {
   /** Indexer-specific config file path, relative to project root */
   configPath?: string;
-  /** Maximum TypeScript compiler programs retained by the watch worker (default: 8). */
-  maxWarmSessions?: number;
-  /** Retire an idle TypeScript index worker after this many milliseconds (default: 600000; 0 keeps it warm). */
-  workerIdleMs?: number;
-  /** Retire the TypeScript index worker after a response reaches this heap usage, in MiB. */
-  workerSoftMemoryMb?: number;
-  /** Hard heap limit for the bounded TypeScript document worker, in MiB (default: 4096). */
-  workerHeapMb?: number;
-  /** Heap limit for an explicitly authorized whole-project TypeScript indexer, in MiB. */
-  maxHeapMb?: number;
 }

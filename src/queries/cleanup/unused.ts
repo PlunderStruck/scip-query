@@ -1,0 +1,557 @@
+/**
+ * TypeScript and JavaScript code nothing runs. A file is in use when it can be
+ * reached over imports from a file something loads. A declaration is in use
+ * when code in such a file needs it: naming it in an import, an export or its
+ * own body is not enough.
+ */
+import { entryPoints, type EntryReason } from '../../analysis/entry-points.js';
+import { sourceRole } from '../../analysis/source-roles.js';
+import { getSourceLines, getSourceText, hasSuppressionCommentCategory } from '../../source/primitives/source-text.js';
+import type { ScipDatabase } from '../../storage/db.js';
+import { namedFilePairs, projectImports, type FileImport } from '../../storage/file-imports.js';
+import { fileOccurrences } from '../../storage/scip-occurrences.js';
+import { nameInFile } from '../../symbols/symbol-parser.js';
+
+export interface UnusedFile {
+  file: string;
+  loc: number;
+  /** Files that import it, which are in the same list or are tests. */
+  importedBy: string[];
+}
+
+export interface UnusedDeclaration {
+  file: string;
+  /** Zero-based, both included. */
+  startLine: number;
+  endLine: number;
+  loc: number;
+  symbol: string;
+  symbolId: number;
+  name: string;
+  exported: boolean;
+}
+
+export interface UnusedCode {
+  /** Files nothing loads and nothing in use imports. */
+  files: UnusedFile[];
+  /** Declarations in files in use that nothing in use needs. */
+  declarations: UnusedDeclaration[];
+  /** Files only tests import. */
+  testOnlyFiles: UnusedFile[];
+  /** Declarations only tests need. */
+  testOnlyDeclarations: UnusedDeclaration[];
+  /** Declarations that are exported although only their own file needs them. */
+  needlessExports: UnusedDeclaration[];
+}
+
+/** Helpers for tests that live next to the code. Only tests using them is as it should be. */
+const TEST_SUPPORT =
+  /(?:^|[/._-])(?:fixtures?|mocks?|stubs?|fakes?|testing|storybook|test-?(?:helpers?|utils?|support|setup|harness|data|kit|cases?))(?:$|[/._-])/i;
+const PLATFORM = /\.(?:web|native|ios|android|macos|windows|electron|browser|node|server|client)(?=\.[cm]?[jt]sx?$)/;
+const DECLARATION_FILE = /\.d\.[cm]?ts$/;
+const CODE_FILE = /\.[cm]?[jt]sx?$/;
+
+export function unusedCode(db: ScipDatabase): UnusedCode {
+  const project = new ProjectUse(db);
+  const { files, declarations, testOnlyFiles, testOnlyDeclarations, unneeded } = project.unused();
+  return {
+    files: files.map((file) => project.describe(file)),
+    declarations: declarations.map(plain),
+    testOnlyFiles: testOnlyFiles.map((file) => project.describe(file)),
+    testOnlyDeclarations: testOnlyDeclarations.map(plain),
+    needlessExports: project
+      .usedOnlyAtHome()
+      .filter((one) => !unneeded.has(one.symbolId) && !project.isKept(one))
+      .map(plain),
+  };
+}
+
+const plain = ({ byDefault: _byDefault, ranges: _ranges, ...declaration }: Candidate): UnusedDeclaration => declaration;
+
+/** Zero-based, the end excluded. */
+export interface SourceRange {
+  startLine: number;
+  startChar: number;
+  endLine: number;
+  endChar: number;
+}
+
+interface DeclarationRow extends SourceRange {
+  symbolId: number;
+  symbol: string;
+  file: string;
+  /** Symbol of the file, which starts the names of all it declares. */
+  fileSymbol: string;
+  /** 0: kept to the file, 1: exported, 2: exported by default. */
+  exported: number;
+  callable: number;
+}
+
+interface Candidate extends UnusedDeclaration {
+  byDefault: boolean;
+  /** Everywhere it is declared: overloads and merged declarations have several. */
+  ranges: SourceRange[];
+}
+
+/** Who reaches what in the project, and what nobody needs. */
+export class ProjectUse {
+  /** Files whose own code the report is about. */
+  readonly judged: readonly string[];
+  /** Reached from something that runs in production. */
+  readonly live: ReadonlySet<string>;
+  /** The same and what tests reach. */
+  readonly reached: ReadonlySet<string>;
+  /** Files something other than an import loads. */
+  readonly #entries: ReadonlySet<string>;
+  readonly #ids: ReadonlyMap<string, number>;
+  readonly #fileSymbols: ReadonlyMap<string, string>;
+  readonly #imports: readonly FileImport[];
+  readonly #importers = new Map<string, Set<string>>();
+  /** Files that stand in for this one on another platform. An import resolves to one of them. */
+  readonly #variants = new Map<string, readonly string[]>();
+  /** Files whose exports are used by something the index does not show. */
+  readonly #open: ReadonlySet<string>;
+  /** Files of which someone may take the default export without naming it, with those who do. */
+  readonly #loaders: ReadonlyMap<string, ReadonlySet<string>>;
+
+  constructor(private readonly db: ScipDatabase) {
+    const documents = db.all<{ id: number; file: string; symbol: string }>(
+      `SELECT d.id, d.relative_path AS file, g.symbol FROM documents d JOIN global_symbols g ON g.id = d.symbol_id
+        WHERE d.hash IS NOT NULL ORDER BY d.relative_path`,
+    );
+    this.#ids = new Map(documents.map(({ id, file }) => [file, id]));
+    this.#fileSymbols = new Map(documents.map(({ symbol, file }) => [file, symbol]));
+    const files = [...this.#ids.keys()].filter((file) => CODE_FILE.test(file));
+    const roles = new Map(files.map((file) => [file, sourceRole(file, db.config.architecture)]));
+    this.judged = files.filter((file) => roles.get(file) === null && !DECLARATION_FILE.test(file));
+    this.#imports = projectImports(db).filter(({ target }) => target !== null);
+    const named = namedFilePairs(db);
+
+    const graph = new Map<string, string[]>();
+    const lead = (from: string, to: string): void => {
+      const targets = graph.get(from);
+      if (targets) targets.push(to);
+      else graph.set(from, [to]);
+    };
+    for (const { file, target } of this.#imports) {
+      if (file === target) continue;
+      lead(file, target!);
+      const importers = this.#importers.get(target!);
+      if (importers) importers.add(file);
+      else this.#importers.set(target!, new Set([file]));
+    }
+    for (const { from, to } of named) lead(from, to);
+    for (const family of platformFamilies(files))
+      for (const member of family) {
+        const others = family.filter((other) => other !== member);
+        for (const other of others) lead(member, other);
+        this.#variants.set(member, others);
+      }
+
+    const reasons: Map<string, EntryReason | 'script' | 'generated'> = entryPoints(db, files);
+    for (const [file, role] of roles) if (role && !reasons.has(file)) reasons.set(file, role);
+    const lonely = this.judged.filter((file) => !reasons.has(file) && !this.#importers.has(file));
+    for (const file of this.#scripts(lonely)) reasons.set(file, 'script');
+
+    const entries = [...reasons.keys()];
+    this.#entries = new Set(entries);
+    this.live = reach(
+      graph,
+      entries.filter((file) => reasons.get(file) !== 'test'),
+    );
+    this.reached = reach(graph, entries);
+
+    const open = new Set(entries.filter((file) => reasons.get(file) !== 'test' && reasons.get(file) !== 'script'));
+    for (const file of this.#passedAround()) open.add(file);
+    for (const { from, to } of named) if (reasons.get(from) === 'tool') open.add(to);
+    this.#open = this.#withReexported(open);
+    const loaders = new Map<string, Set<string>>();
+    for (const { from, to } of [
+      ...this.#imports.flatMap(({ file, target, form }) =>
+        form === 'dynamic-import' || form === 'require' ? [{ from: file, to: target! }] : [],
+      ),
+      ...named,
+    ])
+      if (this.live.has(from)) loaders.set(to, (loaders.get(to) ?? new Set()).add(from));
+    this.#loaders = loaders;
+  }
+
+  describe(file: string): UnusedFile {
+    return { file, loc: getSourceLines(this.db, file).length, importedBy: this.importersOf(file) };
+  }
+
+  readonly importersOf = (file: string): string[] => [...(this.#importers.get(file) ?? [])].sort();
+
+  /** What nothing needs, and what only tests need. `unneeded` also holds what someone decided to keep. */
+  unused() {
+    const candidates = this.#withoutUse().filter((one) => !this.#isUsedUnseen(one));
+    const reported = candidates.filter((one) => !this.#isIntended(one));
+    const byTests = this.#usedByTests(reported);
+    return {
+      files: this.judged.filter((file) => !this.reached.has(file)),
+      declarations: reported.filter(({ symbolId }) => !byTests.has(symbolId)),
+      testOnlyFiles: this.judged.filter(
+        (file) => this.reached.has(file) && !this.live.has(file) && !TEST_SUPPORT.test(file),
+      ),
+      testOnlyDeclarations: reported.filter(({ symbolId }) => byTests.has(symbolId)),
+      unneeded: new Set(candidates.map(({ symbolId }) => symbolId)),
+    };
+  }
+
+  /** The declarations among these symbols that could go once their last use has. */
+  removable(symbolIds: readonly number[]): Candidate[] {
+    const rows = this.#declarations('r.symbol_id IN (SELECT value FROM json_each(?))', JSON.stringify(symbolIds));
+    return candidates(this.#independent(rows, new Set())).filter((one) => !this.isKept(one));
+  }
+
+  /** Whether nothing is left of a file without these declarations, and no loader looks for the file. */
+  isEmptiedBy(file: string, removed: ReadonlySet<number>): boolean {
+    if (this.#entries.has(file) || this.#imports.some((one) => one.file === file && one.form.startsWith('reexport')))
+      return false;
+    const declared = this.db.all<{ id: number; symbol: string; home: string }>(
+      `SELECT r.symbol_id AS id, g.symbol, home.symbol AS home
+         FROM documents d
+         JOIN defn_enclosing_ranges r ON r.document_id = d.id AND r.symbol_id != d.symbol_id
+         JOIN global_symbols g ON g.id = r.symbol_id
+         JOIN global_symbols home ON home.id = d.symbol_id
+        WHERE d.relative_path = ?`,
+      file,
+    );
+    return (
+      declared.every(({ id, symbol, home }) => removed.has(id) || !TOP_LEVEL.test(symbol.slice(home.length))) &&
+      !this.#runs(file)
+    );
+  }
+
+  /** Whether something out of sight may use it, or its author said to keep it. */
+  isKept(one: Candidate): boolean {
+    return this.#isUsedUnseen(one) || this.#isIntended(one);
+  }
+
+  #isIntended({ file, startLine }: Candidate): boolean {
+    return hasSuppressionCommentCategory(this.db, file, startLine, 'dead');
+  }
+
+  /** Declarations of files in use that no code in use needs. */
+  #withoutUse(): Candidate[] {
+    const rows = this.#declarations(
+      `NOT EXISTS (SELECT 1 FROM mentions m JOIN chunks c ON c.id = m.chunk_id
+                    WHERE m.symbol_id = r.symbol_id AND m.role = 0 AND c.document_id NOT IN outsiders)`,
+    );
+    const constructed = this.#used(
+      rows.filter(({ symbol }) => symbol.endsWith('#')).map(({ symbol }) => constructorOf(symbol)),
+    );
+    const unneeded = rows.filter(({ symbol }) => !constructed.has(constructorOf(symbol)));
+    return candidates(this.#independent(unneeded, new Set(unneeded.map(({ symbol }) => symbol))));
+  }
+
+  /** Leaves out parts of something larger, and what is there for a reason other than being used by name. */
+  #independent(rows: readonly DeclarationRow[], wholes: ReadonlySet<string>): DeclarationRow[] {
+    return rows.filter((row) => {
+      const path = row.symbol.slice(row.fileSymbol.length);
+      if (TOP_LEVEL.test(path)) return !this.#isLeftOut(row);
+      const [, owner] = METHOD.exec(path) ?? [];
+      return (
+        owner !== undefined &&
+        row.callable === 1 &&
+        !wholes.has(row.fileSymbol + owner) &&
+        this.#isOwnMethod(row, owner)
+      );
+    });
+  }
+
+  /** Exported declarations only code of their own file needs. */
+  usedOnlyAtHome(): Candidate[] {
+    const rows = this.#declarations(
+      `r.exported > 0
+         AND NOT EXISTS (SELECT 1 FROM mentions m JOIN chunks c ON c.id = m.chunk_id
+                          WHERE m.symbol_id = r.symbol_id AND m.role = 0 AND c.document_id != r.document_id)`,
+    );
+    const constructed = this.#used(
+      rows.filter(({ symbol }) => symbol.endsWith('#')).map(({ symbol }) => constructorOf(symbol)),
+    );
+    return candidates(
+      rows.filter(
+        ({ symbol, fileSymbol }) =>
+          TOP_LEVEL.test(symbol.slice(fileSymbol.length)) && !constructed.has(constructorOf(symbol)),
+      ),
+    );
+  }
+
+  /** Whether something the index does not show may use it. */
+  #isUsedUnseen({ file, exported, byDefault, name, symbol, symbolId }: Candidate): boolean {
+    if (!exported) return false;
+    if (this.#open.has(file) || (byDefault && this.#loaders.has(file)) || this.#isTakenByName(file, name)) return true;
+    if (this.#variants.has(file) && this.#isUsedInVariant(file, symbol)) return true;
+    return this.#republished.has(symbolId) || this.#loadedWhole.has(file);
+  }
+
+  /** Whether a file that loads this one at run time holds the name. The type of what it gets can be hard to follow. */
+  #isTakenByName(file: string, name: string): boolean {
+    const word = new RegExp(String.raw`(?<![\w$])${name.replace(/\W+$/, '').replaceAll('$', String.raw`\$`)}(?![\w$])`);
+    return [...(this.#loaders.get(file) ?? [])].some((loader) => word.test(getSourceText(this.db, loader)));
+  }
+
+  /** Whether code in use needs the same export of a file for another platform. */
+  #isUsedInVariant(file: string, symbol: string): boolean {
+    const home = this.#fileSymbols.get(file)!;
+    const twins = this.#variants
+      .get(file)!
+      .flatMap((other) =>
+        this.#fileSymbols.has(other) ? [this.#fileSymbols.get(other)! + symbol.slice(home.length)] : [],
+      );
+    return this.#used(twins).size > 0;
+  }
+
+  /** Symbols that code only tests reach needs. */
+  #usedByTests(symbols: readonly UnusedDeclaration[]): Set<number> {
+    const names = new Map([...this.#ids].map(([file, id]) => [id, file]));
+    return new Set(
+      this.db
+        .all<{ symbolId: number; document: number }>(
+          `SELECT DISTINCT m.symbol_id AS symbolId, c.document_id AS document
+             FROM mentions m JOIN chunks c ON c.id = m.chunk_id
+            WHERE m.role = 0 AND m.symbol_id IN (SELECT value FROM json_each(?))`,
+          JSON.stringify(symbols.map(({ symbolId }) => symbolId)),
+        )
+        .filter(({ document }) => this.reached.has(names.get(document) ?? ''))
+        .map(({ symbolId }) => symbolId),
+    );
+  }
+
+  /** Symbols a file that is open to others names in an export. */
+  get #republished(): ReadonlySet<number> {
+    return (this.#republishedOnce ??= new Set(
+      this.db
+        .all<{ id: number }>(
+          `SELECT DISTINCT m.symbol_id AS id
+             FROM chunks c JOIN mentions m ON m.chunk_id = c.id
+            WHERE m.role = 2 AND c.document_id IN (SELECT value FROM json_each(?))`,
+          JSON.stringify([...this.#open].map((file) => this.#ids.get(file))),
+        )
+        .map(({ id }) => id),
+    ));
+  }
+  #republishedOnce?: ReadonlySet<number>;
+
+  /** Files loaded by `import()` or `require()` whose exports nobody names, so that the loader passes them on whole. */
+  get #loadedWhole(): ReadonlySet<string> {
+    if (this.#loadedWholeOnce) return this.#loadedWholeOnce;
+    const loaded = [...this.#loaders.keys()].flatMap((file) => this.#ids.get(file) ?? []);
+    const named = new Set(
+      this.db
+        .all<{ file: string }>(
+          `SELECT DISTINCT d.relative_path AS file
+             FROM json_each(?) loaded
+             JOIN documents d ON d.id = loaded.value
+             JOIN defn_enclosing_ranges r ON r.document_id = d.id AND r.exported > 0
+            WHERE EXISTS (SELECT 1 FROM mentions m JOIN chunks c ON c.id = m.chunk_id
+                           WHERE m.symbol_id = r.symbol_id AND m.role = 0 AND c.document_id != d.id)`,
+          JSON.stringify(loaded),
+        )
+        .map(({ file }) => file),
+    );
+    return (this.#loadedWholeOnce = new Set([...this.#loaders.keys()].filter((file) => !named.has(file))));
+  }
+  #loadedWholeOnce?: ReadonlySet<string>;
+
+  /** Declarations in judged files in use that meet a condition on `defn_enclosing_ranges r`. */
+  #declarations(condition: string, ...parameters: string[]): DeclarationRow[] {
+    const outsiders = [...this.#ids].filter(([file]) => !this.live.has(file)).map(([, id]) => id);
+    const judged = new Set(this.judged);
+    return this.db
+      .all<DeclarationRow>(
+        `WITH outsiders(id) AS MATERIALIZED (SELECT value FROM json_each(?))
+         SELECT r.symbol_id AS symbolId, g.symbol, d.relative_path AS file, home.symbol AS fileSymbol,
+                r.start_line AS startLine, r.start_char AS startChar, r.end_line AS endLine,
+                r.end_char AS endChar, r.exported,
+                EXISTS (SELECT 1 FROM functions f WHERE f.document_id = d.id AND f.symbol_id = r.symbol_id) AS callable
+           FROM defn_enclosing_ranges r
+           JOIN documents d ON d.id = r.document_id
+           JOIN global_symbols home ON home.id = d.symbol_id
+           JOIN global_symbols g ON g.id = r.symbol_id
+          WHERE r.symbol_id != d.symbol_id AND d.id NOT IN outsiders AND ${condition}
+          ORDER BY d.relative_path, r.start_line, r.start_char`,
+        JSON.stringify(outsiders),
+        ...parameters,
+      )
+      .filter(({ file }) => judged.has(file));
+  }
+
+  /** The symbols among these that code in use needs. */
+  #used(symbols: readonly string[]): Set<string> {
+    return new Set(
+      this.db
+        .all<{ symbol: string }>(
+          `SELECT g.symbol FROM json_each(?) wanted JOIN global_symbols g ON g.symbol = wanted.value
+            WHERE EXISTS (SELECT 1 FROM mentions m WHERE m.symbol_id = g.id AND m.role = 0)`,
+          JSON.stringify(symbols),
+        )
+        .map(({ symbol }) => symbol),
+    );
+  }
+
+  /** Files whose module object itself is handed to other code, which can then read any export. */
+  #passedAround(): string[] {
+    return this.db
+      .all<{ file: string; user: string }>(
+        `SELECT DISTINCT d.relative_path AS file, u.relative_path AS user
+           FROM documents d
+           JOIN mentions m ON m.symbol_id = d.symbol_id AND m.role = 0
+           JOIN chunks c ON c.id = m.chunk_id
+           JOIN documents u ON u.id = c.document_id`,
+      )
+      .filter(({ user }) => this.live.has(user))
+      .map(({ file }) => file);
+  }
+
+  /** What `export * from` in an open file leads to is open too. */
+  #withReexported(open: ReadonlySet<string>): Set<string> {
+    const graph = new Map<string, string[]>();
+    for (const { file, target, form } of this.#imports)
+      if (form === 'reexport-all') graph.set(file, [...(graph.get(file) ?? []), target!]);
+    return reach(graph, open);
+  }
+
+  /** Files nobody imports that do something when they are run, or offer nothing to import. */
+  #scripts(files: readonly string[]): string[] {
+    const offering = new Set(
+      this.db
+        .all<{ file: string }>(
+          `SELECT d.relative_path AS file FROM documents d
+            WHERE EXISTS (SELECT 1 FROM defn_enclosing_ranges r WHERE r.document_id = d.id AND r.exported > 0)`,
+        )
+        .map(({ file }) => file),
+    );
+    for (const { file, form } of this.#imports) if (form === 'reexport' || form === 'reexport-all') offering.add(file);
+    return files.filter((file) => !offering.has(file) || this.#runs(file));
+  }
+
+  /** Whether the file calls something outside every declaration. */
+  #runs(file: string): boolean {
+    const ranges = this.db.all<{ from: number; fromChar: number; to: number; toChar: number }>(
+      `SELECT r.start_line AS "from", r.start_char AS fromChar, r.end_line AS "to", r.end_char AS toChar
+         FROM defn_enclosing_ranges r JOIN documents d ON d.id = r.document_id
+        WHERE d.relative_path = ? AND r.symbol_id != d.symbol_id`,
+      file,
+    );
+    return (fileOccurrences(this.db, file) ?? []).some(
+      ({ form, startLine, startChar }) =>
+        (form === 'call' || form === 'construct') &&
+        !ranges.some(
+          ({ from, fromChar, to, toChar }) =>
+            (startLine > from || (startLine === from && startChar >= fromChar)) &&
+            (startLine < to || (startLine === to && startChar < toChar)),
+        ),
+    );
+  }
+
+  /** Whether it is named only to keep it out of something: `_unused`, or `omitted` in `{ omitted, ...rest }`. */
+  #isLeftOut({ file, startLine, startChar, symbol, fileSymbol }: DeclarationRow): boolean {
+    if (symbol.startsWith('_', fileSymbol.length)) return true;
+    const lines = getSourceLines(this.db, file);
+    const [first = '', ...rest] = lines.slice(startLine, startLine + 20);
+    return /^[^{}=;()]*\.\.\.[\w$]+\s*\}/.test([first.slice(startChar), ...rest].join('\n'));
+  }
+
+  /** Whether only code that names the method could call it: nothing it extends, implements or is decorated with does. */
+  #isOwnMethod({ file, startLine, symbol, symbolId }: DeclarationRow, owner: string): boolean {
+    const name = METHOD_NAME.exec(symbol)?.[1];
+    if (name === undefined || CALLED_BY_LANGUAGE.has(name) || this.#namedElsewhere(name, symbolId)) return false;
+    const lines = getSourceLines(this.db, file);
+    if (/^\s*@|\boverride\b/.test(lines[startLine] ?? '') || /^\s*@/.test(lines[startLine - 1] ?? '')) return false;
+    const type = new RegExp(String.raw`\bclass\s+${owner.slice(0, -1).replaceAll('$', String.raw`\$`)}\b([^{]*)`).exec(
+      lines.slice(0, startLine + 1).join('\n'),
+    );
+    return type !== null && !/\b(?:extends|implements)\b/.test(type[1]!);
+  }
+
+  /** Whether some other symbol of that name is needed, through which the method could be called. */
+  #namedElsewhere(name: string, except: number): boolean {
+    return (
+      this.db.get(
+        `SELECT 1 FROM global_symbols g JOIN mentions m ON m.symbol_id = g.id AND m.role = 0
+          WHERE g.display_name = ? COLLATE NOCASE AND g.id != ? LIMIT 1`,
+        name,
+        except,
+      ) !== undefined
+    );
+  }
+}
+
+const NAME = String.raw`(?:[\w$+-]+|\`[^\`]+\`)`;
+/** `declare global` and `declare module 'other'` add to something else, and are not there to be used by name. */
+const TOP_LEVEL = new RegExp(String.raw`^(?!global/|\`[^\`]*\`/)${NAME}(?:\(\)\.|\.|#|/)$`);
+const METHOD = new RegExp(String.raw`^(${NAME}#)${NAME}(?:\(\))?\.$`);
+const METHOD_NAME = /#([\w$]+)(?:\(\))?\.$/;
+const CALLED_BY_LANGUAGE: ReadonlySet<string> = new Set([
+  'toJSON',
+  'toString',
+  'valueOf',
+  'then',
+  'next',
+  'return',
+  'throw',
+  'handleEvent',
+  'connectedCallback',
+  'disconnectedCallback',
+  'attributeChangedCallback',
+  'adoptedCallback',
+]);
+
+const constructorOf = (symbol: string): string => `${symbol}\`<constructor>\`().`;
+
+/** One entry per symbol, from its first declaration, with the lines of all of them counted. */
+function candidates(rows: readonly DeclarationRow[]): Candidate[] {
+  const found = new Map<number, Candidate>();
+  for (const { symbolId, symbol, file, startLine, startChar, endLine, endChar, exported } of rows) {
+    const loc = endLine - startLine + 1;
+    const range = { startLine, startChar, endLine, endChar };
+    const known = found.get(symbolId);
+    if (known) {
+      known.loc += loc;
+      known.ranges.push(range);
+    } else
+      found.set(symbolId, {
+        file,
+        startLine,
+        endLine,
+        loc,
+        symbol,
+        symbolId,
+        name: nameInFile(symbol),
+        exported: exported > 0,
+        byDefault: exported === 2,
+        ranges: [range],
+      });
+  }
+  return [...found.values()];
+}
+
+/** Variants of one module for several platforms, of which an import names one or none. */
+function platformFamilies(files: readonly string[]): string[][] {
+  const families = new Map<string, string[]>();
+  const variants = files.filter((file) => PLATFORM.test(file));
+  if (variants.length === 0) return [];
+  const known = new Set(files);
+  for (const file of variants) {
+    const base = file.replace(PLATFORM, '').replace(CODE_FILE, '');
+    const family =
+      families.get(base) ??
+      ['.ts', '.tsx', '.js', '.jsx', '.d.ts'].map((ending) => base + ending).filter((name) => known.has(name));
+    families.set(base, [...family, file]);
+  }
+  return [...families.values()].filter((family) => family.length > 1);
+}
+
+function reach(graph: ReadonlyMap<string, readonly string[]>, from: Iterable<string>): Set<string> {
+  const seen = new Set(from);
+  const queue = [...seen];
+  for (let file = queue.pop(); file !== undefined; file = queue.pop())
+    for (const next of graph.get(file) ?? [])
+      if (!seen.has(next)) {
+        seen.add(next);
+        queue.push(next);
+      }
+  return seen;
+}

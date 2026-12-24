@@ -6,7 +6,7 @@ const PROCESS_LIST_TIMEOUT_MS = 1_000;
 const PROCESS_LIST_MAX_BYTES = 2 * 1024 * 1024;
 const TERMINATION_POLL_MS = 25;
 
-export type ProcessTreeTerminationReason =
+type ProcessTreeTerminationReason =
   | 'terminated'
   | 'identity-unavailable'
   | 'identity-mismatch'
@@ -19,7 +19,7 @@ export interface ProcessTreeTerminationResult {
   detail?: string;
 }
 
-export interface ProcessTreeMemorySample {
+interface ProcessTreeMemorySample {
   rssBytes: number;
   processCount: number;
 }
@@ -45,7 +45,7 @@ export interface OwnedProcessTree {
   readonly knownMembers: Map<number, ProcessIdentity>;
 }
 
-export interface TerminateOwnedProcessTreeOptions {
+interface TerminateOwnedProcessTreeOptions {
   gracefulMs: number;
   forceMs: number;
 }

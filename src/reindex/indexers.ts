@@ -4,80 +4,16 @@ import { LANGUAGE_INDEX_MARKERS } from '../domain/project-input.js';
 import type { SupportedLanguage, IndexerConfig } from '../domain/types.js';
 import { RUST_ANALYZER_TOOLCHAIN } from '../platform/indexer-toolchain.js';
 
-const SCIP_TYPESCRIPT_PACKAGE = '@sourcegraph/scip-typescript@0.4.0';
 const SCIP_PYTHON_PACKAGE = 'scip-python-plus@0.7.5';
 const SCIP_GO_PACKAGE = 'github.com/sourcegraph/scip-go@v0.2.7';
 const SCIP_DOTNET_PACKAGE = 'scip-dotnet@0.2.14';
 const SCIP_DART_PACKAGE = 'scip_dart@1.6.2';
 
-/**
- * Indexer configurations for each supported language.
- * Each entry describes how to produce a SCIP index for that language.
- *
- * The `scip` CLI binary is required for all languages (to convert protobuf -> SQLite).
- * Each language also needs its own SCIP indexer installed.
- */
-export const INDEXER_CONFIGS: Record<SupportedLanguage, IndexerConfig> = {
-  typescript: {
-    language: 'typescript',
-    indexerBinary: 'scip-typescript',
-    checkCommand: 'npx scip-typescript --version',
-    indexArgs: ({ outputPath, pnpmWorkspaces, indexerBinary, projectPath }) => {
-      if (projectPath) {
-        return {
-          binary: indexerBinary,
-          args: ['index', '--output', outputPath, '--no-progress-bar', '--no-global-caches', projectPath],
-        };
-      }
-      if (pnpmWorkspaces) {
-        return {
-          binary: indexerBinary,
-          args: ['index', '--pnpm-workspaces', '--output', outputPath, '--no-progress-bar', '--no-global-caches'],
-        };
-      }
-      return {
-        binary: indexerBinary,
-        args: ['index', '--output', outputPath, '--no-progress-bar', '--no-global-caches'],
-      };
-    },
-    markerFiles: [...LANGUAGE_INDEX_MARKERS.typescript],
-    installMethods: [
-      {
-        label: 'npm',
-        identity: SCIP_TYPESCRIPT_PACKAGE,
-        destination: 'npm global prefix',
-        prerequisite: 'npm',
-        binary: 'npm',
-        args: ['install', '-g', SCIP_TYPESCRIPT_PACKAGE],
-      },
-    ],
-    installUrl: 'https://github.com/sourcegraph/scip-typescript',
-    bundledNpmPackage: '@sourcegraph/scip-typescript',
-  },
+/** Languages indexed by a program scip-query runs. It indexes TypeScript and JavaScript itself. */
+export type ExternalLanguage = Exclude<SupportedLanguage, 'typescript' | 'javascript'>;
 
-  javascript: {
-    language: 'javascript',
-    indexerBinary: 'scip-typescript',
-    checkCommand: 'npx scip-typescript --version',
-    indexArgs: ({ outputPath, indexerBinary }) => ({
-      binary: indexerBinary,
-      args: ['index', '--output', outputPath, '--no-progress-bar', '--no-global-caches'],
-    }),
-    markerFiles: [...LANGUAGE_INDEX_MARKERS.javascript],
-    installMethods: [
-      {
-        label: 'npm',
-        identity: SCIP_TYPESCRIPT_PACKAGE,
-        destination: 'npm global prefix',
-        prerequisite: 'npm',
-        binary: 'npm',
-        args: ['install', '-g', SCIP_TYPESCRIPT_PACKAGE],
-      },
-    ],
-    installUrl: 'https://github.com/sourcegraph/scip-typescript',
-    bundledNpmPackage: '@sourcegraph/scip-typescript',
-  },
-
+/** How to run and install the indexer of each language. */
+export const INDEXER_CONFIGS: Record<ExternalLanguage, IndexerConfig> = {
   java: {
     language: 'java',
     indexerBinary: 'scip-java',
@@ -332,19 +268,8 @@ export const INDEXER_CONFIGS: Record<SupportedLanguage, IndexerConfig> = {
   },
 };
 
-export function temporaryRootConfigContent(opts: {
-  language: SupportedLanguage;
-  projectPath?: string;
-  pnpmWorkspaces?: boolean;
-}): string | undefined {
-  if (opts.projectPath || opts.pnpmWorkspaces) return undefined;
-  if (opts.language === 'typescript') return '{}';
-  if (opts.language === 'javascript') return '{"compilerOptions":{"allowJs":true}}';
-  return undefined;
-}
-
 /** Get the indexer config for a language */
-export function getIndexerConfig(language: SupportedLanguage): IndexerConfig {
+export function getIndexerConfig(language: ExternalLanguage): IndexerConfig {
   return INDEXER_CONFIGS[language];
 }
 
@@ -365,4 +290,16 @@ function resolveDotnetProject(projectRoot: string, suffixes: readonly string[]):
   }
 
   return null;
+}
+
+/** Languages one run of the same indexer covers, such as Java and Kotlin. */
+export function indexerGroups(languages: readonly SupportedLanguage[], root: string): ExternalLanguage[][] {
+  const groups = new Map<string, ExternalLanguage[]>();
+  for (const language of languages) {
+    if (language === 'typescript' || language === 'javascript') continue;
+    const { indexerBinary, indexArgs } = getIndexerConfig(language);
+    const command = JSON.stringify([indexerBinary, indexArgs({ projectRoot: root, outputPath: '', indexerBinary })]);
+    groups.set(command, [...(groups.get(command) ?? []), language]);
+  }
+  return [...groups.values()];
 }

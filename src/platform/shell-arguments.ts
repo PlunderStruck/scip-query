@@ -1,1 +1,1 @@
-export { quoteShellArgument, type QuoteShellArgumentOptions } from '../domain/shell-arguments.js';
+export { quoteShellArgument } from '../domain/shell-arguments.js';

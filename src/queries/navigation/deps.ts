@@ -1,45 +1,31 @@
 import type { ScipDatabase } from '../../storage/db.js';
-import { fileDependencyPaths } from '../../symbols/graph/file-dep-graph.js';
-import { resolveIndexedFile } from '../internal/file-resolution.js';
+import {
+  fileDependencies,
+  type FileDependencyDirection,
+  type FileDependencyRelation,
+} from '../../symbols/graph/file-dep-graph.js';
+import { resolveFile } from '../internal/file-resolution.js';
 
 export interface DepResult {
   relativePath: string;
-  edgeBasis?: 'symbol-references';
-  evidence?: 'cross-file SCIP references plus resolved source imports';
+  /** `symbol-use` files are never named in an import; their symbols arrive through a re-export or an inferred type. */
+  relation: FileDependencyRelation;
 }
 
 /** What internal files does this file depend on? (forward dependencies) */
 export function deps(db: ScipDatabase, filePattern: string): DepResult[] {
-  const resolvedFile = resolveIndexedFile(db, filePattern);
-  if (!resolvedFile) {
-    return [];
-  }
-
-  const rows = fileDependencyPaths(db, 'forward', [resolvedFile]);
-
-  return rows
-    .filter((relativePath) => !db.isIgnored(relativePath))
-    .map((relativePath) => ({
-      relativePath,
-      edgeBasis: 'symbol-references' as const,
-      evidence: 'cross-file SCIP references plus resolved source imports' as const,
-    }));
+  return relatedFiles(db, 'forward', filePattern);
 }
 
 /** What files depend on this file/module? (reverse dependencies) */
 export function rdeps(db: ScipDatabase, filePattern: string): DepResult[] {
-  const resolvedFile = resolveIndexedFile(db, filePattern);
-  if (!resolvedFile) {
-    return [];
-  }
+  return relatedFiles(db, 'reverse', filePattern);
+}
 
-  const rows = fileDependencyPaths(db, 'reverse', [resolvedFile]);
-
-  return rows
-    .filter((relativePath) => !db.isIgnored(relativePath))
-    .map((relativePath) => ({
-      relativePath,
-      edgeBasis: 'symbol-references' as const,
-      evidence: 'cross-file SCIP references plus resolved source imports' as const,
-    }));
+function relatedFiles(db: ScipDatabase, direction: FileDependencyDirection, filePattern: string): DepResult[] {
+  return [...fileDependencies(db, direction, [resolveFile(db, filePattern)])]
+    .map(([relativePath, relation]) => ({ relativePath, relation }))
+    .sort(
+      (left, right) => left.relation.localeCompare(right.relation) || (left.relativePath < right.relativePath ? -1 : 1),
+    );
 }

@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 
 const IS_WINDOWS = platform() === 'win32';
 
-export type CommandAvailabilitySpawn = typeof spawnSync;
+type CommandAvailabilitySpawn = typeof spawnSync;
 
 /**
  * Prove that a binary can start and report its version, rather than only
@@ -28,7 +28,7 @@ export function isBinaryAvailable(name: string): boolean {
   }
 }
 
-export interface PortableCommand {
+interface PortableCommand {
   binary: string;
   args: string[];
 }
@@ -50,7 +50,7 @@ export function toPortableCommand(binary: string, args: readonly string[]): Port
   return { binary, args: [...args] };
 }
 
-export interface ResolveSpawnableOptions {
+interface ResolveSpawnableOptions {
   lookup?: (cmd: string, args: string[]) => string;
   isWindows?: boolean;
 }

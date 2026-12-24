@@ -33,22 +33,3 @@ export async function runWithConcurrency<T, R>(
   if (firstError !== NO_ERROR) throw firstError;
   return results;
 }
-
-/**
- * Join operations that have already started and preserve the first error
- * observed while waiting for every sibling to settle.
- */
-export async function joinConcurrentOperations<T extends readonly unknown[]>(operations: {
-  [K in keyof T]: Promise<T[K]>;
-}): Promise<T> {
-  let firstError: unknown | typeof NO_ERROR = NO_ERROR;
-  const observed = operations.map((operation) =>
-    operation.catch((error: unknown) => {
-      if (firstError === NO_ERROR) firstError = error;
-      throw error;
-    }),
-  );
-  const settled = await Promise.allSettled(observed);
-  if (firstError !== NO_ERROR) throw firstError;
-  return settled.map((result) => (result as PromiseFulfilledResult<unknown>).value) as unknown as T;
-}

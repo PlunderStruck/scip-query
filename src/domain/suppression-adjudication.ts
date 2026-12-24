@@ -17,7 +17,7 @@ export interface SuppressionAdjudicationFinding {
   targetFiles?: readonly string[];
 }
 
-export interface SuppressionAdjudicationRuntime {
+interface SuppressionAdjudicationRuntime {
   now: number;
   contentHash(path: string): string | undefined;
 }
@@ -26,9 +26,9 @@ export type SuppressionAdjudicationResult =
   | { kind: 'accepted' }
   | { kind: 'expired' | 'invalidated' | 'escalated'; reasons: string[] };
 
-export const AUTOMATIC_SUPPRESSION_BURST_LIMIT = 100;
-export const AUTOMATIC_SUPPRESSION_RATIO_MINIMUM_FINDINGS = 25;
-export const AUTOMATIC_SUPPRESSION_RATIO_LIMIT = 0.9;
+const AUTOMATIC_SUPPRESSION_BURST_LIMIT = 100;
+const AUTOMATIC_SUPPRESSION_RATIO_MINIMUM_FINDINGS = 25;
+const AUTOMATIC_SUPPRESSION_RATIO_LIMIT = 0.9;
 
 export function automaticSuppressionRateIsAnomalous(accepted: number, total: number): boolean {
   return (

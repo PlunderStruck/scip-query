@@ -50,13 +50,13 @@ export interface RemoveAgentSetupResult {
   skipped: Array<{ target: string; reason: string }>;
 }
 
-export function setupAgent(
+export async function setupAgent(
   projectRoot: string,
   opts: { architectureHook?: ArchitectureHookSetupOptions | false } = {},
-): SetupAgentResult {
+): Promise<SetupAgentResult> {
   const result: SetupAgentResult = { written: [], unchanged: [], skipped: [] };
   writeInstructionsBlock(projectRoot, result);
-  if (opts.architectureHook !== false) installArchitectureStopHooks(projectRoot, result, opts.architectureHook);
+  if (opts.architectureHook !== false) await installArchitectureStopHooks(projectRoot, result, opts.architectureHook);
   return result;
 }
 
@@ -79,12 +79,12 @@ function writeInstructionsBlock(projectRoot: string, result: SetupAgentResult): 
     '',
     ...GENERATED_AGENT_COMMAND_CATALOG,
     '- Before a substantial change, identify the existing implementation path, comparable features, shared owners and affected consumers. Document reuse and extension choices in the plan. Confirm behavior with ordinary source reads and tests.',
-    '- Use `context` for reuse/impact candidates and `evidence` for a specific relationship question. Existing file:line locations are valid roots; symbol lookup and `outline` are optional when parsed identity or nesting helps. Avoid repeating source through `code` or `inspect` when ordinary file tools already establish it.',
+    '- Use `context` for reuse/impact candidates and `evidence` for a specific relationship question. Existing file:line locations are valid roots; symbol lookup and `outline` are optional when parsed identity or nesting helps. Avoid repeating source through `code` when ordinary file tools already establish it.',
     '- Example: `scip-query evidence --at src/service.ts:42 --edge execution --direction incoming --depth 1 --max-edges 30` finds caller evidence. Use outgoing execution for callees, dataflow for values, runtime for handoffs, or dependencies for imports. Batch related roots; choose other families only for a named question.',
     '- Exact observations are facts within their supported scope; derived observations are computed; candidates need confirmation. Containment does not establish business ownership. Material missing, stale or unsupported evidence prevents stronger claims and claims of absence.',
-    '- After a nontrivial edit use `scip-query review --base HEAD` and `scip-query diff-impact`. Check `architecture` when module dependencies changed; use `health --indexed` only for a relevant specialist question. Confirm findings before fixing them and preserve behavior in tests.',
+    '- After a nontrivial edit use `scip-query review --base HEAD` and `scip-query diff-impact`. Check `architecture` when module dependencies changed. Confirm findings before fixing them and preserve behavior in tests.',
     '- Read saved results selectively with normal file tools. Use `--json --json-output <path>` for programmatic filtering. A displayed excerpt is enough only for facts it establishes; recover omitted details when they could change the decision. Do not drain pages or read whole files merely because they exist.',
-    '- Load `$scip-query` with the workflow needed: `$scip-explore`, `$scip-plan`, `$scip-architecture-review`, `$scip-integrity-audit`, or `$scip-setup`. Skip workflow ceremony for a simple lookup. Respect disabled watchers and configured rebuild policy.',
+    '- Load `$scip-query` with the workflow needed: `$scip-explore`, `$scip-plan`, `$scip-architecture-review`, `$scip-integrity-audit`, or `$scip-setup`. Skip workflow ceremony for a simple lookup. Queries bring the index up to date themselves, so do not run `reindex` first.',
     '- Commit relevant `.scipquery/suppressions/*.json` records with justified changes. Do not lower thresholds or widen architecture rules to clear a report. Do not commit local agent-tool settings.',
     MD_BLOCK_END,
   ].join('\n');
@@ -264,15 +264,15 @@ export type ArchitectureHookReadiness =
 
 export interface ArchitectureHookSetupOptions {
   commandPrefix?: string;
-  inspectReadiness?: (projectRoot: string) => ArchitectureHookReadiness;
+  inspectReadiness?: (projectRoot: string) => Promise<ArchitectureHookReadiness>;
 }
 
-export function installArchitectureStopHooks(
+export async function installArchitectureStopHooks(
   projectRoot: string,
   result: SetupAgentResult,
   options: ArchitectureHookSetupOptions = {},
-): void {
-  const readiness = (options.inspectReadiness ?? inspectArchitectureHookReadiness)(projectRoot);
+): Promise<void> {
+  const readiness = await (options.inspectReadiness ?? inspectArchitectureHookReadiness)(projectRoot);
   if (readiness.state === 'not-configured') return;
   if (readiness.state === 'blocked') {
     result.skipped.push({ target: 'architecture Stop hook', reason: readiness.reason });
@@ -325,12 +325,12 @@ export function removeArchitectureStopHooks(
   }
 }
 
-export function inspectArchitectureHookReadiness(projectRoot: string): ArchitectureHookReadiness {
+export async function inspectArchitectureHookReadiness(projectRoot: string): Promise<ArchitectureHookReadiness> {
   const config = loadProjectConfig(projectRoot);
   if (!config.architecture || config.architecture.boundaries.length === 0) return { state: 'not-configured' };
 
   const paths = resolveIndexStoragePaths(projectRoot, config);
-  const freshness = getIndexFreshness(projectRoot, config, paths);
+  const freshness = await getIndexFreshness(projectRoot, config, paths);
   if (freshness.state !== 'fresh') {
     return {
       state: 'blocked',

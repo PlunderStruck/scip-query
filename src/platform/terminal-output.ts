@@ -18,7 +18,7 @@ export const HUMAN_OUTPUT_PAGE_CONTENT_BYTES = 6_500;
 /** JSON page content leaves room for envelope escaping, which can nearly double serialized bytes. */
 export const JSON_OUTPUT_PAGE_CONTENT_BYTES = 3_500;
 
-export interface TerminalSanitizationOptions {
+interface TerminalSanitizationOptions {
   allowNewlines?: boolean;
   allowTabs?: boolean;
 }

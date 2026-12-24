@@ -18,13 +18,12 @@ export interface CliJsonProducer {
 /**
  * How one CLI result was produced and how much of the possible answer the
  * invocation examined. These fields remain separate from the receipt because
- * changing an analysis budget does not change which repository state was
+ * changing a result limit does not change which repository state was
  * observed.
  */
 export interface CliAnalysisManifestV1 {
   schemaVersion: typeof CLI_ANALYSIS_MANIFEST_SCHEMA_VERSION;
   evidence?: 'graph-fact' | 'heuristic' | 'mixed';
-  analysisBudget?: unknown;
   coverage?: unknown;
   claimQualification?: ClaimQualificationV1;
 }
@@ -56,7 +55,6 @@ export interface CliJsonEnvelopeV1<Result = unknown> {
   operationRole?: CommandOperationRole;
   resultSchemaVersion: number;
   evidence?: 'graph-fact' | 'heuristic' | 'mixed';
-  analysisBudget?: unknown;
   args: readonly unknown[];
   options: Readonly<Record<string, unknown>>;
   result: Result;
@@ -73,7 +71,6 @@ export interface LegacyCliJsonEnvelope<Result = unknown> {
   options: Readonly<Record<string, unknown>>;
   result: Result;
   evidence?: 'graph-fact' | 'heuristic' | 'mixed';
-  analysisBudget?: unknown;
   coverage?: unknown;
   agentResult?: unknown;
 }

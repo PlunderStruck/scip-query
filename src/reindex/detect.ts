@@ -1,39 +1,17 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, type Dirent } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
+import { LANGUAGE_SOURCE_EXTENSIONS } from '../domain/project-input.js';
 import type { SupportedLanguage } from '../domain/types.js';
-import {
-  cachedGitProjectFileInventory,
-  gitProjectFileInventoryPaths,
-} from '../platform/project-file-inventory-context.js';
+import { projectFiles } from '../platform/project-listing.js';
 
 interface LanguageMarker {
   language: SupportedLanguage;
   files?: string[];
   globs?: string[];
-  extensions?: string[];
 }
 
-const IGNORED_DIRS = new Set([
-  '.git',
-  '.hg',
-  '.svn',
-  '.idea',
-  '.vscode',
-  'node_modules',
-  'vendor',
-  'dist',
-  'build',
-  'target',
-  'bin',
-  'obj',
-  '.dart_tool',
-  '.gradle',
-  '.next',
-  '.venv',
-  'venv',
-  '__pycache__',
-]);
+/** Code of others that is kept with the project, and what .NET builds. */
+const FOREIGN = /(?:^|\/)(?:vendor|bin|obj)\//;
 
 /**
  * Marker files that indicate a language is present in a project.
@@ -43,41 +21,42 @@ const LANGUAGE_MARKERS: LanguageMarker[] = [
   {
     language: 'typescript',
     files: ['tsconfig.json', 'tsconfig.base.json'],
-    extensions: ['.ts', '.tsx', '.mts', '.cts'],
   },
-  { language: 'rust', files: ['Cargo.toml'], extensions: ['.rs'] },
-  { language: 'go', files: ['go.mod'], extensions: ['.go'] },
-  { language: 'java', files: ['pom.xml', 'build.gradle', 'build.gradle.kts'], extensions: ['.java'] },
-  { language: 'kotlin', files: ['build.gradle.kts'], extensions: ['.kt', '.kts'] },
-  { language: 'scala', files: ['build.sbt'], extensions: ['.scala'] },
+  { language: 'rust', files: ['Cargo.toml'] },
+  { language: 'go', files: ['go.mod'] },
+  { language: 'java', files: ['pom.xml', 'build.gradle', 'build.gradle.kts'] },
+  { language: 'kotlin', files: ['build.gradle.kts'] },
+  { language: 'scala', files: ['build.sbt'] },
   {
     language: 'clojure',
     files: ['deps.edn', 'project.clj', 'bb.edn', 'shadow-cljs.edn'],
-    extensions: ['.clj', '.cljs', '.cljc'],
   },
-  { language: 'python', files: ['pyproject.toml', 'setup.py', 'setup.cfg', 'Pipfile'], extensions: ['.py', '.pyi'] },
-  { language: 'ruby', files: ['Gemfile'], extensions: ['.rb'] },
+  { language: 'python', files: ['pyproject.toml', 'setup.py', 'setup.cfg', 'Pipfile'] },
+  { language: 'ruby', files: ['Gemfile'] },
   {
     language: 'cpp',
     files: ['compile_commands.json', 'CMakeLists.txt', 'Makefile'],
-    extensions: ['.cc', '.cpp', '.cxx', '.hpp', '.hh', '.hxx'],
   },
-  { language: 'c', files: ['compile_commands.json', 'CMakeLists.txt', 'Makefile'], extensions: ['.c', '.h'] },
-  { language: 'csharp', globs: ['*.csproj', '*.sln'], extensions: ['.cs'] },
-  { language: 'vb', globs: ['*.vbproj'], extensions: ['.vb'] },
-  { language: 'dart', files: ['pubspec.yaml'], extensions: ['.dart'] },
-  { language: 'php', files: ['composer.json'], extensions: ['.php'] },
-  { language: 'javascript', files: ['package.json'], extensions: ['.js', '.jsx', '.mjs', '.cjs'] }, // Last — very common
+  { language: 'c', files: ['compile_commands.json', 'CMakeLists.txt', 'Makefile'] },
+  { language: 'csharp', globs: ['*.csproj', '*.sln'] },
+  { language: 'vb', globs: ['*.vbproj'] },
+  { language: 'dart', files: ['pubspec.yaml'] },
+  { language: 'php', files: ['composer.json'] },
+  { language: 'javascript', files: ['package.json'] }, // Last — very common
 ];
 
 /**
  * Detect which languages are present in a project directory by checking for
  * marker files, root-level project files, and source-file extensions.
+ * `paths` are the project's files, for a caller that has listed them already.
  */
-export function detectLanguages(projectRoot: string): SupportedLanguage[] {
+export function detectLanguages(
+  projectRoot: string,
+  paths: Iterable<string> = projectFiles(projectRoot),
+): SupportedLanguage[] {
   const detected: SupportedLanguage[] = [];
   const rootEntries = safeReadDir(projectRoot);
-  const extensionSet = collectExtensions(projectRoot);
+  const extensionSet = extensionsOf(paths);
 
   for (const marker of LANGUAGE_MARKERS) {
     if (hasMarkerFile(projectRoot, marker.files)) {
@@ -90,7 +69,7 @@ export function detectLanguages(projectRoot: string): SupportedLanguage[] {
       continue;
     }
 
-    if (extensionSetOverlaps(extensionSet, marker.extensions)) {
+    if (LANGUAGE_SOURCE_EXTENSIONS[marker.language].some((extension) => extensionSet.has(extension))) {
       detected.push(marker.language);
     }
   }
@@ -140,91 +119,13 @@ function matchesSimpleGlob(entry: string, pattern: string): boolean {
   return entry.startsWith(prefix ?? '') && entry.endsWith(suffix ?? '');
 }
 
-function collectExtensions(projectRoot: string): Set<string> {
-  const gitExtensions = collectGitTrackedExtensions(projectRoot);
-  if (gitExtensions) {
-    return gitExtensions;
-  }
-
+function extensionsOf(paths: Iterable<string>): Set<string> {
   const found = new Set<string>();
-  const stack = [projectRoot];
-
-  while (stack.length > 0) {
-    const current = stack.pop();
-    if (!current) {
-      continue;
-    }
-
-    let entries;
-    try {
-      entries = readdirSync(current, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-
-    collectDirectoryExtensions(current, entries, stack, found);
+  for (const path of paths) {
+    const extension = extname(path).toLowerCase();
+    if (extension && !found.has(extension) && !FOREIGN.test(path)) found.add(extension);
   }
-
   return found;
-}
-
-function collectDirectoryExtensions(current: string, entries: Dirent[], stack: string[], found: Set<string>): void {
-  for (const entry of entries) {
-    if (entry.name.startsWith('.') && !entry.name.endsWith('proj') && !entry.name.endsWith('sln')) {
-      if (entry.isDirectory()) {
-        continue;
-      }
-    }
-
-    const fullPath = join(current, entry.name);
-    if (entry.isDirectory()) {
-      if (!IGNORED_DIRS.has(entry.name)) {
-        stack.push(fullPath);
-      }
-      continue;
-    }
-
-    const extension = extname(entry.name).toLowerCase();
-    if (extension) {
-      found.add(extension);
-    }
-  }
-}
-
-function collectGitTrackedExtensions(projectRoot: string): Set<string> | null {
-  try {
-    const inventory = cachedGitProjectFileInventory(projectRoot, 25 * 1024 * 1024, () =>
-      execFileSync('git', ['-C', projectRoot, 'ls-files', '-co', '-v', '-z', '--exclude-standard', '--', '.'], {
-        encoding: 'utf-8',
-        maxBuffer: 50 * 1024 * 1024,
-        stdio: ['ignore', 'pipe', 'ignore'],
-        timeout: 30_000,
-        killSignal: 'SIGKILL',
-      }),
-    );
-    const found = new Set<string>();
-    for (const path of gitProjectFileInventoryPaths(inventory)) {
-      if (path.split('/').some((segment) => IGNORED_DIRS.has(segment))) continue;
-      const extension = extname(path).toLowerCase();
-      if (extension) {
-        found.add(extension);
-      }
-    }
-    return found;
-  } catch {
-    return null;
-  }
-}
-
-// Distinct from source/import-path-resolver.ts's hasExtensionIn: that
-// checks one path's extension against a set; this checks whether a
-// discovered extension-set overlaps any of a language marker's extensions.
-function extensionSetOverlaps(extensionSet: Set<string>, extensions: readonly string[] | undefined): boolean {
-  if (!extensions?.length) {
-    return false;
-  }
-
-  return extensions.some((extension) => extensionSet.has(extension));
 }
 
 function removeLanguage(detected: SupportedLanguage[], language: SupportedLanguage): void {

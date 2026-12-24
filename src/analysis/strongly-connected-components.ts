@@ -1,4 +1,4 @@
-export interface StronglyConnectedComponentResult<Node> {
+interface StronglyConnectedComponentResult<Node> {
   /**
    * Components in reverse topological order: dependency sinks are emitted
    * before the components that depend on them.

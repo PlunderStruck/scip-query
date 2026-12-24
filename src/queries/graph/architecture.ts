@@ -1,4 +1,4 @@
-import { classifyFile } from '../../analysis/file-classifier.js';
+import { classifyFile } from '../../source/primitives/file-kind.js';
 import { stronglyConnectedComponents } from '../../analysis/strongly-connected-components.js';
 import type { ArchitectureConfig } from '../../domain/config-types.js';
 import { matchesPathGlob } from '../../domain/path-glob.js';
@@ -6,9 +6,9 @@ import type { ScipDatabase } from '../../storage/db.js';
 import { indexedDocumentPaths } from '../../storage/scip-documents.js';
 import { getDefinitionsForFile } from '../../symbols/definition-catalog.js';
 import { testBoundaryViolations, type TestBoundaryViolation } from './test-boundary-policy.js';
-import { buildFileDepGraph } from '../../symbols/graph/file-dep-graph.js';
+import { fileGraph } from '../../symbols/graph/file-dep-graph.js';
 import { architectureBoundaryForFile } from '../internal/architecture-policy.js';
-import { indexedTypeScriptImports, type IndexedImportEvidence } from '../../source/ast/maintenance-imports.js';
+import { projectImports, type FileImport } from '../../storage/file-imports.js';
 
 export type ArchitecturePolicyStatus = 'allowed' | 'forbidden' | 'undeclared';
 
@@ -63,6 +63,8 @@ export interface ArchitectureCycle {
 export interface ArchitectureCoverage {
   scope?: string;
   limitations?: string[];
+  /** Imports that lead to no file. The policy says nothing about unused allowances of the boundaries they are in. */
+  brokenImports?: { file: string; line: number; specifier: string }[];
   totalFiles: number;
   mappedFiles: number;
   unmappedFiles: string[];
@@ -356,12 +358,10 @@ function reciprocalArchitecturePairs(
 
 /** Build and analyze the current project's import dependency graph. */
 export function architecture(db: ScipDatabase, opts: { scope?: string } = {}): ArchitectureReport {
-  const indexedFiles = indexedDocumentPaths(db, { includeIgnored: false });
-  const { graph, unresolved } = architectureImportGraph(db, indexedFiles, opts.scope);
-  const files = indexedFiles.filter((file) => !opts.scope || file.includes(opts.scope));
-  // Hoisted: this is consulted once per import of every test file, so building
-  // it per lookup turns the test-boundary pass into an O(files x imports) scan.
-  const sourceFiles = new Set(files);
+  const indexedFiles = indexedDocumentPaths(db);
+  const inScope = (file: string): boolean => !opts.scope || file.includes(opts.scope);
+  const files = indexedFiles.filter(inScope);
+  const graph = new Map([...fileGraph(db)].filter(([file]) => inScope(file)));
   const report = analyzeArchitectureGraph(graph, files, db.config.architecture, {
     scope: opts.scope,
     isModuleHierarchyFile: (file) => isModuleHierarchyFile(db, file),
@@ -369,52 +369,27 @@ export function architecture(db: ScipDatabase, opts: { scope?: string } = {}): A
       db,
       db.config.architecture,
       (file) => architectureBoundaryForFile(db.config.architecture, file),
-      (file) => sourceFiles.has(file),
+      files,
     ),
   });
-  report.coverage.limitations = [
-    ...(report.coverage.limitations ?? []),
-    'This graph covers indexed documents and observed import/re-export relationships, supplemented by compiler-resolved current TS/JS imports (including literal dynamic imports, import types and unshadowed CommonJS). Unindexed files, nonliteral imports and unsupported relationships cannot establish repository-wide absence; allowances from boundaries without observed source files are not classified as unused.',
-  ];
-  qualifyUnresolvedArchitectureImports(report, unresolved, db.config.architecture);
+  qualifyBrokenImports(
+    report,
+    projectImports(db).filter(({ file, destination }) => destination === 'nowhere' && inScope(file)),
+    db.config.architecture,
+  );
   return report;
 }
 
-function architectureImportGraph(db: ScipDatabase, files: readonly string[], scope?: string) {
-  const indexed = buildFileDepGraph(db, scope, {
-    scipEdges: 'imports-only',
-    sourceEdges: 'imports-and-reexports',
-  });
-  // The navigation graph is cached and shared. Supplement an owned copy so
-  // architecture policy does not change other consumers' relationship contract.
-  const graph = new Map([...indexed].map(([file, targets]) => [file, new Set(targets)]));
-  const evidence = indexedTypeScriptImports(db.config.projectRoot, files, scope);
-  const unresolved = evidence.unavailable;
-  for (const edge of evidence.imports) {
-    if (!['internal', 'external', 'builtin'].includes(edge.resolution))
-      unresolved.push({ file: edge.file, reason: `${edge.line}: ${edge.specifier} (${edge.resolution})` });
-    if (edge.resolution !== 'internal' || !edge.target) continue;
-    const targets = graph.get(edge.file) ?? new Set<string>();
-    targets.add(edge.target);
-    graph.set(edge.file, targets);
-  }
-  return { graph, unresolved };
-}
-
-function qualifyUnresolvedArchitectureImports(
+function qualifyBrokenImports(
   report: ArchitectureReport,
-  unresolved: IndexedImportEvidence['unavailable'],
+  broken: readonly FileImport[],
   config?: ArchitectureConfig,
 ): void {
-  if (unresolved.length === 0) return;
-  const owners = new Set(unresolved.map((edge) => architectureBoundaryForFile(config, edge.file)));
-  // An unknown target cannot prove an outgoing allowance unused.
+  if (broken.length === 0) return;
+  // An import that leads nowhere may be the one an allowance is for.
+  const owners = new Set(broken.map(({ file }) => architectureBoundaryForFile(config, file)));
   report.staleAllowances = report.staleAllowances.filter((allowance) => !owners.has(allowance.from));
-  report.coverage.limitations ??= [];
-  report.coverage.limitations.push(
-    'Unused-allowance claims are withheld for owners with unavailable or unresolved current TS/JS imports:',
-    ...unresolved.map((edge) => `${edge.file}: ${edge.reason}`),
-  );
+  report.coverage.brokenImports = broken.map(({ file, line, specifier }) => ({ file, line: line + 1, specifier }));
 }
 
 /**

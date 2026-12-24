@@ -1,6 +1,5 @@
 import { basename, extname } from 'node:path';
 import type { IndexedDefinition, SymbolMatch, SymbolResolution } from '../../domain/types.js';
-import { isExportedDefinition } from '../internal/exported-definition.js';
 import {
   readRepositoryTextFile,
   type RepositoryTextFile,
@@ -9,18 +8,12 @@ import {
 import { UnsafeProjectPathError } from '../../source/primitives/project-file-boundary.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { getDefinitionsForFile } from '../../symbols/definition-catalog.js';
-import { buildCalleeMap, type CalleeRow } from '../../symbols/graph/call-graph-evidence.js';
+import { calleeRows, type CalleeRow } from '../../symbols/graph/calls.js';
 import { nearestSymbolNames, resolveSymbol } from '../../symbols/symbol-lookup.js';
-import { leafName, shortenSymbol } from '../../symbols/symbol-parser.js';
+import { leafName, nameInFile } from '../../symbols/symbol-parser.js';
 import { SOURCE_INSPECTION_MAX_SELECTORS } from '../../domain/source-inspection-limits.js';
-import {
-  bindingClosureForRange,
-  mergeBindingClosures,
-  type BindingClosure,
-  type CoveredSourceRange,
-} from './binding-closure.js';
+import { literalValues, type LiteralValue } from './literal-values.js';
 import { outline, type OutlineNode } from './outline.js';
-import { enclosingSourceUnitSnippet } from './source-snippet.js';
 
 export interface CodeResult {
   symbol: string;
@@ -31,13 +24,7 @@ export interface CodeResult {
   language: string | null;
   source: string;
   freshness?: SourceObservationFreshness;
-  bindingClosure?: BindingClosure;
 }
-
-export type {
-  SourceObservationFreshness,
-  SourceSemanticFreshnessState,
-} from '../../source/primitives/repository-text.js';
 
 export type CodeSelectorStatus = 'matched' | 'ambiguous' | 'missing';
 export type CodeSelectorKind = 'source' | 'file-source';
@@ -108,7 +95,8 @@ export interface CodeBatchResult {
   ambiguous: number;
   missing: number;
   entries: CodeBatchEntry[];
-  bindingClosure: BindingClosure;
+  /** With `literals`, constants the returned source uses and does not show. */
+  literalValues: LiteralValue[];
 }
 
 /**
@@ -142,7 +130,7 @@ export function code(db: ScipDatabase, symbolPattern: string, opts: { context?: 
 export function codeBatch(
   db: ScipDatabase,
   selectors: readonly string[],
-  opts: { context?: number; members?: CodeFileMemberMode; localCalls?: boolean } = {},
+  opts: { context?: number; members?: CodeFileMemberMode; localCalls?: boolean; literals?: boolean } = {},
 ): CodeBatchResult {
   if (selectors.length === 0) throw new RangeError('code requires at least one selector.');
   if (selectors.length > SOURCE_INSPECTION_MAX_SELECTORS) {
@@ -154,21 +142,18 @@ export function codeBatch(
   const members = opts.members ?? 'exported';
   const entries = selectors.map((selector) => codeBatchEntry(db, selector, context, members, opts.localCalls ?? false));
   const results = entries.flatMap((entry) => entry.results);
-  const coveredRanges: CoveredSourceRange[] = results.map((result) => ({
-    relativePath: result.relativePath,
-    startLine: result.startLine,
-    endLine: result.endLine,
-  }));
   return {
     requested: selectors.length,
     matched: entries.filter((entry) => entry.status === 'matched').length,
     ambiguous: entries.filter((entry) => entry.status === 'ambiguous').length,
     missing: entries.filter((entry) => entry.status === 'missing').length,
     entries,
-    bindingClosure: mergeBindingClosures(
-      results.map((result) => result.bindingClosure),
-      coveredRanges,
-    ),
+    literalValues: opts.literals
+      ? literalValues(
+          db,
+          results.filter(({ freshness }) => semanticFactsUsable(freshness)),
+        )
+      : [],
   };
 }
 
@@ -285,7 +270,7 @@ function sameFileCallClosureForRange(
 ): IndexedDefinition[] {
   if (!semanticFactsUsable(requestedRange.freshness)) return [];
   if (allDefinitions.length === 0) return [];
-  const callees = buildCalleeMap(db, allDefinitions, { additive: false, semantic: false });
+  const callees = calleeRows(db, allDefinitions);
   const definitionsBySymbol = new Map<string, IndexedDefinition[]>();
   for (const definition of allDefinitions) {
     const bucket = definitionsBySymbol.get(definition.symbol) ?? [];
@@ -316,9 +301,11 @@ function directCallsInSourceRange(
 }
 
 function calleeWithinSourceRange(callee: CalleeRow, requestedRange: CodeResult): boolean {
-  if (callee.file !== requestedRange.relativePath) return false;
-  if (callee.source !== 'ast-callsite' && callee.source !== 'scip-occurrence') return true;
-  return !(callee.chunkId < requestedRange.startLine || callee.chunkId > requestedRange.endLine);
+  return (
+    callee.file === requestedRange.relativePath &&
+    callee.line >= requestedRange.startLine &&
+    callee.line <= requestedRange.endLine
+  );
 }
 
 function fileSourceEntry(
@@ -333,7 +320,7 @@ function fileSourceEntry(
   const allDefinitions = semanticFactsUsable(file.freshness)
     ? getDefinitionsForFile(db, relativePath).filter((definition) => !isFileModuleDefinition(definition, relativePath))
     : [];
-  const explicitExports = allDefinitions.filter((definition) => isExportedDefinition(db, definition));
+  const explicitExports = allDefinitions.filter(({ exported }) => exported);
   const surfaceDefinitions =
     explicitExports.length > 0 ? explicitExports : topLevelDefinitions(definitionTree, allDefinitions);
   const selectedDefinitions =
@@ -412,7 +399,7 @@ function sameFileDefinitionClosure(
   allDefinitions: readonly IndexedDefinition[],
 ): IndexedDefinition[] {
   if (seeds.length === 0) return [];
-  const callees = buildCalleeMap(db, allDefinitions, { additive: true, semantic: false });
+  const callees = calleeRows(db, allDefinitions);
   const definitionsBySymbol = groupClosureDefinitions(allDefinitions);
   const selected = new Map<number, IndexedDefinition>();
   const pending = [...seeds];
@@ -457,9 +444,6 @@ function readWholeFile(db: ScipDatabase, file: RepositoryTextFile): CodeResult {
         ?.language ?? supportedLanguageFromPath(file.relativePath),
     source: file.text,
     freshness: file.freshness,
-    ...(semanticFactsUsable(file.freshness)
-      ? { bindingClosure: bindingClosureForRange(db, file.relativePath, 0, Math.max(0, lines.length - 1)) }
-      : {}),
   };
 }
 
@@ -601,7 +585,7 @@ function resolvedCandidateMatches(db: ScipDatabase, resolution: SymbolResolution
 function codeResolutionCandidate(match: SymbolMatch): CodeResolutionCandidate {
   return {
     symbol: match.symbol,
-    shortName: shortenSymbol(match.symbol),
+    shortName: nameInFile(match.symbol),
     relativePath: match.relativePath,
     startLine: match.startLine,
     endLine: match.endLine,
@@ -645,20 +629,13 @@ function readSymbolRange(db: ScipDatabase, match: SymbolMatch, context: number):
   const fileContent = file.text;
 
   const lines = fileContent.split('\n');
-  const recoveredUnit =
-    match.endLine <= match.startLine
-      ? enclosingSourceUnitSnippet(db, match.relativePath, match.startLine, Number.MAX_SAFE_INTEGER)
-      : null;
-  const [definitionStart, definitionEnd] = recoveredUnit?.unitType
-    ? ([recoveredUnit.unitStartLine, recoveredUnit.unitEndLine] as const)
-    : ([match.startLine, match.endLine] as const);
-  if (definitionStart < 0 || definitionStart >= lines.length || definitionEnd < definitionStart) return null;
-  const startLine = Math.max(0, definitionStart - context);
-  const endLine = Math.min(lines.length - 1, definitionEnd + context);
+  if (match.startLine < 0 || match.startLine >= lines.length || match.endLine < match.startLine) return null;
+  const startLine = Math.max(0, match.startLine - context);
+  const endLine = Math.min(lines.length - 1, match.endLine + context);
   const source = lines.slice(startLine, endLine + 1).join('\n');
   return {
     symbol: match.symbol,
-    shortName: shortenSymbol(match.symbol),
+    shortName: nameInFile(match.symbol),
     relativePath: match.relativePath,
     // 0-indexed, like every other query result. The CLI's displayLine()
     // converts once at render time. Returning 1-indexed here caused a
@@ -668,9 +645,6 @@ function readSymbolRange(db: ScipDatabase, match: SymbolMatch, context: number):
     language: doc?.language ?? supportedLanguageFromPath(match.relativePath),
     source,
     freshness: file.freshness,
-    ...(semanticFactsUsable(file.freshness)
-      ? { bindingClosure: bindingClosureForRange(db, match.relativePath, startLine, endLine) }
-      : {}),
   };
 }
 
@@ -704,9 +678,6 @@ function readFileRange(
     language: doc?.language ?? supportedLanguageFromPath(file.relativePath),
     source,
     freshness: file.freshness,
-    ...(semanticFactsUsable(file.freshness)
-      ? { bindingClosure: bindingClosureForRange(db, file.relativePath, start, end) }
-      : {}),
   };
 }
 

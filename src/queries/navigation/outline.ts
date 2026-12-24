@@ -2,7 +2,7 @@ import type { ScipDatabase } from '../../storage/db.js';
 import { readRepositoryTextFile } from '../../source/primitives/repository-text.js';
 import { getSourceText, splitSearchableSourceLines } from '../../source/primitives/source-text.js';
 import { loadFileSymbols } from '../../symbols/definition-catalog.js';
-import { resolveUniqueIndexedPath } from '../internal/file-resolution.js';
+import { resolveFile } from '../internal/file-resolution.js';
 import { isAncestorSymbol } from '../../symbols/symbol-parser.js';
 
 export interface OutlineNode {
@@ -17,18 +17,14 @@ export interface OutlineNode {
 /**
  * Build a tree-structured outline of symbols in a file,
  * using the enclosing_symbol field to establish parent-child relationships.
- *
- * Uses source-corrected ranges via getDefinitionsForFile so the line
- * numbers match `scip symbols` output exactly.
  */
 export function outline(db: ScipDatabase, filePattern: string): OutlineNode[] {
-  const path = resolveUniqueIndexedPath(db, filePattern);
-  if (!path) return [];
+  const path = resolveFile(db, filePattern);
   const file = readRepositoryTextFile(db, path);
   if (file?.freshness.semantic.state === 'stale') {
     throw new Error(`Compiler ownership is stale for ${path}. Reindex or read the current file with code.`);
   }
-  const definitions = loadFileSymbols(db, [path], { sort: true });
+  const definitions = loadFileSymbols(db, path);
   if (definitions.length === 0) return [];
   const sourceEndLine = Math.max(0, splitSearchableSourceLines(getSourceText(db, path)).length - 1);
 

@@ -1,261 +1,262 @@
-import type { ScipDatabase } from '../../storage/db.js';
-import type { IndexedDefinition } from '../../domain/types.js';
-import { isEntrySurface, isRootedSymbol } from '../../analysis/file-classifier.js';
-import { ProjectIndex } from '../internal/project-index.js';
-import { getDefinitionsForFile } from '../../symbols/definition-catalog.js';
-import { getResolvedReferenceSites } from '../../symbols/references/reference-sites.js';
-import { shortenSymbol } from '../../symbols/symbol-parser.js';
-import { dead } from './dead.js';
-import { hasSuppressionCommentCategory } from '../../source/primitives/source-text.js';
-
-export interface CleanupPlanEntry {
-  symbol: string;
-  shortName: string;
-  file: string;
-  startLine: number;
-  endLine: number;
-  loc: number;
-  /**
-   * 'graph-fact': no uses observed by the configured analysis; review before deleting.
-   * 'cascade': observed uses lie in earlier proposed removal batches.
-   */
-  evidence: 'graph-fact' | 'cascade';
-}
-
-export interface CleanupBatch {
-  /** 0 = initial candidates; n = candidates after earlier proposed removals. */
-  depth: number;
-  entries: CleanupPlanEntry[];
-  loc: number;
-  /** Files whose every definition is removed once this batch lands. */
-  filesEmptied: string[];
-}
-
-export interface CleanupPlanResult {
-  batches: CleanupBatch[];
-  totalSymbols: number;
-  totalLoc: number;
-  /** Cascade candidates blocked by references outside the removal set. */
-  blocked: Array<{ shortName: string; file: string; blockingFiles: string[] }>;
-}
-
 /**
- * Cascade cleanup plan: dead-code analysis is single-pass, but deletion
- * cascades — once batch 0 is gone, symbols referenced only from batch 0
- * become dead too. This runs the fixpoint and emits an ordered plan.
- *
- * Cascade rule (conservative): a symbol joins batch n+1 only when every
- * resolved reference site lies inside an already-removed definition's range.
- * Any reference that can't be placed inside the removal set — including
- * unattributable file-level references — blocks the cascade for that symbol.
- *
- * Apply batch by batch, re-running the project's typecheck between batches.
+ * Everything that can go at once: unused files and declarations, and what only
+ * they needed. Removing a declaration can leave another one without a use, so
+ * this follows the uses inside removed code until nothing new falls out.
  */
-// scip-query: ignore-extract — reviewed E1 workflow owner; ordered policy and shared state stay in this named operation.
-export function cleanupPlan(
-  db: ScipDatabase,
-  opts: { scope?: string; minLoc?: number; maxDepth?: number; scanLimit?: number } = {},
-): CleanupPlanResult {
-  const { scope, minLoc = 1, maxDepth = 5, scanLimit } = opts;
-  const index = new ProjectIndex(db);
+import { groupBy } from '../../domain/group-by.js';
+import type { ScipDatabase } from '../../storage/db.js';
+import { fileOccurrences } from '../../storage/scip-occurrences.js';
+import { symbolPlaces, type SymbolPlace } from '../../symbols/references/symbol-references.js';
+import { unusedByReference } from './unused-by-reference.js';
+import { ProjectUse, type SourceRange, type UnusedDeclaration } from './unused.js';
 
-  const seed = collectSeed(db, scope, minLoc, scanLimit);
-  const removedRanges = new RemovedRangeIndex();
-  for (const entry of seed) removedRanges.add(entry);
-
-  const batches: CleanupBatch[] = [];
-  const blocked = new Map<string, CleanupPlanResult['blocked'][number]>();
-  if (seed.length > 0) {
-    batches.push(buildBatch(db, 0, seed, removedRanges));
-  }
-
-  // Worklist: cascade can only spread to symbols the removed code referenced.
-  let frontier = seed
-    .map((entry) => entry.definition)
-    .filter((definition): definition is IndexedDefinition => definition !== null);
-  const visited = new Set<string>(seed.map((entry) => entry.symbol));
-  const pending = new Set<string>();
-
-  const candidateNamesForFrontier = (frontier: IndexedDefinition[]): Set<string> => {
-    const calleeMap = index.calleeMap(frontier, { semantic: false });
-    const candidateNames = new Set(pending);
-    for (const definition of frontier) {
-      for (const callee of calleeMap.get(definition.symbolId) ?? []) {
-        if (!visited.has(callee.symbol)) candidateNames.add(callee.symbol);
-      }
-    }
-    return candidateNames;
-  };
-  const collectNextBatch = (candidateNames: Set<string>): PlanEntryInternal[] => {
-    const next: PlanEntryInternal[] = [];
-    for (const name of candidateNames) {
-      const definition = resolveCascadeCandidate(db, index, name);
-      if (!definition) continue;
-      const verdict = cascadeVerdict(db, definition, removedRanges);
-      if (verdict.removable) {
-        visited.add(name);
-        pending.delete(name);
-        blocked.delete(name);
-        next.push(toEntry(definition, 'cascade'));
-      } else if (verdict.blockingFiles.length > 0) {
-        pending.add(name);
-        blocked.set(name, {
-          shortName: shortenSymbol(definition.symbol),
-          file: definition.relativePath,
-          blockingFiles: verdict.blockingFiles,
-        });
-      }
-    }
-    return next;
-  };
-
-  for (let depth = 1; depth <= maxDepth && frontier.length > 0; depth++) {
-    const next = collectNextBatch(candidateNamesForFrontier(frontier));
-
-    if (next.length === 0) break;
-    for (const entry of next) removedRanges.add(entry);
-    batches.push(buildBatch(db, depth, next, removedRanges));
-    frontier = next
-      .map((entry) => entry.definition)
-      .filter((definition): definition is IndexedDefinition => definition !== null);
-  }
-
-  const totalLoc = batches.reduce((sum, batch) => sum + batch.loc, 0);
-  const totalSymbols = batches.reduce((sum, batch) => sum + batch.entries.length, 0);
-  return { batches, totalSymbols, totalLoc, blocked: [...blocked.values()] };
+export interface PlannedFile {
+  file: string;
+  loc: number;
+  /** Removed files and declarations that are the only ones to use it. Empty when nothing does. */
+  usedBy: string[];
 }
 
-interface PlanEntryInternal extends CleanupPlanEntry {
-  definition: IndexedDefinition | null;
+export interface PlannedDeclaration extends UnusedDeclaration {
+  usedBy: string[];
 }
 
-function collectSeed(
-  db: ScipDatabase,
-  scope: string | undefined,
-  minLoc: number,
-  scanLimit: number | undefined,
-): PlanEntryInternal[] {
-  const summary = dead(db, { scope, minLoc, skipBarrels: true, deadCodeOnly: true, scanLimit, semantic: false });
-  const entries: PlanEntryInternal[] = [];
-  for (const symbol of summary.symbols) {
-    if (symbol.kind !== 'dead-code') continue;
-    if (isEntrySurface(db, symbol.relativePath)) continue;
-    if (isRootedSymbol(db, symbol.symbol, symbol.relativePath)) continue;
-    entries.push({
-      symbol: symbol.symbol,
-      shortName: symbol.shortName,
-      file: symbol.relativePath,
-      startLine: symbol.startLine,
-      endLine: symbol.endLine,
-      loc: symbol.loc,
-      evidence: 'graph-fact',
-      definition: resolveDefinition(db, symbol.symbol),
-    });
-  }
-  return entries;
+export interface CleanupPlan {
+  files: PlannedFile[];
+  /** Outside those files, by file and line. */
+  declarations: PlannedDeclaration[];
+  loc: number;
 }
 
-function resolveCascadeCandidate(db: ScipDatabase, index: ProjectIndex, name: string): IndexedDefinition | undefined {
-  const definition = resolveDefinition(db, name);
-  if (!definition) return undefined;
-  if (db.isIgnored(definition.relativePath)) return undefined;
-  if (isEntrySurface(db, definition.relativePath)) return undefined;
-  if (isRootedSymbol(db, definition.symbol, definition.relativePath)) return undefined;
-  if (index.fileKind(definition.relativePath) === 'test') return undefined;
-  if (hasSuppressionCommentCategory(db, definition.relativePath, definition.startLine, 'dead')) return undefined;
+type Removable = UnusedDeclaration & { ranges: readonly SourceRange[] };
 
-  return definition;
-}
+/** `scope` limits what the plan starts from. What only that needed goes with it, wherever it is. */
+export function cleanupPlan(db: ScipDatabase, { scope = '' }: { scope?: string } = {}): CleanupPlan {
+  const folder = scope.replace(/^\.\/|\/$/g, '');
+  const inScope = ({ file }: { file: string }) => folder === '' || `/${file}`.includes(`/${folder}`);
+  const project = new ProjectUse(db);
+  const unused = project.unused();
+  const removal = new Removal(db, project);
 
-function toEntry(definition: IndexedDefinition, evidence: CleanupPlanEntry['evidence']): PlanEntryInternal {
-  return {
-    symbol: definition.symbol,
-    shortName: shortenSymbol(definition.symbol),
-    file: definition.relativePath,
-    startLine: definition.startLine,
-    endLine: definition.endLine,
-    loc: definition.endLine - definition.startLine + 1,
-    evidence,
-    definition,
-  };
-}
-
-function resolveDefinition(db: ScipDatabase, symbol: string): IndexedDefinition | null {
-  const row = db.get<{ relative_path: string }>(
-    `SELECT d.relative_path
-     FROM global_symbols gs
-     JOIN defn_enclosing_ranges der ON der.symbol_id = gs.id
-     JOIN documents d ON d.id = der.document_id
-     WHERE gs.symbol = ?
-     LIMIT 1`,
-    symbol,
+  removal.addFiles(
+    settled(
+      unused.files.filter((file) => inScope({ file })),
+      (files) => {
+        const going = new Set(files);
+        return (file) => project.importersOf(file).every((importer) => going.has(importer));
+      },
+    ),
   );
-  if (!row) return null;
-  return getDefinitionsForFile(db, row.relative_path).find((definition) => definition.symbol === symbol) ?? null;
-}
-
-function cascadeVerdict(
-  db: ScipDatabase,
-  definition: IndexedDefinition,
-  removedRanges: RemovedRangeIndex,
-): { removable: boolean; blockingFiles: string[] } {
-  const sites = getResolvedReferenceSites(db, definition);
-  if (sites.length === 0) {
-    // No resolvable references at all — but it wasn't in the dead seed, so
-    // some evidence path disagrees. Stay conservative: don't cascade.
-    return { removable: false, blockingFiles: [] };
-  }
-  const blockingFiles = new Set<string>();
-  for (const site of sites) {
-    if (site.file === definition.relativePath && site.line >= definition.startLine && site.line <= definition.endLine)
-      continue; // self
-    if (removedRanges.contains(site.file, site.line)) continue;
-    blockingFiles.add(site.file);
-  }
-  return { removable: blockingFiles.size === 0, blockingFiles: [...blockingFiles] };
-}
-
-function buildBatch(
-  db: ScipDatabase,
-  depth: number,
-  entries: PlanEntryInternal[],
-  removedRanges: RemovedRangeIndex,
-): CleanupBatch {
-  const sorted = [...entries].sort(
-    (left, right) => left.file.localeCompare(right.file) || left.startLine - right.startLine,
+  const declarations: Removable[] = [
+    ...unused.declarations,
+    ...unusedByReference(db).map((one) => ({ ...one, ranges: [wholeLines(one)] })),
+  ].filter(inScope);
+  const places = symbolPlaces(db, declarations);
+  removal.addDeclarations(
+    settled(declarations, (all) => {
+      const trial = removal.with(all);
+      return ({ symbolId }) => places.get(symbolId)!.every((place) => trial.covers(place));
+    }),
+    places,
   );
-  const candidateFiles = new Set(sorted.map((entry) => entry.file));
-  const filesEmptied: string[] = [];
-  for (const file of candidateFiles) {
-    const definitions = getDefinitionsForFile(db, file);
-    if (
-      definitions.length > 0 &&
-      definitions.every((definition) => removedRanges.contains(file, definition.startLine))
-    ) {
-      filesEmptied.push(file);
+  while (removal.follow());
+  return removal.plan();
+}
+
+const wholeLines = ({ startLine, endLine }: UnusedDeclaration): SourceRange => ({
+  startLine,
+  startChar: 0,
+  endLine: endLine + 1,
+  endChar: 0,
+});
+
+/** The largest part of a list whose members can all go together. */
+function settled<T>(list: readonly T[], together: (all: readonly T[]) => (one: T) => boolean): readonly T[] {
+  const rest = list.filter(together(list));
+  return rest.length === list.length ? rest : settled(rest, together);
+}
+
+/** Uses that need the symbol. An import or export list goes along with what it names. */
+const isNeed = ({ form }: SymbolPlace): boolean => form !== 'import' && form !== 'export' && form !== 'qualifier';
+
+class Removal {
+  readonly #files = new Map<string, string[]>();
+  readonly #declarations = new Map<number, Removable & { usedBy: string[] }>();
+  readonly #ranges = new Map<string, Array<SourceRange & { name: string }>>();
+  /** Symbols removed code uses that something else may still need. */
+  readonly #waiting = new Set<number>();
+  /** What was removed since the last look at what it uses. */
+  #fresh: { files: string[]; declarations: Removable[] } = { files: [], declarations: [] };
+
+  constructor(
+    private readonly db: ScipDatabase,
+    private readonly project: ProjectUse,
+  ) {}
+
+  addFiles(files: readonly string[]): void {
+    for (const file of files) this.#files.set(file, this.project.importersOf(file));
+    this.#fresh.files.push(...files);
+  }
+
+  addDeclarations(declarations: readonly Removable[], places: ReadonlyMap<number, readonly SymbolPlace[]>): void {
+    for (const one of declarations) this.#mark(one);
+    for (const one of declarations)
+      this.#declarations.set(one.symbolId, { ...one, usedBy: this.#users(one, places.get(one.symbolId)!) });
+    this.#fresh.declarations.push(...declarations);
+  }
+
+  /** This removal and some more declarations, to ask what it would cover. */
+  with(declarations: readonly Removable[]): Removal {
+    const trial = new Removal(this.db, this.project);
+    for (const [file, users] of this.#files) trial.#files.set(file, users);
+    for (const one of declarations) trial.#mark(one);
+    return trial;
+  }
+
+  #mark({ file, ranges, name }: Removable): void {
+    const known = this.#ranges.get(file);
+    const named = ranges.map((range) => ({ ...range, name }));
+    if (known) known.push(...named);
+    else this.#ranges.set(file, named);
+  }
+
+  covers(place: SymbolPlace): boolean {
+    return !isNeed(place) || this.#files.has(place.file) || this.#around(place) !== undefined;
+  }
+
+  #around({ file, line, char }: Omit<SymbolPlace, 'form'>) {
+    return this.#ranges.get(file)?.find((range) => contains(range, line, char));
+  }
+
+  #users({ name, ranges, file }: Removable, places: readonly SymbolPlace[]): string[] {
+    const users = places
+      .filter(
+        (place) =>
+          isNeed(place) && !(place.file === file && ranges.some((range) => contains(range, place.line, place.char))),
+      )
+      .map((place) => (this.#files.has(place.file) ? place.file : this.#around(place)!.name));
+    return [...new Set(users)].filter((user) => user !== name);
+  }
+
+  /** Removes what only the last removals needed. False when there is nothing more. */
+  follow(): boolean {
+    const { files, declarations } = this.#fresh;
+    this.#fresh = { files: [], declarations: [] };
+    for (const id of this.#usedIn(files, declarations)) if (!this.#declarations.has(id)) this.#waiting.add(id);
+
+    const free = this.project
+      .removable(this.#withoutOutsideUse([...this.#waiting]))
+      .filter((one) => !this.#isRemoved(one));
+    const places = symbolPlaces(this.db, free);
+    const next = free.filter((one) =>
+      places
+        .get(one.symbolId)!
+        .every(
+          (place) =>
+            this.covers(place) ||
+            (place.file === one.file && one.ranges.some((range) => contains(range, place.line, place.char))),
+        ),
+    );
+    this.addDeclarations(next, places);
+    for (const { symbolId } of next) this.#waiting.delete(symbolId);
+
+    const removed = new Set(this.#declarations.keys());
+    const emptied = [...new Set(next.map(({ file }) => file))].filter((file) =>
+      this.project.isEmptiedBy(file, removed),
+    );
+    for (const file of emptied) {
+      const inside = [...this.#declarations.values()].filter((one) => one.file === file);
+      const names = new Set(inside.map(({ name }) => name));
+      this.#files.set(
+        file,
+        [...new Set(inside.flatMap(({ usedBy }) => usedBy))].filter((name) => !names.has(name)).sort(),
+      );
     }
+    return next.length > 0;
   }
-  return {
-    depth,
-    entries: sorted.map(({ definition: _definition, ...entry }) => entry),
-    loc: sorted.reduce((sum, entry) => sum + entry.loc, 0),
-    filesEmptied: filesEmptied.sort(),
-  };
+
+  #isRemoved({ file, ranges }: Removable): boolean {
+    return (
+      this.#files.has(file) ||
+      ranges.every(({ startLine, startChar }) => this.#around({ file, line: startLine, char: startChar }))
+    );
+  }
+
+  /** Symbols code in removed files and declarations mentions. */
+  #usedIn(files: readonly string[], declarations: readonly Removable[]): number[] {
+    const symbols = new Set<string>();
+    const collect = (file: string, inside: (line: number, char: number) => boolean): void => {
+      for (const { symbol, startLine, startChar, definition } of fileOccurrences(this.db, file) ?? [])
+        if (!definition && !symbol.startsWith('local ') && inside(startLine, startChar)) symbols.add(symbol);
+    };
+    for (const file of files) collect(file, () => true);
+    for (const [file, own] of groupBy(declarations, ({ file }) => file)) {
+      const ranges = own.flatMap((one) => one.ranges);
+      collect(file, (line, char) => ranges.some((range) => contains(range, line, char)));
+    }
+    // `new Store()` names the constructor.
+    const names = [...symbols].flatMap((symbol) => [symbol, symbol.replace(/(?<=#)`<constructor>`\(\)\.$/, '')]);
+    return this.db
+      .all<{
+        id: number;
+      }>('SELECT g.id FROM json_each(?) name JOIN global_symbols g ON g.symbol = name.value', JSON.stringify(names))
+      .map(({ id }) => id);
+  }
+
+  /** Leaves out symbols that a file untouched by the removal needs. */
+  #withoutOutsideUse(ids: readonly number[]): number[] {
+    return this.db
+      .all<{ id: number }>(
+        `WITH touched(id) AS MATERIALIZED (
+           SELECT d.id FROM json_each(?) file JOIN documents d ON d.relative_path = file.value)
+         SELECT wanted.value AS id FROM json_each(?) wanted
+          WHERE NOT EXISTS (
+            SELECT 1 FROM mentions m JOIN chunks c ON c.id = m.chunk_id
+             WHERE m.symbol_id = wanted.value AND m.role = 0 AND c.document_id NOT IN touched
+               AND c.document_id NOT IN (SELECT r.document_id FROM defn_enclosing_ranges r WHERE r.symbol_id = wanted.value))`,
+        JSON.stringify([...this.#files.keys(), ...this.#ranges.keys()]),
+        JSON.stringify(ids),
+      )
+      .map(({ id }) => id);
+  }
+
+  plan(): CleanupPlan {
+    const files = [...this.#files]
+      .map(([file, usedBy]) => ({ file, loc: this.project.describe(file).loc, usedBy }))
+      .sort((left, right) => compare(left.file, right.file));
+    const declarations = [...this.#declarations.values()]
+      .filter(({ file }) => !this.#files.has(file))
+      .filter((one) => !this.#isPart(one))
+      .map(({ file, startLine, endLine, loc, symbol, symbolId, name, exported, usedBy }) => ({
+        file,
+        startLine,
+        endLine,
+        loc,
+        symbol,
+        symbolId,
+        name,
+        exported,
+        usedBy,
+      }))
+      .sort((left, right) => compare(left.file, right.file) || left.startLine - right.startLine);
+    return { files, declarations, loc: [...files, ...declarations].reduce((sum, { loc }) => sum + loc, 0) };
+  }
+
+  /** Whether it lies inside another removed declaration, as a method does in its class. */
+  #isPart({ file, symbol, ranges }: Removable): boolean {
+    const [first] = ranges;
+    return [...this.#declarations.values()].some(
+      (other) =>
+        other.file === file &&
+        other.symbol !== symbol &&
+        symbol.startsWith(other.symbol) &&
+        other.ranges.some((range) => contains(range, first!.startLine, first!.startChar)),
+    );
+  }
 }
 
-/** Line-range membership for the removal set, per file. */
-export class RemovedRangeIndex {
-  private readonly ranges = new Map<string, Array<{ start: number; end: number }>>();
+const contains = ({ startLine, startChar, endLine, endChar }: SourceRange, line: number, char: number): boolean =>
+  (line > startLine || (line === startLine && char >= startChar)) &&
+  (line < endLine || (line === endLine && char < endChar));
 
-  add(entry: { file: string; startLine: number; endLine: number }): void {
-    const bucket = this.ranges.get(entry.file) ?? [];
-    bucket.push({ start: entry.startLine, end: entry.endLine });
-    this.ranges.set(entry.file, bucket);
-  }
-
-  contains(file: string, line: number): boolean {
-    const bucket = this.ranges.get(file);
-    if (!bucket) return false;
-    return bucket.some((range) => line >= range.start && line <= range.end);
-  }
-}
+const compare = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);

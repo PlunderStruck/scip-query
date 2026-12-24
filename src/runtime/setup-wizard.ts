@@ -3,9 +3,9 @@ import type { ReadStream, WriteStream } from 'node:tty';
 
 export interface SetupWizardChoice {
   id: string;
-  scope: 'project' | 'checkout' | 'user' | 'analysis';
+  /** Who else a choice affects. */
+  scope: 'project' | 'user';
   label: string;
-  reason: string;
   selected: boolean;
 }
 

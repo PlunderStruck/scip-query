@@ -1,4 +1,4 @@
-export const MAX_CONFIG_REGEXP_PATTERN_CHARACTERS = 4_096;
+const MAX_CONFIG_REGEXP_PATTERN_CHARACTERS = 4_096;
 
 export class RegExpPatternBudgetError extends Error {
   readonly code = 'SCIP_QUERY_REGEXP_PATTERN_BUDGET';

@@ -10,9 +10,9 @@
  */
 
 /** Malformed wire data; callers treat the artifact as unreadable, not as a crash. */
-export class ScipWireError extends Error {}
+class ScipWireError extends Error {}
 
-export interface WireField {
+interface WireField {
   fieldNumber: number;
   wireType: number;
   /** Offset of the field's tag byte, for verbatim copies of the whole field. */
@@ -79,47 +79,4 @@ export function* eachWireField(buffer: Uint8Array, start = 0, end = buffer.lengt
 
     yield { fieldNumber, wireType, fieldStart, valueStart, valueEnd: pos, fieldEnd: pos, varint };
   }
-}
-
-export function encodeVarint(value: number): Uint8Array {
-  if (!Number.isSafeInteger(value) || value < 0) throw new ScipWireError(`cannot encode varint ${value}`);
-  const bytes: number[] = [];
-  let remaining = value;
-  do {
-    let byte = remaining % 128;
-    remaining = Math.floor(remaining / 128);
-    if (remaining > 0) byte |= 0x80;
-    bytes.push(byte);
-  } while (remaining > 0);
-  return Uint8Array.from(bytes);
-}
-
-/** Tag byte(s) for a length-delimited field. */
-export function encodeLengthDelimitedTag(fieldNumber: number): Uint8Array {
-  return encodeVarint(fieldNumber * 8 + WIRE_LENGTH_DELIMITED);
-}
-
-const INDEX_METADATA_FIELD = 1;
-const METADATA_PROJECT_ROOT_FIELD = 3;
-
-/**
- * The `scip.Index.metadata.project_root` string, without materializing the
- * index: deserializing a few-hundred-megabyte artifact costs gigabytes of
- * transient objects to answer this one field, which is what pushed the
- * reindex coordinator over its default heap during shared-generation
- * validation. Concatenated shard artifacts carry one metadata message per
- * shard; per protobuf merge semantics the last set value wins.
- */
-export function readScipIndexProjectRoot(buffer: Uint8Array): string | undefined {
-  const text = new TextDecoder();
-  let projectRoot: string | undefined;
-  for (const field of eachWireField(buffer)) {
-    if (field.fieldNumber !== INDEX_METADATA_FIELD || field.wireType !== 2) continue;
-    for (const inner of eachWireField(buffer, field.valueStart, field.valueEnd)) {
-      if (inner.fieldNumber !== METADATA_PROJECT_ROOT_FIELD || inner.wireType !== 2) continue;
-      const value = text.decode(buffer.subarray(inner.valueStart, inner.valueEnd));
-      if (value) projectRoot = value;
-    }
-  }
-  return projectRoot;
 }

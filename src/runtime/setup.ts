@@ -213,5 +213,3 @@ export function postinstall(): void {
     "scip-query installed (Node.js 24 LTS recommended; minimum Node.js 22) -- run 'scip-query setup' in a repo to install skills and build the index.",
   );
 }
-
-export { getScipVersion, isScipInstalled, printScipInstallInstructions } from '../platform/scip-cli.js';

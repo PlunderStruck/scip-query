@@ -1,4 +1,4 @@
-export interface FileLineRange {
+interface FileLineRange {
   file: string;
 }
 

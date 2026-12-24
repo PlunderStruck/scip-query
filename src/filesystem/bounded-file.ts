@@ -1,10 +1,11 @@
 import { closeSync, fstatSync, openSync, readSync, type PathLike, type Stats } from 'node:fs';
-import { createHash } from 'node:crypto';
 
-export const SMALL_ARTIFACT_MAX_BYTES = 8 * 1024 * 1024;
+// Per-file records in reindex metadata pass 8 MiB at 17,000 source files.
+export const SMALL_ARTIFACT_MAX_BYTES = 64 * 1024 * 1024;
 export const SOURCE_ARTIFACT_MAX_BYTES = 64 * 1024 * 1024;
-export const SCIP_ARTIFACT_MAX_BYTES = 512 * 1024 * 1024;
-export const PROFILE_ARTIFACT_MAX_BYTES = 256 * 1024 * 1024;
+// Artifacts are framed one document at a time, so this bounds a single positional read, not the heap.
+// 17,000 TypeScript files already produce more than 512 MiB.
+export const SCIP_ARTIFACT_MAX_BYTES = 2 ** 31 - 1;
 
 export class BoundedFileReadError extends Error {
   readonly code = 'SCIP_QUERY_BOUNDED_FILE_READ';
@@ -27,7 +28,7 @@ export class BoundedFileReadError extends Error {
   }
 }
 
-export interface BoundedFileReadOptions {
+interface BoundedFileReadOptions {
   maxBytes: number;
   inputKind: string;
 }
@@ -78,19 +79,11 @@ export function readSmallArtifactText(path: PathLike, inputKind: string): string
   return readTextFileWithinLimit(path, { maxBytes: SMALL_ARTIFACT_MAX_BYTES, inputKind });
 }
 
-export function readSourceArtifactText(path: PathLike, inputKind: string): string {
-  return readTextFileWithinLimit(path, { maxBytes: SOURCE_ARTIFACT_MAX_BYTES, inputKind });
-}
-
-export function readProfileArtifactText(path: PathLike, inputKind: string): string {
-  return readTextFileWithinLimit(path, { maxBytes: PROFILE_ARTIFACT_MAX_BYTES, inputKind });
-}
-
 /**
  * Read a stream or already-open descriptor without ever retaining more than
  * the declared byte budget. Ownership of the descriptor stays with the caller.
  */
-export function readFileDescriptorWithinLimit(descriptor: number, options: BoundedFileReadOptions): Buffer {
+function readFileDescriptorWithinLimit(descriptor: number, options: BoundedFileReadOptions): Buffer {
   assertNonNegativeByteLimit(options.maxBytes);
   const chunks: Buffer[] = [];
   const buffer = Buffer.allocUnsafe(64 * 1024);
@@ -126,7 +119,7 @@ export function readTextFileDescriptorWithinLimit(
  * report a metadata size of zero, so regular-file preallocation checks cannot
  * describe their real stream length.
  */
-export function readStreamPathWithinLimit(path: PathLike, options: BoundedFileReadOptions): Buffer {
+function readStreamPathWithinLimit(path: PathLike, options: BoundedFileReadOptions): Buffer {
   const descriptor = openSync(path, 'r');
   try {
     return readFileDescriptorWithinLimit(descriptor, options);
@@ -142,42 +135,6 @@ export function readTextStreamPathWithinLimit(
   encoding: BufferEncoding = 'utf8',
 ): string {
   return readStreamPathWithinLimit(path, options).toString(encoding);
-}
-
-/**
- * Hash a regular file in fixed-size chunks so freshness checks do not
- * materialize a complete repository artifact in process memory.
- */
-export function hashFileWithinLimit(
-  path: PathLike,
-  options: BoundedFileReadOptions,
-  update: (chunk: Buffer) => void,
-): number {
-  assertNonNegativeByteLimit(options.maxBytes);
-  const displayPath = String(path);
-  const descriptor = openSync(path, 'r');
-  try {
-    const before = fstatSync(descriptor);
-    assertReadableIdentity(before, options, displayPath);
-    const buffer = Buffer.allocUnsafe(Math.min(1024 * 1024, Math.max(1, before.size)));
-    let offset = 0;
-    while (offset < before.size) {
-      const bytesRead = readSync(descriptor, buffer, 0, Math.min(buffer.length, before.size - offset), offset);
-      if (bytesRead === 0) break;
-      update(buffer.subarray(0, bytesRead));
-      offset += bytesRead;
-    }
-    assertReadUnchanged(before, fstatSync(descriptor), offset, options, displayPath);
-    return offset;
-  } finally {
-    closeSync(descriptor);
-  }
-}
-
-export function sha256FileWithinLimit(path: PathLike, options: BoundedFileReadOptions): string {
-  const hash = createHash('sha256');
-  hashFileWithinLimit(path, options, (chunk) => hash.update(chunk));
-  return hash.digest('hex');
 }
 
 function assertReadUnchanged(

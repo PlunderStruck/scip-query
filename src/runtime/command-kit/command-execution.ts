@@ -13,12 +13,7 @@ import type {
 } from './command-descriptor-types.js';
 import { deriveClaimQualification, type CommandClaimContract } from '../claim-qualification.js';
 import { currentCliDatabase, withDb } from '../cli-context.js';
-import {
-  cliVersion,
-  commandAnalysisBudget,
-  renderHeuristicNotice,
-  type AnalysisBudgetDisclosure,
-} from '../cli-support.js';
+import { cliVersion, renderHeuristicNotice } from '../cli-support.js';
 import {
   CLI_ANALYSIS_MANIFEST_SCHEMA_VERSION,
   CLI_EVIDENCE_CONTEXT_SCHEMA_VERSION,
@@ -26,7 +21,7 @@ import {
   serializeCliJsonEnvelope,
   type CliEvidenceContextV1,
 } from '../cli-json-envelope.js';
-import { buildObservationReceipt, type ObservationReceiptV2 } from '../observation-receipt.js';
+import { buildObservationReceipt } from '../observation-receipt.js';
 import { render, writeSerializedJson } from '../render.js';
 import type { ReportSection } from '../render.js';
 import { bindSourceEmissionGeneration } from '../source-emission-session.js';
@@ -62,18 +57,13 @@ export function setCommandClaimContractMap(entries: ReadonlyMap<string, CommandC
   commandClaimContractById = new Map(entries);
 }
 
-export interface CommandContext {
+interface CommandContext {
   args: readonly unknown[];
   opts: CommandOptions;
-  observationReceipt?: ObservationReceiptV2;
 }
 
-export interface DbCommandContext extends CommandContext {
+interface DbCommandContext extends CommandContext {
   db: ScipDatabase;
-}
-
-export interface BudgetedCommandContext extends DbCommandContext {
-  budget: ReturnType<typeof commandAnalysisBudget>;
 }
 
 interface RowCommandSpec<Row, Ctx extends CommandContext> {
@@ -143,36 +133,8 @@ export function dbCommand(run: (ctx: DbCommandContext) => void): CommandHandler 
   };
 }
 
-export function budgetedDbCommand(commandName: string, run: (ctx: BudgetedCommandContext) => void): CommandHandler {
-  return dbCommand((ctx) => {
-    const budget = commandAnalysisBudget(ctx.db, commandName, booleanOptionValue(ctx.opts, 'full'), {
-      quiet: booleanOptionValue(ctx.opts, 'json'),
-    });
-    run({ ...ctx, budget });
-  });
-}
-
 export function listCommand<Row>(spec: RowCommandSpec<Row, DbCommandContext>): CommandHandler {
   return dbCommand((ctx) => renderRows(ctx, spec, { kind: 'list' }));
-}
-
-export function tableCommand<Row>(
-  spec: RowCommandSpec<Row, DbCommandContext> & {
-    headers: readonly string[];
-    dashWidths?: readonly number[];
-  },
-): CommandHandler {
-  return dbCommand((ctx) =>
-    renderRows(ctx, spec, { kind: 'table', headers: spec.headers, dashWidths: spec.dashWidths }),
-  );
-}
-
-export function groupedByFileCommand<Row>(
-  spec: RowCommandSpec<Row, DbCommandContext> & {
-    key?: (row: Row, ctx: DbCommandContext) => string;
-  },
-): CommandHandler {
-  return dbCommand((ctx) => renderRows(ctx, spec, { kind: 'grouped', key: spec.key }));
 }
 
 export function reportCommand<Result>(spec: ReportCommandSpec<Result>): CommandHandler {
@@ -192,84 +154,6 @@ export function sectionedReportCommand<Result>(spec: SectionedReportCommandSpec<
     agentResult: spec.agentResult,
     after: spec.after,
   });
-}
-
-export interface PrecomputedCommandResult<Result> {
-  result: Result;
-  generationIdentity: string;
-  observationReceipt: ObservationReceiptV2;
-}
-
-export function precomputedSectionedReportCommand<Result>(
-  spec: Omit<SectionedReportCommandSpec<Result, CommandContext>, 'query'>,
-  resolvePrecomputed: (ctx: CommandContext) => PrecomputedCommandResult<Result> | null,
-  fallback: CommandHandler,
-): CommandHandler {
-  return (...rawArgs: unknown[]) => {
-    const { args, opts } = splitCommanderActionArgs(rawArgs);
-    const resolved = resolvePrecomputed({ args, opts });
-    if (!resolved) return fallback(...rawArgs);
-    bindSourceEmissionGeneration(resolved.generationIdentity);
-    const ctx: CommandContext = { args, opts, observationReceipt: resolved.observationReceipt };
-    runCommandOutput(ctx, {
-      commandName: spec.commandName,
-      query: () => resolved.result,
-      emptyMessage: spec.emptyMessage,
-      heuristicLabel: spec.heuristicLabel,
-      before: spec.before,
-      render: (result, commandCtx) => render.sectionedReport(spec.sections(result, commandCtx)),
-      toJson: spec.toJson,
-      coverage: spec.coverage,
-      agentResult: spec.agentResult,
-      after: spec.after,
-    });
-  };
-}
-
-export function budgetedReportCommand<Result>(
-  commandName: string,
-  spec: ReportCommandSpec<Result, BudgetedCommandContext>,
-): CommandHandler {
-  return budgetedDbCommand(commandName, (ctx) =>
-    runCommandOutput(ctx, { ...spec, commandName: spec.commandName ?? commandName }),
-  );
-}
-
-export function budgetedSectionedReportCommand<Result>(
-  commandName: string,
-  spec: SectionedReportCommandSpec<Result, BudgetedCommandContext>,
-): CommandHandler {
-  return budgetedReportCommand(commandName, {
-    commandName: spec.commandName ?? commandName,
-    query: spec.query,
-    emptyMessage: spec.emptyMessage,
-    heuristicLabel: spec.heuristicLabel,
-    before: spec.before,
-    render: (result, ctx) => render.sectionedReport(spec.sections(result, ctx)),
-    toJson: spec.toJson,
-    coverage: spec.coverage,
-    agentResult: spec.agentResult,
-    after: spec.after,
-  });
-}
-
-export function budgetedListCommand<Row>(
-  commandName: string,
-  spec: RowCommandSpec<Row, BudgetedCommandContext>,
-): CommandHandler {
-  return budgetedDbCommand(commandName, (ctx) => renderRows(ctx, { ...spec, commandName }, { kind: 'list' }));
-}
-
-export function budgetedTableCommand<Row>(
-  commandName: string,
-  spec: RowCommandSpec<Row, BudgetedCommandContext> & {
-    headers: readonly string[];
-    dashWidths?: readonly number[];
-  },
-): CommandHandler {
-  return budgetedDbCommand(commandName, (ctx) =>
-    renderRows(ctx, { ...spec, commandName }, { kind: 'table', headers: spec.headers, dashWidths: spec.dashWidths }),
-  );
 }
 
 export function stringArg(args: readonly unknown[], index: number): string {
@@ -328,7 +212,7 @@ export function definedLimitOption(opts: CommandOptions, key: string, fallback: 
   return explicitLimit ?? fallback;
 }
 
-export function optionValueSource(opts: CommandOptions, key: string): string | undefined {
+function optionValueSource(opts: CommandOptions, key: string): string | undefined {
   return (opts as CommandOptionsWithSources)[OPTION_VALUE_SOURCE]?.(key);
 }
 
@@ -375,10 +259,8 @@ function runCommandOutput<Output, Ctx extends CommandContext>(ctx: Ctx, spec: Co
       throw new Error('JSON output requires a command name so its result contract can be identified.');
     }
     printJsonEnvelope(spec.commandName, ctx.args, ctx.opts, spec.toJson ? spec.toJson(output, ctx) : output, {
-      analysisBudget: budgetedContextAnalysisBudget(ctx),
       coverage: spec.coverage?.(output, ctx),
       agentResult: spec.agentResult?.(output, ctx),
-      observationReceipt: ctx.observationReceipt,
     });
     return;
   }
@@ -393,25 +275,11 @@ function runCommandOutput<Output, Ctx extends CommandContext>(ctx: Ctx, spec: Co
   spec.after?.(output, ctx);
 }
 
-/**
- * Reads `ctx.budget.analysisBudget` when present (BudgetedCommandContext) —
- * `undefined` on a plain DbCommandContext, or when the index is small enough
- * that no cap engaged. Kept next to printJsonEnvelope so every JSON-emitting
- * command that goes through the shared `runCommandOutput`/`renderRows`
- * pipeline gets the disclosure "for free," the same way `evidence` does.
- */
-function budgetedContextAnalysisBudget(ctx: CommandContext): AnalysisBudgetDisclosure | undefined {
-  const budget = (ctx as Partial<BudgetedCommandContext>).budget;
-  return budget?.analysisBudget;
-}
-
 interface JsonEnvelopeExtras {
-  analysisBudget?: AnalysisBudgetDisclosure;
   coverage?: InvocationCoverage;
   agentResult?: unknown;
   resultSchemaVersion?: number;
   resultOnly?: unknown;
-  observationReceipt?: ObservationReceiptV2;
 }
 
 function jsonEnvelopeOperationRole(
@@ -436,7 +304,7 @@ function jsonEnvelopeCoverage(
   extra: JsonEnvelopeExtras,
 ): InvocationCoverage | undefined {
   const resolution = invocationResolutionCoverage(result);
-  const base = extra.coverage ?? defaultInvocationCoverage(contract, result, extra.analysisBudget);
+  const base = extra.coverage ?? defaultInvocationCoverage(contract, result);
   const coverage = base && resolution && !base.resolution ? { ...base, resolution } : base;
   if (coverage) validateInvocationCoverage(coverage);
   return coverage;
@@ -445,18 +313,6 @@ function jsonEnvelopeCoverage(
 function jsonResultOnly(result: unknown, extra: JsonEnvelopeExtras, agentOutput: boolean): unknown {
   if (agentOutput && extra.agentResult !== undefined) return extra.agentResult;
   return Object.hasOwn(extra, 'resultOnly') ? extra.resultOnly : result;
-}
-
-function jsonEnvelopeEvidenceFields(
-  operationRole: CommandOperationRole | undefined,
-  evidence: CommandEvidenceTier | undefined,
-  analysisBudget: AnalysisBudgetDisclosure | undefined,
-) {
-  return {
-    ...(operationRole ? { operationRole } : {}),
-    ...(evidence ? { evidence } : {}),
-    ...(analysisBudget ? { analysisBudget } : {}),
-  };
 }
 
 export function printJsonEnvelope(
@@ -481,21 +337,15 @@ export function printJsonEnvelope(
   const envelope = createCliJsonEnvelope({
     producerVersion: cliVersion,
     command,
-    ...jsonEnvelopeEvidenceFields(operationRole, evidence, extra.analysisBudget),
+    ...(operationRole ? { operationRole } : {}),
+    ...(evidence ? { evidence } : {}),
     args: jsonPositionals(args),
     options,
     result: projectedResult,
     ...(agentOutput ? { resultProjection: 'agent' as const } : {}),
     ...(coverage ? { coverage } : {}),
     ...(extra.agentResult !== undefined && !agentOutput ? { agentResult: extra.agentResult } : {}),
-    ...optionalEvidenceContext(
-      operationRole,
-      evidence,
-      extra.analysisBudget,
-      coverage,
-      claimContract,
-      extra.observationReceipt,
-    ),
+    ...optionalEvidenceContext(operationRole, evidence, coverage, claimContract),
     ...(extra.resultSchemaVersion === undefined ? {} : { resultSchemaVersion: extra.resultSchemaVersion }),
   });
   writeSerializedJson(serializeCliJsonEnvelope(envelope, booleanOptionValue(options, 'compact')));
@@ -504,15 +354,17 @@ export function printJsonEnvelope(
 function optionalEvidenceContext(
   operationRole: CommandOperationRole | undefined,
   evidence: CommandEvidenceTier | undefined,
-  analysisBudget: AnalysisBudgetDisclosure | undefined,
   coverage: InvocationCoverage | undefined,
   claimContract: CommandClaimContract | undefined,
-  suppliedReceipt: ObservationReceiptV2 | undefined,
 ): { evidenceContext?: CliEvidenceContextV1 } {
   if (!operationRole || !operationObservesRepository(operationRole)) return {};
   const db = currentCliDatabase();
-  const receipt = commandObservationReceipt(suppliedReceipt, db, claimContract);
-  if (!receipt) return {};
+  if (!db) return {};
+  const receipt = buildObservationReceipt({
+    projectRoot: db.config.projectRoot,
+    db,
+    observedSourceKinds: claimContract?.observedSources,
+  });
   return {
     evidenceContext: {
       schemaVersion: CLI_EVIDENCE_CONTEXT_SCHEMA_VERSION,
@@ -521,7 +373,6 @@ function optionalEvidenceContext(
       analysisManifest: {
         schemaVersion: CLI_ANALYSIS_MANIFEST_SCHEMA_VERSION,
         ...(evidence ? { evidence } : {}),
-        ...(analysisBudget ? { analysisBudget } : {}),
         ...(coverage ? { coverage } : {}),
         ...(claimContract
           ? {
@@ -547,7 +398,6 @@ export function validateInvocationCoverage(coverage: InvocationCoverage): void {
   if (coverage.complete === true) validateCompleteInvocationCoverage(coverage);
   else if (coverage.totalKnown) validateKnownIncompleteInvocationCoverage(coverage);
   else validateUnknownInvocationCoverage(coverage);
-  validateInvocationContinuation(coverage.continuation);
   if (coverage.resolution) validateInvocationResolution(coverage.resolution);
 }
 
@@ -563,9 +413,6 @@ function validateCompleteInvocationCoverage(coverage: InvocationCoverage): void 
   }
   if (coverage.omittedIdentities !== undefined) {
     throw new Error('Complete invocation coverage cannot name omitted identities.');
-  }
-  if (coverage.continuation !== undefined) {
-    throw new Error('Complete invocation coverage cannot provide a continuation.');
   }
 }
 
@@ -597,14 +444,6 @@ function validateUnknownInvocationCoverage(coverage: InvocationCoverage): void {
   }
 }
 
-function validateInvocationContinuation(continuation: InvocationCoverage['continuation']): void {
-  if (continuation) {
-    if (continuation.cursor.length === 0 || continuation.indexGeneration.length === 0) {
-      throw new Error('Invocation coverage continuation requires a cursor and index generation.');
-    }
-  }
-}
-
 function validateInvocationResolution(resolution: NonNullable<InvocationCoverage['resolution']>): void {
   if (!Number.isSafeInteger(resolution.totalCandidates) || resolution.totalCandidates < 0) {
     throw new Error('Invocation resolution candidate count must be a non-negative safe integer.');
@@ -623,7 +462,6 @@ function validateInvocationResolution(resolution: NonNullable<InvocationCoverage
 function defaultInvocationCoverage(
   contract: CommandAgentContract | undefined,
   result: unknown,
-  analysisBudget: AnalysisBudgetDisclosure | undefined,
 ): InvocationCoverage | undefined {
   if (!contract) return undefined;
   const returned = countReturnedUnits(contract, result);
@@ -631,9 +469,6 @@ function defaultInvocationCoverage(
     return { complete: true, totalKnown: true, returned, total: returned, omitted: 0 };
   }
   if (contract.coverage === 'sampled') {
-    return { complete: false, totalKnown: false, returned };
-  }
-  if (contract.coverage === 'bounded' && analysisBudget) {
     return { complete: false, totalKnown: false, returned };
   }
   return { complete: null, totalKnown: false, returned };
@@ -705,21 +540,4 @@ export function commandOptions(value: unknown): CommandOptions {
 
 function countOptionalResultUnit(result: unknown): number {
   return result === undefined || result === null ? 0 : 1;
-}
-
-function commandObservationReceipt(
-  suppliedReceipt: ObservationReceiptV2 | undefined,
-  db: ReturnType<typeof currentCliDatabase>,
-  claimContract: CommandClaimContract | undefined,
-): ObservationReceiptV2 | undefined {
-  return (
-    suppliedReceipt ??
-    (db
-      ? buildObservationReceipt({
-          projectRoot: db.config.projectRoot,
-          db,
-          ...(claimContract ? { observedSourceKinds: claimContract.observedSources } : {}),
-        })
-      : undefined)
-  );
 }
