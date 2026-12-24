@@ -1,0 +1,94 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { reindex, type ReindexResult } from '../../src/reindex/index.js';
+import type { ScipQueryConfig } from '../../src/domain/types.js';
+import { ScipDatabase } from '../../src/storage/db.js';
+
+/** Text of each file, by its path in the project. */
+export type Files = Readonly<Record<string, string>>;
+
+const TSCONFIG = JSON.stringify({
+  compilerOptions: {
+    target: 'es2022',
+    module: 'esnext',
+    moduleResolution: 'bundler',
+    moduleDetection: 'force',
+    jsx: 'preserve',
+    allowJs: true,
+    strict: true,
+    noEmit: true,
+    types: [],
+  },
+});
+
+/** A project in a folder of its own, with its index beside it. */
+export class TestProject {
+  readonly #folder = mkdtempSync(join(tmpdir(), 'scip-query-test-'));
+  readonly root = join(this.#folder, 'project');
+  readonly database = join(this.#folder, 'cache', 'index.db');
+
+  constructor(files: Files) {
+    mkdirSync(dirname(this.database), { recursive: true });
+    this.write({ 'tsconfig.json': TSCONFIG, 'package.json': '{"name":"example","type":"module"}', ...files });
+  }
+
+  write(files: Files): void {
+    for (const [path, text] of Object.entries(files)) {
+      const place = join(this.root, path);
+      mkdirSync(dirname(place), { recursive: true });
+      writeFileSync(place, text);
+    }
+  }
+
+  remove(path: string): void {
+    rmSync(join(this.root, path));
+  }
+
+  index(options: { force?: boolean; database?: string } = {}): Promise<ReindexResult> {
+    const { database = this.database, force } = options;
+    mkdirSync(dirname(database), { recursive: true });
+    return reindex({ projectRoot: this.root, outputDb: database, force });
+  }
+
+  open(config: Partial<ScipQueryConfig> = {}): ScipDatabase {
+    return new ScipDatabase({ projectRoot: this.root, dbPath: this.database, ...config });
+  }
+
+  git(...args: string[]): string {
+    const identity = ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false'];
+    return execFileSync('git', [...identity, ...args], { cwd: this.root, encoding: 'utf8', stdio: 'pipe' });
+  }
+
+  commitAll(): void {
+    this.git('init', '-q');
+    this.git('add', '-A');
+    this.git('commit', '-qm', 'start');
+  }
+
+  delete(): void {
+    rmSync(this.#folder, { recursive: true, force: true });
+  }
+}
+
+/** Index a project, look at it and clean up. */
+export async function withProject<T>(
+  files: Files,
+  look: (db: ScipDatabase, project: TestProject) => T | Promise<T>,
+  prepare?: (project: TestProject) => void,
+): Promise<T> {
+  const project = new TestProject(files);
+  try {
+    prepare?.(project);
+    await project.index();
+    const db = project.open();
+    try {
+      return await look(db, project);
+    } finally {
+      db.close();
+    }
+  } finally {
+    project.delete();
+  }
+}

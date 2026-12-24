@@ -1,9 +1,11 @@
 import type { ScipDatabase } from '../../storage/db.js';
 import { readRepositoryTextFile } from '../../source/primitives/repository-text.js';
 import { getSourceText, splitSearchableSourceLines } from '../../source/primitives/source-text.js';
-import { loadFileSymbols } from '../../symbols/definition-catalog.js';
+import type { IndexedDefinition } from '../../domain/types.js';
+import { declaredSignature } from '../../storage/scip-rows.js';
+import { getDefinitionsForFile } from '../../symbols/definition-catalog.js';
 import { resolveFile } from '../internal/file-resolution.js';
-import { isAncestorSymbol } from '../../symbols/symbol-parser.js';
+import { isAncestorSymbol, nameInFile } from '../../symbols/symbol-parser.js';
 
 export interface OutlineNode {
   symbol: string;
@@ -14,82 +16,56 @@ export interface OutlineNode {
   children: OutlineNode[];
 }
 
-/**
- * Build a tree-structured outline of symbols in a file,
- * using the enclosing_symbol field to establish parent-child relationships.
- */
+/** What a file declares, as a tree. */
 export function outline(db: ScipDatabase, filePattern: string): OutlineNode[] {
   const path = resolveFile(db, filePattern);
   const file = readRepositoryTextFile(db, path);
   if (file?.freshness.semantic.state === 'stale') {
     throw new Error(`Compiler ownership is stale for ${path}. Reindex or read the current file with code.`);
   }
-  const definitions = loadFileSymbols(db, path);
-  if (definitions.length === 0) return [];
-  const sourceEndLine = Math.max(0, splitSearchableSourceLines(getSourceText(db, path)).length - 1);
-
-  const nodes: OutlineNode[] = definitions.map((d) => ({
-    symbol: d.symbol,
-    shortName: d.shortName,
-    startLine: d.startLine,
-    endLine: Math.min(d.endLine, sourceEndLine),
-    signature: d.signature,
+  const definitions = [...getDefinitionsForFile(db, path)].sort(outerFirst);
+  const lastLine = Math.max(0, splitSearchableSourceLines(getSourceText(db, path)).length - 1);
+  const nodes = definitions.map((definition): OutlineNode => ({
+    symbol: definition.symbol,
+    shortName: nameInFile(definition.symbol),
+    startLine: definition.startLine,
+    endLine: Math.min(definition.endLine, lastLine),
+    signature: declaredSignature(definition.documentation),
     children: [],
   }));
-
-  const nodeMap = new Map<string, OutlineNode>();
-  for (const n of nodes) nodeMap.set(n.symbol, n);
+  const bySymbol = new Map(nodes.map((node) => [node.symbol, node]));
 
   const roots: OutlineNode[] = [];
   const parents = new Map<OutlineNode, OutlineNode>();
-
-  for (let i = 0; i < definitions.length; i++) {
-    const d = definitions[i]!;
-    const node = nodes[i]!;
-
-    if (d.enclosingSymbol && nodeMap.has(d.enclosingSymbol)) {
-      const parent = nodeMap.get(d.enclosingSymbol)!;
-      parent.children.push(node);
-      parents.set(node, parent);
-      continue;
-    }
-
-    const bestParent = geometricOutlineParent(node, nodes);
-
-    if (bestParent) {
-      bestParent.children.push(node);
-      parents.set(node, bestParent);
-    } else {
-      roots.push(node);
-    }
-  }
+  /** The declarations around the current place in the file, by position in `nodes`. */
+  const around: number[] = [];
+  definitions.forEach((definition, at) => {
+    const node = nodes[at]!;
+    while (around.length > 0 && !contains(definitions[around.at(-1)!]!, definition)) around.pop();
+    const parent = bySymbol.get(definition.enclosingSymbol ?? '') ?? nodes[around.at(-1) ?? -1];
+    around.push(at);
+    if (parent) parents.set(node, parent);
+    (parent?.children ?? roots).push(node);
+  });
 
   assertOutlineOwnershipAcyclic(path, nodes, parents);
   return roots;
 }
 
-function geometricOutlineParent(node: OutlineNode, nodes: readonly OutlineNode[]): OutlineNode | null {
-  // Geometric containment fallback for indexers that don't populate
-  // enclosing_symbol (e.g. rust-analyzer, where every same-module
-  // symbol shares the same range). When ranges are equal we'd otherwise
-  // pick an arbitrary same-range sibling as parent and form a cycle —
-  // disambiguate by requiring a SCIP descriptor-chain ancestor.
-  let bestParent: OutlineNode | null = null;
-  let bestSize = Infinity;
+const outerFirst = (left: IndexedDefinition, right: IndexedDefinition): number =>
+  startOrder(left, right) || endOrder(right, left) || (left.symbol < right.symbol ? -1 : 1);
 
-  for (const candidate of nodes) {
-    if (candidate === node) continue;
-    if (candidate.startLine <= node.startLine && candidate.endLine >= node.endLine) {
-      const sameRange = candidate.startLine === node.startLine && candidate.endLine === node.endLine;
-      if (sameRange && !isAncestorSymbol(candidate.symbol, node.symbol)) continue;
-      const size = candidate.endLine - candidate.startLine;
-      if (size < bestSize) {
-        bestSize = size;
-        bestParent = candidate;
-      }
-    }
-  }
-  return bestParent;
+const startOrder = (left: IndexedDefinition, right: IndexedDefinition): number =>
+  left.startLine - right.startLine || (left.startChar ?? 0) - (right.startChar ?? 0);
+
+const endOrder = (left: IndexedDefinition, right: IndexedDefinition): number =>
+  left.endLine - right.endLine || (left.endChar ?? 0) - (right.endChar ?? 0);
+
+/** Some indexers give everything in a module the range of the module. Then the names have to tell. */
+function contains(outer: IndexedDefinition, inner: IndexedDefinition): boolean {
+  if (startOrder(outer, inner) === 0 && endOrder(outer, inner) === 0)
+    return isAncestorSymbol(outer.symbol, inner.symbol);
+  return endOrder(outer, inner) >= 0;
 }
 
 function assertOutlineOwnershipAcyclic(

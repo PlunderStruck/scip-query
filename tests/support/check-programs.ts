@@ -1,0 +1,49 @@
+import fc from 'fast-check';
+import type { ScipDatabase } from '../../src/storage/db.js';
+import { resolveSymbol } from '../../src/symbols/symbol-lookup.js';
+import { type Program, programs, type Unit } from './program.js';
+import { type TestProject, withProject } from './project.js';
+
+/** How many random cases a property gets. `PROPERTY_RUNS=2000 npx vitest run tests/queries` looks harder. */
+export const RUNS = Number(process.env['PROPERTY_RUNS'] ?? 60);
+
+export interface IndexedProgram extends Program {
+  db: ScipDatabase;
+  project: TestProject;
+  /** The unit a symbol of the index stands for, or undefined for a class, a parameter and so on. */
+  unitOf(symbol: string): Unit | undefined;
+}
+
+/** Index random programs and compare what a query says with what the program is. */
+export async function checkPrograms(check: (program: IndexedProgram) => void | Promise<void>): Promise<void> {
+  await fc.assert(
+    fc.asyncProperty(programs, (program) =>
+      withProject(program.files, (db, project) => {
+        const bySymbol = new Map<string, Unit>();
+        for (const unit of program.units) {
+          const { match } = resolveSymbol(db, unit.selector);
+          if (!match || bySymbol.has(match.symbol)) throw new Error(`${unit.selector} finds ${match?.symbol}`);
+          bySymbol.set(match.symbol, unit);
+        }
+        return check({ ...program, db, project, unitOf: (symbol) => bySymbol.get(symbol) });
+      }),
+    ),
+    { numRuns: RUNS },
+  );
+}
+
+/** Each key's values, without repeats. */
+export function grouped<Row, Value>(
+  rows: readonly Row[],
+  keyOf: (row: Row) => string,
+  valueOf: (row: Row) => Value,
+): Map<string, Set<Value>> {
+  const groups = new Map<string, Set<Value>>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const group = groups.get(key);
+    if (group) group.add(valueOf(row));
+    else groups.set(key, new Set([valueOf(row)]));
+  }
+  return groups;
+}

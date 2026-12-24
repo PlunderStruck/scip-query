@@ -100,9 +100,11 @@ const QUALIFIES: u32 = 7
 
 /// How the name or path of a module is used. As a plain mention its whole content goes somewhere.
 fn module_use(u: project.Unit, node: u32, use_: u32) -> u32 {
-    if use_ != MENTIONS_IT { return use_ }
     let nodes = u.tree.nodes
     let up = nodes[u.bound.parent[node.to_u64()].to_u64()]
+    // `import * as ns` and then `export { ns }` or `export default ns`.
+    if use_ == EXPORTS && nodes[node.to_u64()].kind is .Ident && up.kind is .ExportSpecifier | .ExportAssignment { return MENTIONS_IT }
+    if use_ != MENTIONS_IT { return use_ }
     if nodes[node.to_u64()].kind is .Str | .TemplateFull { return if up.kind is .Module { use_ } else { IMPORTS } }
     if up.kind is .Access | .QualifiedName && nodes[node.to_u64()].role is .Expr | .Left { QUALIFIES } else { use_ }
 }
@@ -116,6 +118,7 @@ fn use_of(u: project.Unit, node: u32) -> u32 {
         .ExportSpecifier | .NamespaceExport | .Export => return EXPORTS,
         _ => {}
     }
+    if nodes[node.to_u64()].kind is .Ident && nodes[up.to_u64()].kind is .ExportAssignment { return EXPORTS }
     while nodes[up.to_u64()].kind is .Paren | .NonNull || (nodes[up.to_u64()].kind is .Access && nodes[at.to_u64()].role is .Name) { at = up; up = u.bound.parent[at.to_u64()] }
     if !(nodes[at.to_u64()].role is .Expr | .Name) { return MENTIONS_IT }
     let called = nodes[at.to_u64()].role is .Expr

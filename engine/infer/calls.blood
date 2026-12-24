@@ -51,6 +51,8 @@ pub fn Checker.resolve(mut c: Checker, p: project.Program, unit: u32, id: u32) -
         if settled != MISSING { return settled }
     }
     let n = node_of(p, unit, id)
+    // From before the callee: one that was cut short leaves this call unclear as well.
+    let before = c.cut
     let callee = c.type_of(p, unit, n.first)
     // Working out the callee may have led back here.
     let again = c.call_ids.get(key)
@@ -59,7 +61,6 @@ pub fn Checker.resolve(mut c: Checker, p: project.Program, unit: u32, id: u32) -
     c.calls.push(Call { sig: 0, done: false, guess: Guess.new(0, []), mapper: 0, result: UNSURE, unit, node: id, hint: MISSING })
     if !c.enter() { c.calls[call.to_u64()].done = true; return call }
     c.call_ids.put(key, call)
-    let before = c.cut
     let f = c.force(p, callee)
     let t = c.present(f)
     let result = UNSURE

@@ -87,10 +87,17 @@ interface DeclarationRow extends SourceRange {
   callable: number;
 }
 
+type Named = Pick<DeclarationRow, 'file' | 'startLine' | 'startChar' | 'symbol' | 'symbolId' | 'fileSymbol'>;
+
 interface Candidate extends UnusedDeclaration {
   byDefault: boolean;
   /** Everywhere it is declared: overloads and merged declarations have several. */
   ranges: SourceRange[];
+}
+
+export interface Part extends Candidate {
+  /** The class a method belongs to. */
+  classId: number | undefined;
 }
 
 /** Who reaches what in the project, and what nobody needs. */
@@ -180,15 +187,22 @@ export class ProjectUse {
     return { file, loc: getSourceLines(this.db, file).length, importedBy: this.importersOf(file) };
   }
 
+  /** Files nothing loads. */
+  get unusedFiles(): string[] {
+    return this.judged.filter((file) => !this.reached.has(file));
+  }
+
   readonly importersOf = (file: string): string[] => [...(this.#importers.get(file) ?? [])].sort();
 
   /** What nothing needs, and what only tests need. `unneeded` also holds what someone decided to keep. */
   unused() {
-    const candidates = this.#withoutUse().filter((one) => !this.#isUsedUnseen(one));
+    const candidates = this.#withoutOpenMethods(this.#withoutUse())
+      .filter((one) => !this.#isUsedUnseen(one))
+      .sort(byPlace);
     const reported = candidates.filter((one) => !this.#isIntended(one));
     const byTests = this.#usedByTests(reported);
     return {
-      files: this.judged.filter((file) => !this.reached.has(file)),
+      files: this.unusedFiles,
       declarations: reported.filter(({ symbolId }) => !byTests.has(symbolId)),
       testOnlyFiles: this.judged.filter(
         (file) => this.reached.has(file) && !this.live.has(file) && !TEST_SUPPORT.test(file),
@@ -198,29 +212,58 @@ export class ProjectUse {
     };
   }
 
-  /** The declarations among these symbols that could go once their last use has. */
-  removable(symbolIds: readonly number[]): Candidate[] {
-    const rows = this.#declarations('r.symbol_id IN (SELECT value FROM json_each(?))', JSON.stringify(symbolIds));
-    return candidates(this.#independent(rows, new Set())).filter((one) => !this.isKept(one));
+  /** Everything judged files in use declare that could be taken out, with the class of each method. */
+  parts(): Part[] {
+    const rows = this.#declarations('TRUE');
+    const ids = new Map(rows.map(({ symbol, symbolId }) => [symbol, symbolId]));
+    return candidates(
+      rows.filter(({ symbol, fileSymbol, callable }) => {
+        const path = symbol.slice(fileSymbol.length);
+        return TOP_LEVEL.test(path) || (callable === 1 && METHOD.test(path));
+      }),
+    ).map((one) => {
+      const home = this.#fileSymbols.get(one.file)!;
+      const [, owner] = METHOD.exec(one.symbol.slice(home.length)) ?? [];
+      return Object.assign(one, { classId: owner === undefined ? undefined : ids.get(home + owner) });
+    });
   }
 
-  /** Whether nothing is left of a file without these declarations, and no loader looks for the file. */
-  isEmptiedBy(file: string, removed: ReadonlySet<number>): boolean {
-    if (this.#entries.has(file) || this.#imports.some((one) => one.file === file && one.form.startsWith('reexport')))
-      return false;
-    const declared = this.db.all<{ id: number; symbol: string; home: string }>(
-      `SELECT r.symbol_id AS id, g.symbol, home.symbol AS home
-         FROM documents d
-         JOIN defn_enclosing_ranges r ON r.document_id = d.id AND r.symbol_id != d.symbol_id
-         JOIN global_symbols g ON g.id = r.symbol_id
-         JOIN global_symbols home ON home.id = d.symbol_id
-        WHERE d.relative_path = ?`,
-      file,
-    );
+  /** Whether there is a reason to keep a declaration nothing needs. `whole` is the class of a method. */
+  staysUnused(part: Part, whole: Part | undefined): boolean {
+    if (whole && this.#isUsedUnseen(whole) && !this.#isPrivate(part)) return true;
+    const { file, startLine, symbol, symbolId, ranges } = part;
+    const fileSymbol = this.#fileSymbols.get(file)!;
+    const row = { file, startLine, startChar: ranges[0]!.startChar, symbol, symbolId, fileSymbol };
+    const isExempt = part.classId === undefined ? this.#isLeftOut(row) : !this.#isOwnMethod(row);
+    return isExempt || this.isKept(part);
+  }
+
+  /** Whether a file is there for more than what it declares. */
+  isMoreThanItsParts(file: string): boolean {
     return (
-      declared.every(({ id, symbol, home }) => removed.has(id) || !TOP_LEVEL.test(symbol.slice(home.length))) &&
-      !this.#runs(file)
+      this.#entries.has(file) ||
+      this.#imports.some((one) => one.file === file && one.form.startsWith('reexport')) ||
+      this.#runs(file)
     );
+  }
+
+  /** Leaves out methods that whoever takes their class from outside the index can call. */
+  #withoutOpenMethods(found: readonly Candidate[]): Candidate[] {
+    const classOf = ({ file, symbol }: Candidate): string | undefined => {
+      const home = this.#fileSymbols.get(file)!;
+      const [, owner] = METHOD.exec(symbol.slice(home.length)) ?? [];
+      return owner && home + owner;
+    };
+    const names = [...new Set(found.flatMap((one) => classOf(one) ?? []))];
+    const classes = candidates(
+      this.#declarations('g.symbol IN (SELECT value FROM json_each(?))', JSON.stringify(names)),
+    );
+    const open = new Set(classes.filter((one) => this.#isUsedUnseen(one)).map(({ symbol }) => symbol));
+    return found.filter((one) => !open.has(classOf(one) ?? '') || this.#isPrivate(one));
+  }
+
+  #isPrivate({ file, startLine, symbol }: Candidate): boolean {
+    return HARD_PRIVATE.test(symbol) || /^\s*private\b/.test(getSourceLines(this.db, file)[startLine] ?? '');
   }
 
   /** Whether something out of sight may use it, or its author said to keep it. */
@@ -251,12 +294,7 @@ export class ProjectUse {
       const path = row.symbol.slice(row.fileSymbol.length);
       if (TOP_LEVEL.test(path)) return !this.#isLeftOut(row);
       const [, owner] = METHOD.exec(path) ?? [];
-      return (
-        owner !== undefined &&
-        row.callable === 1 &&
-        !wholes.has(row.fileSymbol + owner) &&
-        this.#isOwnMethod(row, owner)
-      );
+      return owner !== undefined && row.callable === 1 && !wholes.has(row.fileSymbol + owner) && this.#isOwnMethod(row);
     });
   }
 
@@ -275,22 +313,50 @@ export class ProjectUse {
         ({ symbol, fileSymbol }) =>
           TOP_LEVEL.test(symbol.slice(fileSymbol.length)) && !constructed.has(constructorOf(symbol)),
       ),
-    );
+    ).sort(byPlace);
   }
 
   /** Whether something the index does not show may use it. */
-  #isUsedUnseen({ file, exported, byDefault, name, symbol, symbolId }: Candidate): boolean {
+  #isUsedUnseen(one: Candidate): boolean {
+    return this.isOpen(one) || (one.exported && this.#isTakenByName(one.file, one.name));
+  }
+
+  /** Whether its file or an export hands it to users outside the index. */
+  isOpen({ file, exported, byDefault, symbol, symbolId }: Candidate): boolean {
     if (!exported) return false;
-    if (this.#open.has(file) || (byDefault && this.#loaders.has(file)) || this.#isTakenByName(file, name)) return true;
+    if (this.#open.has(file) || (byDefault && this.#loaders.has(file))) return true;
     if (this.#variants.has(file) && this.#isUsedInVariant(file, symbol)) return true;
     return this.#republished.has(symbolId) || this.#loadedWhole.has(file);
   }
 
-  /** Whether a file that loads this one at run time holds the name. The type of what it gets can be hard to follow. */
+  /**
+   * Whether a file that loads this one at run time holds the name somewhere the
+   * index cannot explain. The type of what it gets can be hard to follow.
+   */
   #isTakenByName(file: string, name: string): boolean {
-    const word = new RegExp(String.raw`(?<![\w$])${name.replace(/\W+$/, '').replaceAll('$', String.raw`\$`)}(?![\w$])`);
-    return [...(this.#loaders.get(file) ?? [])].some((loader) => word.test(getSourceText(this.db, loader)));
+    const word = new RegExp(
+      String.raw`(?<![\w$])${name.replace(/\W+$/, '').replaceAll('$', String.raw`\$`)}(?![\w$])`,
+      'g',
+    );
+    return [...(this.#loaders.get(file) ?? [])].some((loader) =>
+      getSourceLines(this.db, loader).some((text, line) =>
+        [...text.matchAll(word)].some(({ index }) => !this.#explained(loader).has(`${line}:${index}`)),
+      ),
+    );
   }
+
+  /** Places of the names in a file that the index knows the meaning of. */
+  #explained(file: string): ReadonlySet<string> {
+    let places = this.#explainedPlaces.get(file);
+    if (!places) {
+      places = new Set(
+        (fileOccurrences(this.db, file) ?? []).map(({ startLine, startChar }) => `${startLine}:${startChar}`),
+      );
+      this.#explainedPlaces.set(file, places);
+    }
+    return places;
+  }
+  readonly #explainedPlaces = new Map<string, ReadonlySet<string>>();
 
   /** Whether code in use needs the same export of a file for another platform. */
   #isUsedInVariant(file: string, symbol: string): boolean {
@@ -364,14 +430,12 @@ export class ProjectUse {
         `WITH outsiders(id) AS MATERIALIZED (SELECT value FROM json_each(?))
          SELECT r.symbol_id AS symbolId, g.symbol, d.relative_path AS file, home.symbol AS fileSymbol,
                 r.start_line AS startLine, r.start_char AS startChar, r.end_line AS endLine,
-                r.end_char AS endChar, r.exported,
-                EXISTS (SELECT 1 FROM functions f WHERE f.document_id = d.id AND f.symbol_id = r.symbol_id) AS callable
+                r.end_char AS endChar, r.exported, r.symbol_id IN (SELECT symbol_id FROM functions) AS callable
            FROM defn_enclosing_ranges r
            JOIN documents d ON d.id = r.document_id
            JOIN global_symbols home ON home.id = d.symbol_id
            JOIN global_symbols g ON g.id = r.symbol_id
-          WHERE r.symbol_id != d.symbol_id AND d.id NOT IN outsiders AND ${condition}
-          ORDER BY d.relative_path, r.start_line, r.start_char`,
+          WHERE r.symbol_id != d.symbol_id AND d.id NOT IN outsiders AND ${condition}`,
         JSON.stringify(outsiders),
         ...parameters,
       )
@@ -447,7 +511,7 @@ export class ProjectUse {
   }
 
   /** Whether it is named only to keep it out of something: `_unused`, or `omitted` in `{ omitted, ...rest }`. */
-  #isLeftOut({ file, startLine, startChar, symbol, fileSymbol }: DeclarationRow): boolean {
+  #isLeftOut({ file, startLine, startChar, symbol, fileSymbol }: Named): boolean {
     if (symbol.startsWith('_', fileSymbol.length)) return true;
     const lines = getSourceLines(this.db, file);
     const [first = '', ...rest] = lines.slice(startLine, startLine + 20);
@@ -455,7 +519,9 @@ export class ProjectUse {
   }
 
   /** Whether only code that names the method could call it: nothing it extends, implements or is decorated with does. */
-  #isOwnMethod({ file, startLine, symbol, symbolId }: DeclarationRow, owner: string): boolean {
+  #isOwnMethod({ file, startLine, symbol, symbolId, fileSymbol }: Named): boolean {
+    if (HARD_PRIVATE.test(symbol)) return true;
+    const owner = METHOD.exec(symbol.slice(fileSymbol.length))![1]!;
     const name = METHOD_NAME.exec(symbol)?.[1];
     if (name === undefined || CALLED_BY_LANGUAGE.has(name) || this.#namedElsewhere(name, symbolId)) return false;
     const lines = getSourceLines(this.db, file);
@@ -483,6 +549,8 @@ const NAME = String.raw`(?:[\w$+-]+|\`[^\`]+\`)`;
 /** `declare global` and `declare module 'other'` add to something else, and are not there to be used by name. */
 const TOP_LEVEL = new RegExp(String.raw`^(?!global/|\`[^\`]*\`/)${NAME}(?:\(\)\.|\.|#|/)$`);
 const METHOD = new RegExp(String.raw`^(${NAME}#)${NAME}(?:\(\))?\.$`);
+/** `#name()`, which nothing outside the class can call. */
+const HARD_PRIVATE = /#`#[^`]*`\(\)\.$/;
 const METHOD_NAME = /#([\w$]+)(?:\(\))?\.$/;
 const CALLED_BY_LANGUAGE: ReadonlySet<string> = new Set([
   'toJSON',
@@ -519,14 +587,25 @@ function candidates(rows: readonly DeclarationRow[]): Candidate[] {
         loc,
         symbol,
         symbolId,
-        name: nameInFile(symbol),
+        // Working it out takes time, and most candidates turn out to be in use.
+        get name() {
+          return nameInFile(symbol);
+        },
         exported: exported > 0,
         byDefault: exported === 2,
         ranges: [range],
       });
   }
+  for (const one of found.values()) {
+    if (one.ranges.length === 1) continue;
+    one.ranges.sort((left, right) => left.startLine - right.startLine || left.startChar - right.startChar);
+    [one.startLine, one.endLine] = [one.ranges[0]!.startLine, one.ranges[0]!.endLine];
+  }
   return [...found.values()];
 }
+
+const byPlace = (left: UnusedDeclaration, right: UnusedDeclaration): number =>
+  left.file === right.file ? left.startLine - right.startLine : left.file < right.file ? -1 : 1;
 
 /** Variants of one module for several platforms, of which an import names one or none. */
 function platformFamilies(files: readonly string[]): string[][] {

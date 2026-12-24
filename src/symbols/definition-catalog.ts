@@ -7,18 +7,7 @@ import type { ScipDatabase } from '../storage/db.js';
 import type { IndexedDefinition, SymbolMatch } from '../domain/types.js';
 import { createPerDbCache } from '../storage/per-db-cache.js';
 import { SQLITE_PARAM_BATCH_SIZE } from '../storage/scip-mentions.js';
-import { declaredSignature } from '../storage/scip-rows.js';
-import { isFunctionLikeSymbol, leafName, leafSuffix, nameInFile, parentTypeName } from './symbol-parser.js';
-
-interface FileSymbolResult {
-  startLine: number;
-  endLine: number;
-  symbol: string;
-  shortName: string;
-  signature: string | null;
-  relativePath: string;
-  enclosingSymbol: string | null;
-}
+import { isFunctionLikeSymbol, leafName, leafSuffix, parentTypeName } from './symbol-parser.js';
 
 interface DefinitionRow extends Required<SymbolMatch> {
   kind: number | null;
@@ -71,16 +60,4 @@ export function getDefinitionsForSymbols(db: ScipDatabase, symbols: readonly str
     found.push(...definitionsWhere(db, `gs.symbol IN (${batch.map(() => '?').join(',')})`, ...batch));
   }
   return found;
-}
-
-export function loadFileSymbols(db: ScipDatabase, path: string): FileSymbolResult[] {
-  return getDefinitionsForFile(db, path).map((definition) => ({
-    startLine: definition.startLine,
-    endLine: definition.endLine,
-    symbol: definition.symbol,
-    shortName: nameInFile(definition.symbol),
-    signature: declaredSignature(definition.documentation),
-    relativePath: definition.relativePath,
-    enclosingSymbol: definition.enclosingSymbol,
-  }));
 }
