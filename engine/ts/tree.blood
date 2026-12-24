@@ -115,3 +115,16 @@ pub fn child(nodes: [Node], id: u32, role: Role) -> u32 {
 }
 
 pub fn text(src: [u8], n: Node) -> [u8] { src[n.lo.to_u64()..n.hi.to_u64()] }
+
+/// A string without its quotes. While somebody types, the last one may be missing.
+pub fn unquoted(raw: [u8]) -> [u8] {
+    if raw.len() == 0 { return raw }
+    raw[1..(if raw.len() > 1 && raw[raw.len() - 1] == raw[0] { raw.len() - 1 } else { raw.len() })]
+}
+
+/// Where the text after `${…}` goes on, given where what is inside ends. At most `end`.
+pub fn after_hole(src: [u8], from: u32, end: u64) -> u64 {
+    let at = from.to_u64()
+    while at < end && src[at] != '}' { at += 1 }
+    if at < end { at + 1 } else { end }
+}

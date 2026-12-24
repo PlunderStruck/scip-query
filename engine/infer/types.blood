@@ -147,9 +147,13 @@ pub struct Checker {
     cut: u64
     depth: u64
     fuel: u64
+    /// How many conditions with a name of their own are being looked into.
+    named_tests: u64
     related: Memo
     /// What is being compared or learned from right now, to notice types that only grow.
     nested: Vec<u64>
+    /// Where the ones that belong to the call being worked out start: a call inside a call is not a type going deeper.
+    nested_from: u64
     learned: Memo
     guesses: u32
     facts: Vec<Facts>
@@ -181,7 +185,7 @@ pub fn Checker.new(p: project.Program) -> Checker {
         props: [], prop_ids: Memo.new(8192),
         node_types: Memo.new(8192), symbol_types: Memo.new(4096), expression_types: Memo.new(8192), name_lists: Memo.new(1024),
         given: Memo.new(1024), calls: [], call_ids: Memo.new(1024), busy: Memo.new(256),
-        cut: 0, depth: 0, fuel: 0, related: Memo.new(4096), nested: [], learned: Memo.new(4096), guesses: 0, facts: [], fact_ids: Memo.new(64), tracing: false, trace: "",
+        cut: 0, depth: 0, fuel: 0, named_tests: 0, related: Memo.new(4096), nested: [], nested_from: 0, learned: Memo.new(4096), guesses: 0, facts: [], fact_ids: Memo.new(64), tracing: false, trace: "",
         known: Known {
             array: global(p, b"Array"), readonly_array: global(p, b"ReadonlyArray"), promise: global(p, b"Promise"), promise_like: global(p, b"PromiseLike"),
             string: global(p, b"String"), number: global(p, b"Number"), boolean: global(p, b"Boolean"), bigint: global(p, b"BigInt"), symbol: global(p, b"Symbol"),
@@ -204,6 +208,7 @@ pub fn Checker.reset(mut c: Checker) {
     c.props.clear()
     c.calls.clear()
     c.nested.clear()
+    c.nested_from = 0
     c.facts.clear()
     c.type_ids.clear()
     c.run_ids.clear()
@@ -408,7 +413,9 @@ pub fn Checker.both(mut c: Checker, ids: Vec<u32>) -> u32 {
     // `(A | B) & C` is `A & C | B & C`.
     if choice != MISSING {
         let options = c.taken(c.types[out[choice.to_u64()].to_u64()].a)
-        if options.len() <= 64 {
+        let ways = options.len()
+        for i in choice.to_u64() + 1..out.len() { let k = c.types[out[i].to_u64()]; if k.is_ is .Union && ways <= 4096 { ways *= c.size(k.a) } }
+        if options.len() <= 64 && ways <= 4096 {
             let parts: Vec<u32> = Vec.with_capacity(options.len())
             for i in 0..options.len() {
                 let next = out.clone()

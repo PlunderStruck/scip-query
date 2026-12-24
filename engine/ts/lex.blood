@@ -246,7 +246,7 @@ fn Scan.string(mut s: Scan, quote: u8) {
         let b = s.src[at]
         if b == quote { at += 1; break }
         if b == '\n' { break }
-        at += 2
+        at = std.num.min(at + 2, end)
     }
     s.tok = .Str
     s.hi = if at > end { end } else { at }
@@ -264,7 +264,7 @@ fn Scan.template(mut s: Scan, from: u64, full: Tok, part: Tok) {
         if at >= end { at = end; break }
         let b = s.src[at]
         if b == '`' { at += 1; break }
-        if b == '\\' { at += 2; continue }
+        if b == '\\' { at = std.num.min(at + 2, end); continue }
         if s.byte(at + 1) == '{' { at += 2; tok = part; break }
         at += 1
     }

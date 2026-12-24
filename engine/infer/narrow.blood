@@ -268,7 +268,8 @@ fn Checker.after_call(mut c: Checker, p: project.Program, unit: u32, id: u32, pl
     if !(s.is_ is .Shape) { return t }
     let result = kid(p, s.a, s.b, .Type)
     if result == 0 || !(node_of(p, s.a, result).kind is .TypePredicate) { return t }
-    if !std.slice.eq(p.unit(s.a).src[node_of(p, s.a, result).lo.to_u64()..node_of(p, s.a, result).lo.to_u64() + 7], b"asserts") { return t }
+    let said = words(p, s.a, result)
+    if said.len() < 7 || !std.slice.eq(said.view_of()[0..7], b"asserts") { return t }
     let arg = guarded_argument(p, unit, id, s, result)
     if arg == 0 { return t }
     let wanted = kid(p, s.a, result, .Type)
@@ -348,6 +349,8 @@ fn Checker.in_case(mut c: Checker, p: project.Program, unit: u32, clause: u32, p
 
 /// `t` for `place`, given that `cond_` came out as `sense`.
 fn Checker.assume(mut c: Checker, p: project.Program, unit: u32, test0: u32, sense: bool, place: u32, t: u32) -> u32 {
+    if c.fuel == 0 { c.cut += 1; return t }
+    c.fuel -= 1
     let cond_ = bare(p, unit, test0)
     let n = node_of(p, unit, cond_)
     match n.kind {
@@ -429,7 +432,13 @@ fn Checker.assume(mut c: Checker, p: project.Program, unit: u32, test0: u32, sen
         if s != 0 && (symbol_of(p, project.Ref { unit, symbol: s }).flags & ts.FIXED) != 0 {
             let d = decl_of(p, unit, symbol_of(p, project.Ref { unit, symbol: s }).first)
             let init = kid(p, unit, d.node, .Init)
-            if init != 0 && kid(p, unit, d.node, .Type) == 0 && node_of(p, unit, bare(p, unit, init)).kind is .Binary | .Unary | .Call && touches(p, unit, init, place) { return c.assume(p, unit, init, sense, place, t) }
+            if init != 0 && kid(p, unit, d.node, .Type) == 0 && node_of(p, unit, bare(p, unit, init)).kind is .Binary | .Unary | .Call && touches(p, unit, init, place) {
+                if c.named_tests >= 5 { c.cut += 1; return t }
+                c.named_tests += 1
+                let left = c.assume(p, unit, init, sense, place, t)
+                c.named_tests -= 1
+                return left
+            }
         }
     }
     t
@@ -487,10 +496,10 @@ fn Checker.keep(mut c: Checker, p: project.Program, t: u32, wanted: u32, sense: 
         let v = c.fits(p, options[i], wanted)
         if sense {
             // `any[]` fits everything a list can be, and says less than what was asked about.
-            if c.holds_any(options[i]) && c.fits(p, wanted, options[i]) is .Yes { out.push(wanted) }
-            else if v is .Yes || (v is .Maybe && options.len() > 1) { out.push(options[i]) }
-            else if c.fits(p, wanted, options[i]) is .Yes { out.push(wanted) }
-        } else if !(v is .Yes) { out.push(options[i]) }
+            if c.holds_any(options[i]) && c.fits(p, wanted, options[i]) >= .Loose { out.push(wanted) }
+            else if v >= .Loose || (v is .Maybe && options.len() > 1) { out.push(options[i]) }
+            else if c.fits(p, wanted, options[i]) >= .Loose { out.push(wanted) }
+        } else if v < .Loose { out.push(options[i]) }
     }
     if out.len() != 0 { return c.union(out) }
     if !sense { return NEVER }
@@ -622,6 +631,78 @@ fn Checker.keep_typeof(mut c: Checker, p: project.Program, t: u32, quoted: Vec<u
     c.union(out)
 }
 
+/// What a function proves about one of its parameters without saying so: `x => x !== undefined`.
+@derive(Copy)
+pub struct Proof { param: u32, is_: u32 }
+const NO_PROOF: Proof = Proof { param: MISSING, is_: MISSING }
+
+pub fn Checker.proof(mut c: Checker, p: project.Program, unit: u32, id: u32) -> Proof {
+    let n = node_of(p, unit, id)
+    if !(n.kind is .Arrow | .FunctionExpression | .Function) || n.has(ts.ASYNC) || n.has(ts.STAR) || kid(p, unit, id, .Type) != 0 { return NO_PROOF }
+    let said = kid(p, unit, id, .Body)
+    if said == 0 { return NO_PROOF }
+    if node_of(p, unit, said).kind is .Block {
+        said = node_of(p, unit, said).first
+        if said == 0 || !(node_of(p, unit, said).kind is .Return) || node_of(p, unit, said).next != 0 { return NO_PROOF }
+        said = node_of(p, unit, said).first
+        if said == 0 { return NO_PROOF }
+    }
+    if !(node_of(p, unit, bare(p, unit, said)).kind is .Binary | .Unary | .Call | .Access | .ElementAccess) || !c.enter() { return NO_PROOF }
+    let found = c.proof_in(p, unit, id, said)
+    c.leave()
+    found
+}
+
+fn Checker.proof_in(mut c: Checker, p: project.Program, unit: u32, id: u32, said: u32) -> Proof {
+    let known = false
+    for q in sig_params(p, unit, id) {
+        if node_of(p, unit, q).has(ts.REST) || !(node_of(p, unit, kid(p, unit, q, .Name)).kind is .Ident) { continue }
+        let place = first_use(p, unit, said, param_symbol(p, unit, q))
+        if place == 0 { continue }
+        if !known {
+            let t = c.type_of(p, unit, said)
+            let options = c.options(t)
+            for i in 0..options.len() { if !(options[i] is BOOLEAN | TRUE | FALSE) { return NO_PROOF } }
+            known = true
+        }
+        let whole0 = c.value_of(p, project.Ref { unit, symbol: param_symbol(p, unit, q) })
+        let whole = c.force(p, whole0)
+        if whole is UNSURE | ANY | BOOLEAN | TRUE | FALSE { continue }
+        let truth = c.assume(p, unit, said, true, place, whole)
+        if truth is UNSURE || truth == whole { continue }
+        if c.assume(p, unit, said, false, place, truth) == NEVER { return Proof { param: q, is_: truth } }
+    }
+    NO_PROOF
+}
+
+fn first_use(p: project.Program, unit: u32, id: u32, symbol: u32) -> u32 {
+    if symbol == 0 { return 0 }
+    let n = node_of(p, unit, id)
+    if n.kind is .Ident { return if p.unit(unit).bound.of[id.to_u64()] == symbol { id } else { 0 } }
+    let at = n.first
+    while at != 0 { let f = first_use(p, unit, at, symbol); if f != 0 { return f }; at = node_of(p, unit, at).next }
+    0
+}
+
+/// Which argument is `place` itself; past the end when none is.
+fn arg_at(p: project.Program, unit: u32, args: Vec<u32>, place: u32) -> u64 {
+    for i in 0..args.len() { if same_place(p, unit, args[i], place) { return i } }
+    0xFFFFFFFF
+}
+
+/// What a signature says or shows its argument to be, or MISSING.
+pub fn Checker.guards(mut c: Checker, p: project.Program, sig: u32) -> u32 {
+    let s = c.at(sig)
+    let said = kid(p, s.a, s.b, .Type)
+    if said != 0 {
+        if !(node_of(p, s.a, said).kind is .TypePredicate) { return MISSING }
+        let is_ = kid(p, s.a, said, .Type)
+        return if is_ == 0 { MISSING } else { c.written(p, s.a, is_, s.c) }
+    }
+    let shown = c.proof(p, s.a, s.b)
+    if shown.is_ == MISSING { MISSING } else { c.swap(p, shown.is_, s.c) }
+}
+
 /// `isThing(x)`, where the function says `x is Thing`.
 fn Checker.assume_call(mut c: Checker, p: project.Program, unit: u32, id: u32, sense: bool, place: u32, t: u32) -> u32 {
     if !touches(p, unit, id, place) { return t }
@@ -633,7 +714,18 @@ fn Checker.assume_call(mut c: Checker, p: project.Program, unit: u32, id: u32, s
     let s = c.at(sig)
     if !(s.is_ is .Shape) { return t }
     let result = kid(p, s.a, s.b, .Type)
-    if result == 0 || !(node_of(p, s.a, result).kind is .TypePredicate) { return t }
+    if result == 0 {
+        let index = arg_at(p, unit, args, place)
+        let params = sig_params(p, s.a, s.b)
+        if index >= params.len() { return t }
+        let proof = c.proof(p, s.a, s.b)
+        if proof.param != params[index] { return t }
+        let m = c.call_mapper(p, call, true)
+        let w0 = c.swap(p, proof.is_, c.joined(m, s.c))
+        let w = c.force(p, w0)
+        return c.keep(p, t, w, sense)
+    }
+    if !(node_of(p, s.a, result).kind is .TypePredicate) { return t }
     let arg = guarded_argument(p, unit, id, s, result)
     if arg == 0 || !same_place(p, unit, arg, place) { return t }
     let wanted = kid(p, s.a, result, .Type)

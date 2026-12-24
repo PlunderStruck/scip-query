@@ -25,14 +25,16 @@ export function outline(db: ScipDatabase, filePattern: string): OutlineNode[] {
   }
   const definitions = [...getDefinitionsForFile(db, path)].sort(outerFirst);
   const lastLine = Math.max(0, splitSearchableSourceLines(getSourceText(db, path)).length - 1);
-  const nodes = definitions.map((definition): OutlineNode => ({
-    symbol: definition.symbol,
-    shortName: nameInFile(definition.symbol),
-    startLine: definition.startLine,
-    endLine: Math.min(definition.endLine, lastLine),
-    signature: declaredSignature(definition.documentation),
-    children: [],
-  }));
+  const nodes = definitions.map(
+    (definition): OutlineNode => ({
+      symbol: definition.symbol,
+      shortName: nameInFile(definition.symbol),
+      startLine: definition.startLine,
+      endLine: Math.min(definition.endLine, lastLine),
+      signature: declaredSignature(definition.documentation),
+      children: [],
+    }),
+  );
   const bySymbol = new Map(nodes.map((node) => [node.symbol, node]));
 
   const roots: OutlineNode[] = [];

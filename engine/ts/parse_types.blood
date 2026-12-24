@@ -42,6 +42,13 @@ fn Parser.type_arguments(mut p: Parser, mut kids: Kids) {
 }
 
 fn Parser.type_(mut p: Parser) -> u32 {
+    if !p.enter() { return 0 }
+    let id = p.type_here()
+    p.depth -= 1
+    id
+}
+
+fn Parser.type_here(mut p: Parser) -> u32 {
     let lo = p.s.lo
     if p.at_function_type() { return p.function_type() }
     let checked = p.union_type()
@@ -188,8 +195,11 @@ fn Parser.operator_type(mut p: Parser) -> u32 {
         let does = operation(p.s.tok)
         p.s.next()
         let kids = Kids {}
-        let id = p.operator_type()
-        p.add(mut kids, id, .Type)
+        if p.enter() {
+            let id = p.operator_type()
+            p.add(mut kids, id, .Type)
+            p.depth -= 1
+        }
         return p.make(.TypeOperator, lo, kids, does)
     }
     if p.s.tok is .Infer && p.names(p.peek().tok) {
@@ -223,7 +233,10 @@ fn Parser.operator_type(mut p: Parser) -> u32 {
 fn Parser.postfix_type(mut p: Parser) -> u32 {
     let lo = p.s.lo
     let id = p.primary_type()
+    let run: u32 = 0
     while p.s.tok is .LBracket && !p.s.newline {
+        run += 1
+        if run > p.longest { p.longest = run }
         p.s.next()
         let kids = Kids {}
         p.add(mut kids, id, .Expr)
@@ -329,6 +342,7 @@ fn Parser.primary_type(mut p: Parser) -> u32 {
 fn Parser.entity_name(mut p: Parser, reserved: bool) -> u32 {
     let lo = p.s.lo
     let id: u32 = if p.s.tok is .This { p.leaf(.This) } else if reserved && p.s.tok is .Default | .Const { p.leaf(.Ident) } else { p.identifier() }
+    let run: u32 = 0
     while id != 0 && p.s.tok is .Dot {
         p.s.next()
         let kids = Kids {}
@@ -336,6 +350,8 @@ fn Parser.entity_name(mut p: Parser, reserved: bool) -> u32 {
         let name = if p.s.tok is .Private { p.leaf(.PrivateIdent) } else { p.any_name() }
         p.add(mut kids, name, .Name)
         id = p.make(.QualifiedName, lo, kids, 0)
+        run += 1
+        if run > p.longest { p.longest = run }
     }
     id
 }

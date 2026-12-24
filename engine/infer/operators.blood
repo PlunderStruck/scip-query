@@ -209,7 +209,7 @@ fn Checker.mapped_property(mut c: Checker, p: project.Program, t: u32, n: Type, 
             _ => {}
         }
     }
-    if wide { let v = c.mapped_value(p, n.a, n.b, n.c, STRING); return c.known_prop(v) }
+    if wide { let v = c.mapped_value(p, n.a, n.b, n.c, STRING); return c.indexed_prop(p, name, v) }
     ABSENT
 }
 
@@ -226,7 +226,7 @@ fn Checker.mapped_prop(mut c: Checker, p: project.Program, t: u32, n: Type, sour
 fn Checker.mapped_prop_from(mut c: Checker, t: u32, from: u32, k: u32, flags: u16) -> u32 {
     let old = c.props[from.to_u64()]
     let optional = (flags & ts.OPTIONAL) != 0 || (old.optional && (flags & ts.STAR) == 0)
-    c.props.push(Prop { how: .Mapped, optional, refs: old.refs, a: t, b: k, c: if (flags & ts.STAR) != 0 { 1 } else { 0 }, d: 0, value: MISSING })
+    c.props.push(Prop { how: .Mapped, optional, refs: old.refs, a: t, b: k, c: if (flags & ts.STAR) != 0 { 1 } else { 0 }, d: 0, value: MISSING, indexed: false })
     c.props.len().to_u32() - 1
 }
 
@@ -282,6 +282,12 @@ pub fn Checker.keys(mut c: Checker, p: project.Program, given: u32) -> u32 {
 
 /// `t[k]`
 pub fn Checker.indexed(mut c: Checker, p: project.Program, t0: u32, k0: u32) -> u32 {
+    if !c.enter() { return UNSURE }
+    let out = c.indexed_here(p, t0, k0)
+    c.leave()
+    out
+}
+fn Checker.indexed_here(mut c: Checker, p: project.Program, t0: u32, k0: u32) -> u32 {
     let t = c.force(p, t0)
     let k = c.force(p, k0)
     if t == ANY { return ANY }
@@ -332,6 +338,12 @@ pub fn Checker.indexed(mut c: Checker, p: project.Program, t0: u32, k0: u32) -> 
 
 /// What a promise, or anything with `then`, resolves to.
 pub fn Checker.awaited(mut c: Checker, p: project.Program, given: u32) -> u32 {
+    if !c.enter() { return UNSURE }
+    let out = c.awaited_here(p, given)
+    c.leave()
+    out
+}
+fn Checker.awaited_here(mut c: Checker, p: project.Program, given: u32) -> u32 {
     let t = c.force(p, given)
     let n = c.at(t)
     match n.is_ {
@@ -350,7 +362,7 @@ pub fn Checker.awaited(mut c: Checker, p: project.Program, given: u32) -> u32 {
         return c.awaited(p, inner)
     }
     if n.is_ is .Shape && !(node_of(p, n.a, n.b).kind is .TypeLiteral | .MappedType) { return t }
-    let then = c.property(p, t, THEN)
+    let then = c.declared_property(p, t, THEN)
     if then == ABSENT { return t }
     if then == UNSURE_PROP { return UNSURE }
     let f = c.type_of_prop(p, then)
@@ -375,6 +387,12 @@ pub const ASYNC_ITERATOR: u64 = ts.hash_name(b"@Symbol.asyncIterator")
 pub fn Checker.element_of(mut c: Checker, p: project.Program, given: u32) -> u32 { c.element_by(p, given, ITERATOR) }
 
 fn Checker.element_by(mut c: Checker, p: project.Program, given: u32, how: u64) -> u32 {
+    if !c.enter() { return UNSURE }
+    let out = c.element_by_here(p, given, how)
+    c.leave()
+    out
+}
+fn Checker.element_by_here(mut c: Checker, p: project.Program, given: u32, how: u64) -> u32 {
     let t0 = c.force(p, given)
     let t = c.present(t0)
     let n = c.at(t)

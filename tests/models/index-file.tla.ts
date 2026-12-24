@@ -18,9 +18,9 @@ type Reader = 'r1' | 'r2';
 type File = 'first' | 'second' | 'third';
 
 /** What each file says about the project. Higher is newer. */
-let content: Record<File, number> = { first: 0, second: 0, third: 0 };
+const content: Record<File, number> = { first: 0, second: 0, third: 0 };
 /** `log` keeps changes in a file beside it until they are merged. `plain` has everything in one file. */
-let journal: Record<File, 'log' | 'plain'> = { first: 'log', second: 'log', third: 'log' };
+const journal: Record<File, 'log' | 'plain'> = { first: 'log', second: 'log', third: 'log' };
 let named: File = 'first';
 let newest = 0;
 
@@ -29,13 +29,13 @@ let lockedBy: Updater | 'nobody' = 'nobody';
 let aloneOn: File | 'none' = 'none';
 
 type UpdaterStep = 'idle' | 'building' | 'built' | 'alone' | 'merged' | 'replaced' | 'shared' | 'editing' | 'done';
-let updater: Record<Updater, UpdaterStep> = { u1: 'idle', u2: 'idle' };
+const updater: Record<Updater, UpdaterStep> = { u1: 'idle', u2: 'idle' };
 let crashes = 0;
 
 type ReaderStep = 'closed' | 'opened' | 'reading' | 'done';
-let reader: Record<Reader, ReaderStep> = { r1: 'closed', r2: 'closed' };
-let opened: Record<Reader, File> = { r1: 'first', r2: 'first' };
-let sees: Record<Reader, number> = { r1: 0, r2: 0 };
+const reader: Record<Reader, ReaderStep> = { r1: 'closed', r2: 'closed' };
+const opened: Record<Reader, File> = { r1: 'first', r2: 'first' };
+const sees: Record<Reader, number> = { r1: 0, r2: 0 };
 /** Somebody read a log that belongs to another file, or lost the one they were reading. */
 let torn = false;
 

@@ -375,7 +375,8 @@ class IndexRun {
     const started = performance.now();
     const { root, scratch } = this;
     // Without any file it still creates the tables the other indexers fill.
-    const files = own.length ? [...new Set(paths)].filter((path) => isEngineSource(path) || options.part) : [];
+    // In a fixed order, which decides between files that declare the same thing for everyone.
+    const files = own.length ? [...new Set(paths)].filter((path) => isEngineSource(path) || options.part).sort() : [];
     const summary = await runEngine({ root, scratch, files, database, ...options, signal: this.options.signal });
     const durationMs = performance.now() - started;
     return { summary, languages: own.map((language) => ({ language, durationMs })) };

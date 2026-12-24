@@ -6,6 +6,8 @@ import { type TestProject, withProject } from './project.js';
 
 /** How many random cases a property gets. `PROPERTY_RUNS=2000 npx vitest run tests/queries` looks harder. */
 export const RUNS = Number(process.env['PROPERTY_RUNS'] ?? 60);
+/** Report the first failure as it is, for properties whose cases take long to run again and again. */
+export const SKIP_SHRINKING = process.env['PROPERTY_SHRINK'] === 'no';
 
 export interface IndexedProgram extends Program {
   db: ScipDatabase;

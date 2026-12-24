@@ -59,6 +59,8 @@ pub fn Checker.resolve(mut c: Checker, p: project.Program, unit: u32, id: u32) -
     c.calls.push(Call { sig: 0, done: false, guess: Guess.new(0, []), mapper: 0, result: UNSURE, unit, node: id, hint: MISSING })
     if !c.enter() { c.calls[call.to_u64()].done = true; return call }
     c.call_ids.put(key, call)
+    let around = c.nested_from
+    c.nested_from = c.nested.len()
     let f = c.force(p, callee)
     let t = c.present(f)
     let result = UNSURE
@@ -79,6 +81,7 @@ pub fn Checker.resolve(mut c: Checker, p: project.Program, unit: u32, id: u32) -
     }
     c.calls[call.to_u64()].result = result
     c.calls[call.to_u64()].done = true
+    c.nested_from = around
     c.leave()
     if c.cut != before && result == UNSURE { c.call_ids.put(key, MISSING) }
     call
@@ -218,30 +221,37 @@ fn Checker.choose(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts.
         fitting.push(s)
     }
     if fitting.len() == 0 { return UNSURE }
-    let unclear = false
+    let many = fitting.len() > 1
+    // One that fits loosely waits until none of the others matches exactly.
+    let loose = MISSING
     for i in 0..fitting.len() {
-        let last = i + 1 == fitting.len()
         // What a list is depends on what the signature asks for.
         if i != 0 { for a in args { c.forget_lists(p, unit, a.node) } }
-        let v = c.attempt(p, unit, id, n, call, fitting[i], args, given, fitting.len() > 1)
-        if v is .No && !last { continue }
-        if v is .No && fitting.len() > 1 {
-            // The program compiles, so one of them fits. When all give the same, which one does not matter.
-            for j in 0..i { if c.returned(p, fitting[j]) != c.returned(p, fitting[i]) { return UNSURE } }
-        }
-        if v is .Maybe && !last { unclear = true }
-        let s = c.at(fitting[i])
-        let m = c.call_mapper(p, call, true)
-        let result = if m == 0 { c.returned(p, fitting[i]) } else { let whole = c.joined(m, s.c); let own = c.shape_for_call(p, s, whole); c.returned(p, own) }
-        if unclear {
-            // Overloads that all give the same leave no doubt.
-            for j in (i + 1)..fitting.len() {
-                if c.returned(p, fitting[j]) != c.returned(p, fitting[i]) { return UNSURE }
-            }
-        }
+        let last = i + 1 == fitting.len()
+        let v = c.attempt(p, unit, id, n, call, fitting[i], args, given, many, true)
+        if v is .Yes { return c.given_by(p, call, fitting[i]) }
+        if v is .Loose && loose == MISSING { loose = i.to_u32() }
+        if loose != MISSING || (v is .No && !last) { continue }
+        // The program compiles, so one of them fits. When all give the same, which one does not matter.
+        let others = if v is .No { 0..i } else { (i + 1)..fitting.len() }
+        let result = c.given_by(p, call, fitting[i])
+        for j in others { if c.returned(p, fitting[j]) != c.returned(p, fitting[i]) { return UNSURE } }
         return result
     }
-    UNSURE
+    let first = fitting[loose.to_u64()]
+    for a in args { c.forget_lists(p, unit, a.node) }
+    let _ = c.attempt(p, unit, id, n, call, first, args, given, many, false)
+    c.given_by(p, call, first)
+}
+
+/// What a call returns when it uses this signature.
+fn Checker.given_by(mut c: Checker, p: project.Program, call: u32, sig: u32) -> u32 {
+    let s = c.at(sig)
+    let m = c.call_mapper(p, call, true)
+    if m == 0 { return c.returned(p, sig) }
+    let whole = c.joined(m, s.c)
+    let own = c.shape_for_call(p, s, whole)
+    c.returned(p, own)
 }
 
 fn Checker.shape_for_call(mut c: Checker, p: project.Program, s: Type, m: u32) -> u32 {
@@ -312,8 +322,8 @@ fn Guess.clone_of(g: Guess) -> Guess {
     Guess { unit: g.unit, params: g.params.clone(), seen: g.seen.clone(), taken: g.taken.clone(), id: g.id }
 }
 
-/// Try one signature: learn its type parameters from the arguments, then see whether they fit.
-fn Checker.attempt(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts.Node, call: u32, sig: u32, args: Vec<Argument>, given: Vec<u32>, check: bool) -> Fits {
+/// Try one signature: learn its type parameters from the arguments, then see whether they fit. When `exact`, stop at a loose fit.
+fn Checker.attempt(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts.Node, call: u32, sig: u32, args: Vec<Argument>, given: Vec<u32>, check: bool, exact: bool) -> Fits {
     let s = c.at(sig)
     let params = sig_type_params(p, s)
     // Those an outer call already settled are not up for guessing.
@@ -347,6 +357,8 @@ fn Checker.attempt(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts
             v = worse(v, c.fits(p, have, want))
             if v is .No { return .No }
         }
+        // Nothing is settled about the functions among the arguments yet.
+        if exact && v is .Loose { return .Loose }
     }
     let _ = id
     let _ = n
@@ -354,8 +366,27 @@ fn Checker.attempt(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts
         if !args[i].waits { continue }
         c.give(p, unit, args[i].node, call, i)
         if open.len() != 0 { c.learn_argument(p, unit, call, sig, args, i) }
+        if check && !c.guards_enough(p, unit, sig, args[i].node, i) { return .No }
     }
     v
+}
+
+/// A signature that asks for `x is T` does not take a function that proves nothing.
+fn Checker.guards_enough(mut c: Checker, p: project.Program, unit: u32, sig: u32, id: u32, i: u64) -> bool {
+    let n = node_of(p, unit, id)
+    if !(n.kind is .Arrow | .FunctionExpression) { return true }
+    let raw = c.param_at(p, sig, i)
+    if raw == MISSING { return true }
+    let want0 = c.force(p, raw)
+    let want = c.present(want0)
+    for w in c.signatures(p, want, false) {
+        let q = c.at(w)
+        let said = kid(p, q.a, q.b, .Type)
+        if !(node_of(p, q.a, said).kind is .TypePredicate) || kid(p, q.a, said, .Type) == 0 { return true }
+    }
+    let own = c.type_of(p, unit, id)
+    for s in c.signatures(p, own, false) { return c.guards(p, s) != MISSING }
+    true
 }
 
 /// `list.flat()`: a signature that declares its `this` learns from what stands before the dot.
@@ -482,7 +513,7 @@ fn Checker.object_could_be(mut c: Checker, p: project.Program, unit: u32, id: u3
         for i in 0..options.len() {
             let v = c.could_be_called(p, unit, id, options[i])
             if v is .Yes { return .Yes }
-            if v is .Maybe { best = .Maybe }
+            if v > best { best = v }
         }
         return best
     }
@@ -503,7 +534,7 @@ fn Checker.members_could_be(mut c: Checker, p: project.Program, unit: u32, id: u
         if w <= ANY_PROP || c.props[w.to_u64()].optional { continue }
         let h = c.property(p, own, hash)
         if h == ABSENT { return .No }
-        if h == UNSURE_PROP { out = .Maybe }
+        if h == UNSURE_PROP { out = worse(out, .Maybe) }
     }
     for k in kids(p, unit, id, .Member) {
         let n = node_of(p, unit, k)
@@ -512,7 +543,7 @@ fn Checker.members_could_be(mut c: Checker, p: project.Program, unit: u32, id: u
         if name == 0 { continue }
         let w = c.property(p, want, name)
         if w == ABSENT { return if c.index_type(p, want, STRING) == MISSING { .No } else { .Maybe } }
-        if w <= ANY_PROP { if w == UNSURE_PROP { out = .Maybe }; continue }
+        if w <= ANY_PROP { if w == UNSURE_PROP { out = worse(out, .Maybe) }; continue }
         let asked = c.type_of_prop(p, w)
         let value = if n.kind is .PropertyAssignment { kid(p, unit, k, .Init) } else { k }
         let v: Fits = .Maybe

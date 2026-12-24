@@ -384,6 +384,12 @@ fn in_const(p: project.Program, unit: u32, id: u32) -> bool {
 
 /// Whether a wanted type tells literals apart.
 fn Checker.wants_literal(mut c: Checker, p: project.Program, t0: u32) -> bool {
+    if !c.enter() { return false }
+    let out = c.wants_literal_here(p, t0)
+    c.leave()
+    out
+}
+fn Checker.wants_literal_here(mut c: Checker, p: project.Program, t0: u32) -> bool {
     let t = c.force(p, t0)
     let n = c.at(t)
     match n.is_ {
@@ -587,6 +593,12 @@ fn Checker.array_type(mut c: Checker, p: project.Program, unit: u32, id: u32) ->
 }
 
 fn Checker.wants_tuple(mut c: Checker, p: project.Program, t0: u32) -> bool {
+    if !c.enter() { return false }
+    let out = c.wants_tuple_here(p, t0)
+    c.leave()
+    out
+}
+fn Checker.wants_tuple_here(mut c: Checker, p: project.Program, t0: u32) -> bool {
     let t = c.force(p, t0)
     let n = c.at(t)
     match n.is_ {
@@ -1017,7 +1029,7 @@ fn Checker.body_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n: 
         let yields: Vec<u32> = []
         find_returns(p, unit, body, .Yield, mut yields)
         let out: Vec<u32> = []
-        for y in yields { let e = node_of(p, unit, y).first; if e != 0 { let v = c.type_of(p, unit, e); let w = c.widen(v); out.push(if p.unit(unit).src[node_of(p, unit, y).lo.to_u64() + 5] == '*' { c.element_of(p, w) } else { w }) } }
+        for y in yields { let e = node_of(p, unit, y).first; if e != 0 { let v = c.type_of(p, unit, e); let w = c.widen(v); out.push(if passes_on(p, unit, y) { c.element_of(p, w) } else { w }) } }
         let each = c.union(out)
         let maker = if n.has(ts.ASYNC) { global(p, b"AsyncGenerator") } else { global(p, b"Generator") }
         let args = c.list([each, t, UNKNOWN])
@@ -1038,6 +1050,14 @@ fn Checker.returned_literal(mut c: Checker, p: project.Program, unit: u32, id: u
     if !(c.at(t).is_ is .Text | .Digits | .True | .False) { return t }
     if !(node_of(p, unit, id).kind is .Arrow | .FunctionExpression) { return c.widen(t) }
     c.settled(p, unit, e, t)
+}
+
+/// `yield* each`, as opposed to `yield each`
+fn passes_on(p: project.Program, unit: u32, id: u32) -> bool {
+    let n = node_of(p, unit, id)
+    let src = p.unit(unit).src
+    for i in n.lo.to_u64()..node_of(p, unit, n.first).lo.to_u64() { if src[i] == '*' { return true } }
+    false
 }
 
 /// Return or yield nodes of a body, not those of functions inside it.

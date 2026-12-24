@@ -145,7 +145,7 @@ fn Program.near_links(p: Program, id: u32) -> Near needs { std.sys.Fs } {
     for i in 0..u.bound.specifiers.len() {
         let spec = u.bound.specifiers[i]
         let raw = ts.text(u.src, u.tree.nodes[spec.node.to_u64()])
-        let text = std.text.from_utf8_lossy(raw[1..raw.len() - 1])
+        let text = std.text.from_utf8_lossy(ts.unquoted(raw))
         near.links.push(MISSING)
         if p.declared_modules.get_cloned(spec.hash) is .Some(m) { near.links[i] = m; continue }
         if is_relative(text) {

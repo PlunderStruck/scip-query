@@ -27,19 +27,33 @@ pub struct Prop {
     c: u32
     d: u32
     value: u32
+    /// Only an index signature provides it.
+    indexed: bool
 }
 
 pub const ABSENT: u32 = 0
 pub const UNSURE_PROP: u32 = 1
 pub const ANY_PROP: u32 = 2
 
-pub fn Prop.none() -> Prop { Prop { how: .Known, optional: false, refs: 0, a: 0, b: 0, c: 0, d: 0, value: 0 } }
+pub fn Prop.none() -> Prop { Prop { how: .Known, optional: false, refs: 0, a: 0, b: 0, c: 0, d: 0, value: 0, indexed: false } }
 
 fn Checker.known_prop(mut c: Checker, t: u32) -> u32 {
     if t == ANY { return ANY_PROP }
     let q = Prop.none()
     q.a = t
     q.value = t
+    c.props.push(q)
+    c.props.len().to_u32() - 1
+}
+
+/// What `{ [key: string]: t }` says about a name nothing declares.
+pub fn Checker.indexed_prop(mut c: Checker, p: project.Program, name: u64, t: u32) -> u32 {
+    let own = c.object_fallback(p, name)
+    if own != ABSENT { return own }
+    let q = Prop.none()
+    q.a = t
+    q.value = t
+    q.indexed = true
     c.props.push(q)
     c.props.len().to_u32() - 1
 }
@@ -84,8 +98,11 @@ fn Checker.group_prop(mut c: Checker, move parts: Vec<u32>, how: How) -> u32 {
             k += 2
         }
     }
+    let indexed = true
+    for i in 0..parts.len() { if !c.props[parts[i].to_u64()].indexed { indexed = false } }
     let q = Prop.none()
     q.how = how
+    q.indexed = indexed
     q.optional = optional
     q.refs = c.list(refs)
     q.a = c.list(parts)
@@ -98,6 +115,12 @@ fn Checker.group_prop(mut c: Checker, move parts: Vec<u32>, how: How) -> u32 {
 pub fn Checker.property(mut c: Checker, p: project.Program, t: u32, name: u64) -> u32 {
     if t == UNSURE || name == 0 { return UNSURE_PROP }
     c.property_on(p, t, name, t)
+}
+
+/// The same, leaving out what only an index signature provides.
+pub fn Checker.declared_property(mut c: Checker, p: project.Program, t: u32, name: u64) -> u32 {
+    let q = c.property(p, t, name)
+    if q > ANY_PROP && c.props[q.to_u64()].indexed { ABSENT } else { q }
 }
 
 /// The same, for a property reached through a base of `receiver`.
@@ -149,12 +172,16 @@ fn Checker.find_property(mut c: Checker, p: project.Program, t: u32, name: u64, 
         .Union => c.union_property(p, n, name),
         .Both => {
             let parts: Vec<u32> = []
+            let indexed: Vec<u32> = []
             let unsure = false
             // `this` inside any part is the whole.
             for i in 0..c.size(n.a) {
                 let q = c.property_on(p, c.item(n.a, i), name, receiver)
-                if q == UNSURE_PROP { unsure = true } else if q != ABSENT && !parts.contains(q) { parts.push(q) }
+                if q == UNSURE_PROP { unsure = true } else if q != ABSENT && !parts.contains(q) {
+                    if c.props[q.to_u64()].indexed { indexed.push(q) } else { parts.push(q) }
+                }
             }
+            if parts.len() == 0 { parts = indexed }
             // `string & {}` and the like: the plain object part adds nothing.
             if parts.len() == 0 { return if unsure { UNSURE_PROP } else { ABSENT } }
             c.group_prop(parts, .AllOf)
@@ -251,6 +278,12 @@ fn Checker.enum_text(mut c: Checker, p: project.Program, unit: u32, symbol: u32)
 
 /// What a type parameter, or a type waiting for one, is known to be at least.
 pub fn Checker.bound(mut c: Checker, p: project.Program, t: u32) -> u32 {
+    if !c.enter() { return UNSURE }
+    let out = c.bound_here(p, t)
+    c.leave()
+    out
+}
+fn Checker.bound_here(mut c: Checker, p: project.Program, t: u32) -> u32 {
     let n = c.at(t)
     match n.is_ {
         .Param => {
@@ -320,19 +353,22 @@ fn Checker.named_property(mut c: Checker, p: project.Program, n: Type, name: u64
     if parts.len() != 0 { return c.group_prop(parts, .AllOf) }
     let bases = c.bases(p, n.a, n.b, n.c, receiver)
     let unsure = false
+    let indexed = ABSENT
     for i in 0..bases.len() {
         let q = c.property_on(p, bases[i], name, receiver)
-        if q == UNSURE_PROP { unsure = true } else if q != ABSENT { return q }
+        if q == UNSURE_PROP { unsure = true }
+        else if q != ABSENT { if !c.props[q.to_u64()].indexed { return q }; if indexed == ABSENT { indexed = q } }
     }
     if unsure { return UNSURE_PROP }
     // Strings and numbers index what is left.
     let t = c.named(project.Ref { unit: n.a, symbol: n.b }, n.c)
     if name != ITERATOR && name != ASYNC_ITERATOR {
         let v = c.index_type(p, t, STRING)
-        if v != MISSING { return c.known_prop(v) }
+        if v != MISSING { return c.indexed_prop(p, name, v) }
+        if indexed != ABSENT { return indexed }
         if c.is_array(n) || c.index_type(p, t, NUMBER) != MISSING {
             let known = c.text_ids.get(name)
-            if known != MISSING { let digits = c.letters_of(known); if digits.len() != 0 && digits[0] >= '0' && digits[0] <= '9' { let e = c.index_type(p, t, NUMBER); return c.known_prop(e) } }
+            if known != MISSING { let digits = c.letters_of(known); if digits.len() != 0 && digits[0] >= '0' && digits[0] <= '9' { let e = c.index_type(p, t, NUMBER); return c.indexed_prop(p, name, e) } }
         }
     }
     if n.a == c.known.object.unit && n.b == c.known.object.symbol { return ABSENT }
@@ -433,9 +469,9 @@ fn Checker.shape_property(mut c: Checker, p: project.Program, t: u32, n: Type, n
             let s = u.bound.find(u.bound.of[n.b.to_u64()], name, false)
             if s != 0 { return c.member_prop(p, n.a, s, n.c, receiver) }
             let v = c.index_type(p, t, STRING)
-            if v != MISSING { return c.known_prop(v) }
+            if v != MISSING { return c.indexed_prop(p, name, v) }
             let e = c.index_type(p, t, NUMBER)
-            if e != MISSING { let known = c.text_ids.get(name); if known != MISSING { let digits = c.letters_of(known); if digits.len() != 0 && digits[0] >= '0' && digits[0] <= '9' { return c.known_prop(e) } } }
+            if e != MISSING { let known = c.text_ids.get(name); if known != MISSING { let digits = c.letters_of(known); if digits.len() != 0 && digits[0] >= '0' && digits[0] <= '9' { return c.indexed_prop(p, name, e) } } }
             let calls = kid(p, n.a, n.b, .Member)
             if calls != 0 {
                 if c.signatures(p, t, false).len() != 0 { return c.function_property(p, name, false) }

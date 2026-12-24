@@ -95,7 +95,7 @@ fn Checker.says_less(mut c: Checker, p: project.Program, s0: u32, t0: u32) -> bo
         }
         for i in 0..c.size(theirs) {
             let hash = c.hash(c.item(theirs, i))
-            let have = c.property(p, s, hash)
+            let have = c.declared_property(p, s, hash)
             if have == ABSENT { continue }
             let want = c.property(p, t, hash)
             if have <= ANY_PROP || want <= ANY_PROP { if have != want { return false }; continue }
@@ -104,9 +104,9 @@ fn Checker.says_less(mut c: Checker, p: project.Program, s0: u32, t0: u32) -> bo
             let y = c.type_of_prop(p, want)
             if x == y { if x == UNSURE { return false }; continue }
             if x is ANY | UNSURE || y == UNSURE { return false }
-            if !(c.fits(p, x, y) is .Yes) { return false }
+            if c.fits(p, x, y) < .Loose { return false }
         }
         if c.signatures(p, t, false).len() == 0 && c.signatures(p, s, false).len() == 0 { return true }
     }
-    c.fits(p, s, t) is .Yes
+    c.fits(p, s, t) >= .Loose
 }

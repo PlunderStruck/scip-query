@@ -54,7 +54,7 @@ pub fn imports(p: project.Program, id: u32) -> Vec<Import> needs { std.sys.Fs } 
         let slot = b.of[i].to_u64()
         let m = if slot < u.links.len() { u.links[slot] } else { project.MISSING }
         let raw = ts.text(u.src, nodes[i])
-        let text = std.text.from_utf8_lossy(raw[1..raw.len() - 1])
+        let text = std.text.from_utf8_lossy(ts.unquoted(raw))
         let leads = NOWHERE
         let target = NO_UNIT
         if m.found() {
@@ -62,7 +62,7 @@ pub fn imports(p: project.Program, id: u32) -> Vec<Import> needs { std.sys.Fs } 
             else if m.table != 0 { leads = if p.is_own(u, text) { TO_ASSET } else { TO_PACKAGE } }
             else { leads = TO_FILE; target = m.unit }
         } else { leads = if !p.is_own(u, text) { TO_PACKAGE } else if p.exists(u, text) { TO_ASSET } else { NOWHERE } }
-        out.push(Import { lo: nodes[i].lo + 1, hi: nodes[i].hi - 1, how, types, leads, target })
+        out.push(Import { lo: nodes[i].lo + 1, hi: nodes[i].lo + 1 + ts.unquoted(raw).len().to_u32(), how, types, leads, target })
     }
     out
 }

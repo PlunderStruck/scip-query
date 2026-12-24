@@ -83,7 +83,7 @@ fn callable(u: project.Unit, id: u32, mut out: Vec<u8>) {
         if k.role is .Type { type_ = at }
         at = k.next
     }
-    let lone = from != 0 && u.src[to.to_u64()] == ' ' && u.src[std.num.max(from, 1).to_u64() - 1] != '('
+    let lone = from != 0 && to.to_u64() < u.src.len() && u.src[to.to_u64()] == ' ' && u.src[std.num.max(from, 1).to_u64() - 1] != '('
     if from == 0 { out.push_bytes(b"()") }
     else {
         if !lone && from != 0 && u.src[from.to_u64() - 1] == '<' { out.push('<') } else { out.push('(') }

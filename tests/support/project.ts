@@ -28,6 +28,7 @@ export class TestProject {
   readonly #folder = mkdtempSync(join(tmpdir(), 'scip-query-test-'));
   readonly root = join(this.#folder, 'project');
   readonly database = join(this.#folder, 'cache', 'index.db');
+  #files: Files = {};
 
   constructor(files: Files) {
     mkdirSync(dirname(this.database), { recursive: true });
@@ -40,10 +41,25 @@ export class TestProject {
       mkdirSync(dirname(place), { recursive: true });
       writeFileSync(place, text);
     }
+    this.#files = { ...this.#files, ...files };
   }
 
   remove(path: string): void {
     rmSync(join(this.root, path));
+    const { [path]: _, ...rest } = this.#files;
+    this.#files = rest;
+  }
+
+  /** Text of every file, as last written. */
+  files(): Files {
+    return { ...this.#files };
+  }
+
+  /** Turn these files into the whole project, writing and removing as little as possible. */
+  become(files: Files): void {
+    const before = this.#files;
+    for (const path of Object.keys(before)) if (!(path in files)) this.remove(path);
+    this.write(Object.fromEntries(Object.entries(files).filter(([path, text]) => before[path] !== text)));
   }
 
   index(options: { force?: boolean; database?: string } = {}): Promise<ReindexResult> {

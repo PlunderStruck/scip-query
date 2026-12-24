@@ -6,11 +6,13 @@ fn Parser.expression(mut p: Parser) -> u32 {
     let saved = p.ctx.decorator
     p.ctx.decorator = false
     let left = p.assignment()
+    let run: u32 = 0
     while p.s.tok is .Comma {
         p.s.next()
         let kids = Kids {}
         p.add(mut kids, left, .Left)
-        let right = p.assignment()
+        run += 1
+        let right = if run < LONGEST_RUN || !p.enter() { p.assignment() } else { let rest = p.expression(); p.depth -= 1; rest }
         p.add(mut kids, right, .Right)
         left = p.make(.Binary, lo, kids, OP_COMMA)
     }
@@ -41,6 +43,13 @@ fn Parser.assignment(mut p: Parser) -> u32 { p.assignment_with(true) }
 
 /// `result_type` is false between `?` and `:`, where `(a): b => c` cannot take the colon for itself.
 fn Parser.assignment_with(mut p: Parser, result_type: bool) -> u32 {
+    if !p.enter() { return 0 }
+    let id = p.assignment_here(result_type)
+    p.depth -= 1
+    id
+}
+
+fn Parser.assignment_here(mut p: Parser, result_type: bool) -> u32 {
     let lo = p.s.lo
     if p.s.tok is .Yield && p.at_yield() {
         p.s.next()
@@ -114,7 +123,7 @@ fn Parser.arrow(mut p: Parser, result_type: bool) -> u32 {
         .Yes => return p.arrow_function(true, true),
         .Maybe => {
             // Nested parentheses would otherwise be tried again at every level around them.
-            if p.not_arrows.contains(p.s.lo) { return 0 }
+            if p.not_arrows.contains(p.s.lo) || !p.may_try() { return 0 }
             let mark = p.mark()
             let id = p.arrow_function(false, result_type)
             if id == 0 { p.reset(mark); p.not_arrows.insert(p.s.lo) }
@@ -266,6 +275,7 @@ fn Parser.binary(mut p: Parser, above: u8) -> u32 {
 
 fn Parser.binary_rest(mut p: Parser, lo: u64, first: u32, above: u8) -> u32 {
     let left = first
+    let run: u32 = 0
     loop {
         p.s.rescan_greater()
         let tok = p.s.tok
@@ -281,12 +291,18 @@ fn Parser.binary_rest(mut p: Parser, lo: u64, first: u32, above: u8) -> u32 {
             let type_ = p.type_()
             p.add(mut kids, type_, .Type)
             left = p.make(if tok is .As { .As } else { .Satisfies }, lo, kids, 0)
+            run += 1
+            if run > p.longest { p.longest = run }
             continue
         }
         p.s.next()
         p.add(mut kids, left, .Left)
-        let right = p.binary(strength)
-        p.add(mut kids, right, .Right)
+        run += 1
+        if p.enter() {
+            let right = p.binary(if run % LONGEST_RUN == 0 { strength - 1 } else { strength })
+            p.add(mut kids, right, .Right)
+            p.depth -= 1
+        }
         left = p.make(.Binary, lo, kids, operation(tok))
     }
 }
@@ -316,6 +332,13 @@ fn operation(tok: Tok) -> u16 {
 }
 
 fn Parser.unary(mut p: Parser) -> u32 {
+    if !p.enter() { return 0 }
+    let id = p.unary_here()
+    p.depth -= 1
+    id
+}
+
+fn Parser.unary_here(mut p: Parser) -> u32 {
     let lo = p.s.lo
     match p.s.tok {
         .Plus | .Minus | .Tilde | .Not | .Delete | .TypeOf | .Void => {
@@ -396,7 +419,10 @@ fn Parser.left_hand_side(mut p: Parser) -> u32 {
 /// Member access, calls, template tags, `!` and explicit type arguments.
 fn Parser.suffixes(mut p: Parser, lo: u64, first: u32, calls: bool) -> u32 {
     let left = first
+    let run: u32 = 0
     loop {
+        run += 1
+        if run > p.longest { p.longest = run }
         let kids = Kids {}
         match p.s.tok {
             .Dot => {
@@ -459,7 +485,7 @@ fn Parser.suffixes(mut p: Parser, lo: u64, first: u32, calls: bool) -> u32 {
                 left = p.make(.Call, lo, kids, 0)
             }
             .Lt | .LtLt => {
-                if !p.lang.types { return left }
+                if !p.lang.types || !p.may_try() { return left }
                 let mark = p.mark()
                 p.s.rescan_less()
                 p.s.next()
@@ -591,6 +617,13 @@ fn Parser.primary(mut p: Parser) -> u32 {
 }
 
 fn Parser.new_expression(mut p: Parser) -> u32 {
+    if !p.enter() { return 0 }
+    let id = p.new_here()
+    p.depth -= 1
+    id
+}
+
+fn Parser.new_here(mut p: Parser) -> u32 {
     let lo = p.s.lo
     p.s.next()
     if p.accept(.Dot) {
@@ -715,6 +748,18 @@ fn Parser.leave_jsx(mut p: Parser, tok: Tok, in_expression: bool) {
 }
 
 fn Parser.jsx(mut p: Parser, in_expression: bool) -> u32 {
+    if !p.enter() {
+        // Text between tags is no list of tokens, so there is no telling where this ends.
+        p.s.pos = p.s.src.len()
+        p.s.next()
+        return 0
+    }
+    let id = p.jsx_here(in_expression)
+    p.depth -= 1
+    id
+}
+
+fn Parser.jsx_here(mut p: Parser, in_expression: bool) -> u32 {
     let lo = p.s.lo
     p.s.next()
     if p.s.tok is .Gt {
