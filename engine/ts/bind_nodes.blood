@@ -76,7 +76,8 @@ fn Binder.visit(mut b: Binder, s: Source, id: u32, given: At) {
         .TypeAlias => {
             let name = child(s.nodes, id, .Name)
             let named = b.name(c.of, written(s, name), .Type)
-            b.declare(c.table, key_name(s, name), TYPE | exported(n.flags), id, name, named)
+            let decl = b.declare(c.table, key_name(s, name), TYPE | exported(n.flags), id, name, named)
+            if b.script && n.noted() && c.table == 0 { b.noted.push(b.b.decls[decl.to_u64()].symbol) }
             let inner = c.under(named)
             inner.table = b.open(c.table, id)
             if c.top { inner.owner = true; inner.place = b.place(named) }
@@ -576,7 +577,7 @@ fn Binder.alias(mut b: Binder, s: Source, table: u32, node: u32, name: u32, spec
 }
 
 fn Binder.import_statement(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
-    b.b.is_module = b.b.is_module || c.table == 0
+    if c.table == 0 && !n.noted() { b.b.is_module = true }
     let path = child(s.nodes, id, .Specifier)
     if path == 0 || !(s.nodes[path.to_u64()].kind is .Str) { return }
     b.specifier(s, path)

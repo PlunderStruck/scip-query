@@ -14,6 +14,7 @@ This version replaces most of the tool. It has 28 commands instead of 81, a new 
 - The engine comes ready to run for Linux (glibc and musl), macOS and Windows, on x64 and ARM. Installing compiles nothing, and the package has far fewer dependencies.
 - Imports are resolved by the rules of the installed compiler version, with `exports`, `imports`, `typesVersions`, `moduleSuffixes`, self references and assets. An import of a package of the same repository leads to its source, built or not, installed or not.
 - CommonJS is understood: `require`, `module.exports`, `exports.name`.
+- In JavaScript, types written in JSDoc comments count as they do for the compiler: `@type`, `@param`, `@returns`, `@template`, `@typedef`, `@callback`, `@import` and casts.
 - Broken, cut off and extremely nested files no longer stop the indexing.
 - A process that is killed at any moment leaves the old index whole. Several processes can index and ask at once. On Windows, a new index now takes its place while others still read the old one.
 

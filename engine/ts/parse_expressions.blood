@@ -44,9 +44,10 @@ fn Parser.assignment(mut p: Parser) -> u32 { p.assignment_with(true) }
 /// `result_type` is false between `?` and `:`, where `(a): b => c` cannot take the colon for itself.
 fn Parser.assignment_with(mut p: Parser, result_type: bool) -> u32 {
     if !p.enter() { return 0 }
+    let comment = p.comment(p.s.prev, true)
     let id = p.assignment_here(result_type)
     p.depth -= 1
-    id
+    if comment.exists() && p.kind(id) is .Arrow { p.documented_value(id, comment) } else { id }
 }
 
 fn Parser.assignment_here(mut p: Parser, result_type: bool) -> u32 {
@@ -553,6 +554,7 @@ fn Parser.element(mut p: Parser) -> u32 {
 
 fn Parser.primary(mut p: Parser) -> u32 {
     let lo = p.s.lo
+    let before = p.s.prev
     match p.s.tok {
         .Ident => return p.leaf(.Ident),
         .Str => return p.leaf(.Str),
@@ -564,12 +566,14 @@ fn Parser.primary(mut p: Parser) -> u32 {
         .Null | .True | .False => return p.leaf(.Literal),
         .Private => return p.leaf(.PrivateIdent),
         .LParen => {
+            let comment = p.comment(before, true)
             p.s.next()
             let kids = Kids {}
             let value = p.expression_in()
             p.add(mut kids, value, .Expr)
             p.expect(.RParen)
-            return p.make(.Paren, lo, kids, 0)
+            let id = p.make(.Paren, lo, kids, 0)
+            return p.documented_value(id, comment)
         }
         .LBracket => {
             p.s.next()
@@ -588,12 +592,18 @@ fn Parser.primary(mut p: Parser) -> u32 {
             return p.make(.Array, lo, kids, 0)
         }
         .LBrace => return p.object_literal(),
-        .Function => return p.function_expression(lo, 0),
+        .Function => {
+            let comment = p.comment(before, true)
+            let id = p.function_expression(lo, 0)
+            return p.documented_value(id, comment)
+        }
         .Async => {
             let after = p.peek()
             if after.tok is .Function && !after.newline {
+                let comment = p.comment(before, true)
                 p.s.next()
-                return p.function_expression(lo, ASYNC)
+                let id = p.function_expression(lo, ASYNC)
+                return p.documented_value(id, comment)
             }
         }
         .Class => return p.class(.ClassExpression, lo, 0, Kids {}),
@@ -660,7 +670,9 @@ fn Parser.object_literal(mut p: Parser) -> u32 {
     let list = Kids {}
     while !(p.s.tok is .RBrace | .End) {
         let at = p.s.lo
+        let comment = p.comment(p.s.prev, false)
         let id = p.object_member()
+        p.documented(id, comment)
         p.add(mut list, id, .Member)
         if !p.accept(.Comma) && !(p.s.tok is .RBrace) {
             p.errors += 1
@@ -750,7 +762,7 @@ fn Parser.leave_jsx(mut p: Parser, tok: Tok, in_expression: bool) {
 fn Parser.jsx(mut p: Parser, in_expression: bool) -> u32 {
     if !p.enter() {
         // Text between tags is no list of tokens, so there is no telling where this ends.
-        p.s.pos = p.s.src.len()
+        p.s.pos = p.s.end
         p.s.next()
         return 0
     }

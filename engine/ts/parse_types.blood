@@ -234,7 +234,10 @@ fn Parser.postfix_type(mut p: Parser) -> u32 {
     let lo = p.s.lo
     let id = p.primary_type()
     let run: u32 = 0
-    while p.s.tok is .LBracket && !p.s.newline {
+    loop {
+        // `T?` and `T!`
+        while p.s.doc && !p.s.newline && (p.s.tok is .Not || (p.s.tok is .Question && !starts_type(p.peek().tok))) { p.s.next() }
+        if !(p.s.tok is .LBracket) || p.s.newline { break }
         run += 1
         if run > p.longest { p.longest = run }
         p.s.next()
@@ -261,6 +264,7 @@ priv fn starts_type(tok: Tok) -> bool {
 
 fn Parser.primary_type(mut p: Parser) -> u32 {
     let lo = p.s.lo
+    if p.s.doc { let id = p.comment_type(lo); if id != 0 { return id } }
     match p.s.tok {
         .Any | .UnknownKw | .String | .Number | .BigIntKw | .Symbol | .Boolean | .Undefined | .Never | .Object | .Intrinsic => {
             if !(p.peek().tok is .Dot) { return p.leaf(.KeywordType) }
@@ -335,7 +339,8 @@ fn Parser.primary_type(mut p: Parser) -> u32 {
     if name == 0 { return 0 }
     p.add(mut kids, name, .Name)
     if !p.s.newline { p.type_arguments(mut kids) }
-    p.make(.TypeReference, lo, kids, 0)
+    let id = p.make(.TypeReference, lo, kids, 0)
+    if p.s.doc { p.named_in_comment(id) } else { id }
 }
 
 /// `a.b.c`
@@ -345,6 +350,8 @@ fn Parser.entity_name(mut p: Parser, reserved: bool) -> u32 {
     let run: u32 = 0
     while id != 0 && p.s.tok is .Dot {
         p.s.next()
+        // `Array.<T>`
+        if p.s.doc && p.s.tok is .Lt { break }
         let kids = Kids {}
         p.add(mut kids, id, .Left)
         let name = if p.s.tok is .Private { p.leaf(.PrivateIdent) } else { p.any_name() }

@@ -37,6 +37,8 @@ pub struct Parser {
     longest: u32
     /// Bytes read again because they turned out to be something else.
     reread: u64
+    /// Whether a comment gave some nodes.
+    commented: bool
 }
 
 /// Nothing people write is nested as deep, and every pass over a tree calls itself for what is inside.
@@ -66,6 +68,7 @@ pub fn parse(src: [u8], lang: Language, move nodes: Vec<Node>) -> Tree {
         deepest: 0,
         longest: 0,
         reread: 0,
+        commented: false,
     }
     p.nodes.push(Node { kind: .None, role: .None, flags: 0, lo: 0, hi: 0, first: 0, next: 0 })
     p.s.next()
@@ -82,7 +85,7 @@ pub fn parse(src: [u8], lang: Language, move nodes: Vec<Node>) -> Tree {
     let root = p.make(.SourceFile, lo, kids, 0)
     p.nodes[root.to_u64()].hi = src.len().to_u32()
     if p.deepest * 4 + p.longest > 500 { p.cut_tops(root) }
-    Tree { errors: p.errors, nodes: std.mem.take(mut p.nodes), root }
+    Tree { errors: p.errors, commented: p.commented, nodes: std.mem.take(mut p.nodes), root }
 }
 
 // Depth
@@ -170,14 +173,17 @@ fn Parser.mark(p: Parser) -> Mark {
 }
 fn Parser.reset(mut p: Parser, mark: Mark) {
     p.reread += p.s.pos - mark.pos
+    p.go_to(mark)
+    p.nodes.truncate(mark.len)
+    p.errors = mark.errors
+}
+fn Parser.go_to(mut p: Parser, mark: Mark) {
     p.s.pos = mark.pos
     p.s.tok = mark.tok
     p.s.lo = mark.lo
     p.s.hi = mark.hi
     p.s.newline = mark.newline
     p.s.prev = mark.prev
-    p.nodes.truncate(mark.len)
-    p.errors = mark.errors
 }
 
 @inline
@@ -238,11 +244,20 @@ fn Parser.semicolon(mut p: Parser) {
 
 fn Parser.statements(mut p: Parser, mut kids: Kids) {
     while !(p.s.tok is .End) {
-        let at = p.s.lo
-        let id = p.statement()
-        p.add(mut kids, id, .Statement)
-        if p.s.lo == at { p.errors += 1; p.s.next() }
+        p.next_statement(mut kids)
     }
+    p.declared_in_comments(mut kids)
+}
+
+/// One more statement, and what the comments in front of it say.
+fn Parser.next_statement(mut p: Parser, mut kids: Kids) {
+    p.declared_in_comments(mut kids)
+    let at = p.s.lo
+    let comment = p.comment(p.s.prev, false)
+    let id = p.statement()
+    p.documented(id, comment)
+    p.add(mut kids, id, .Statement)
+    if p.s.lo == at { p.errors += 1; p.s.next() }
 }
 
 fn Parser.block(mut p: Parser, kind: Kind) -> u32 {
@@ -250,10 +265,7 @@ fn Parser.block(mut p: Parser, kind: Kind) -> u32 {
     let kids = Kids {}
     if p.expect(.LBrace) {
         while !(p.s.tok is .RBrace | .End) {
-            let at = p.s.lo
-            let id = p.statement()
-            p.add(mut kids, id, .Statement)
-            if p.s.lo == at { p.errors += 1; p.s.next() }
+            p.next_statement(mut kids)
         }
         p.expect(.RBrace)
     }
@@ -452,10 +464,7 @@ fn Parser.switch_statement(mut p: Parser) -> u32 {
         } else if !p.expect(.Default) { p.s.next(); continue }
         p.expect(.Colon)
         while !(p.s.tok is .Case | .Default | .RBrace | .End) {
-            let at = p.s.lo
-            let id = p.statement()
-            p.add(mut clause, id, .Statement)
-            if p.s.lo == at { p.errors += 1; p.s.next() }
+            p.next_statement(mut clause)
         }
         let id = p.make(kind, from, clause, 0)
         p.add(mut kids, id, .Clause)
@@ -930,6 +939,7 @@ fn Parser.variable_list(mut p: Parser) -> u32 {
 
 fn Parser.variable(mut p: Parser) -> u32 {
     let lo = p.s.lo
+    let comment = p.comment(p.s.prev, true)
     let kids = Kids {}
     let name = p.binding_target()
     p.add(mut kids, name, .Name)
@@ -939,7 +949,9 @@ fn Parser.variable(mut p: Parser) -> u32 {
         let value = p.assignment()
         p.add(mut kids, value, .Init)
     }
-    p.make(.VarDecl, lo, kids, 0)
+    let id = p.make(.VarDecl, lo, kids, 0)
+    p.documented(id, comment)
+    id
 }
 
 fn Parser.binding_target(mut p: Parser) -> u32 {
@@ -1053,6 +1065,7 @@ fn Parser.parameters(mut p: Parser, mut kids: Kids, flags: u16) {
 
 fn Parser.parameter(mut p: Parser) -> u32 {
     let lo = p.s.lo
+    let comment = p.comment(p.s.prev, true)
     let kids = Kids {}
     let flags = p.modifiers(mut kids, false)
     if p.accept(.DotDotDot) { flags |= REST }
@@ -1061,7 +1074,9 @@ fn Parser.parameter(mut p: Parser) -> u32 {
     if p.accept(.Question) { flags |= OPTIONAL }
     p.type_annotation(mut kids)
     p.initializer(mut kids)
-    p.make(.Parameter, lo, kids, flags)
+    let id = p.make(.Parameter, lo, kids, flags)
+    p.documented(id, comment)
+    id
 }
 
 fn Parser.type_annotation(mut p: Parser, mut kids: Kids) {
@@ -1110,7 +1125,9 @@ fn Parser.class(mut p: Parser, kind: Kind, lo: u64, flags: u16, kids_in: Kids) -
         while !(p.s.tok is .RBrace | .End) {
             if p.accept(.Semi) { continue }
             let at = p.s.lo
+            let comment = p.comment(p.s.prev, false)
             let id = p.class_member()
+            p.documented(id, comment)
             p.add(mut kids, id, .Member)
             if p.s.lo == at { p.errors += 1; p.s.next() }
         }

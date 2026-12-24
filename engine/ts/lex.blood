@@ -51,6 +51,8 @@ pub fn is_word_byte(b: u8) -> bool { (CLASS[b.to_u64()] & 6) != 0 }
 @derive(Copy)
 pub struct Scan {
     src: [u8]
+    /// Where reading stops.
+    end: u64
     /// Where the next token's leading space starts.
     pos: u64
     /// The current token.
@@ -61,13 +63,15 @@ pub struct Scan {
     newline: bool
     /// End of the token before the current one.
     prev: u64
+    /// It reads a comment, where a line may start with a star.
+    doc: bool
 }
 
 pub fn Scan.new(src: [u8]) -> Scan {
     let start: u64 = 0
     if src.len() >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF { start = 3 }
     if src.len() >= start + 2 && src[start] == '#' && src[start + 1] == '!' { start = std.bytes.find_byte(src, start, src.len(), '\n') }
-    Scan { src, pos: start, tok: .End, lo: start, hi: start, newline: false, prev: start }
+    Scan { src, end: src.len(), pos: start, tok: .End, lo: start, hi: start, newline: false, prev: start, doc: false }
 }
 
 @inline
@@ -76,10 +80,9 @@ pub fn Scan.byte(s: Scan, at: u64) -> u8 { if at < s.src.len() { s.src[at] } els
 
 /// Skip space and comments from `at`. Returns the next token's start and whether a line ended before it.
 @overflow(wrap)
-priv fn skip_trivia(src: [u8], from: u64) -> (u64, bool) {
+priv fn skip_trivia(src: [u8], from: u64, end: u64) -> (u64, bool) {
     let at = from
     let newline: bool = false
-    let end = src.len()
     while at < end {
         let b = src[at]
         if b == ' ' || b == '\t' { at += 1; continue }
@@ -116,6 +119,18 @@ priv fn skip_trivia(src: [u8], from: u64) -> (u64, bool) {
     (at, newline)
 }
 
+/// Past the star that starts a line of a comment.
+priv fn over_stars(src: [u8], from: u64, end: u64, fresh: bool) -> u64 {
+    let at = from
+    let newline = fresh
+    while newline && at < end && src[at] == '*' {
+        let (after, ended) = skip_trivia(src, at + 1, end)
+        at = after
+        newline = ended
+    }
+    at
+}
+
 @inline
 @overflow(wrap)
 priv fn word_end(src: [u8], from: u64) -> u64 {
@@ -134,7 +149,7 @@ priv fn word_end(src: [u8], from: u64) -> u64 {
         }
         // A line separator or no-break space ends a name even though its bytes look like letters.
         if b >= 0xC2 {
-            let (after, _) = skip_trivia(src, at)
+            let (after, _) = skip_trivia(src, at, end)
             if after != at { break }
         }
         at += 1
@@ -146,10 +161,11 @@ priv fn word_end(src: [u8], from: u64) -> u64 {
 @overflow(wrap)
 pub fn Scan.next(mut s: Scan) {
     s.prev = s.hi
-    let (lo, newline) = skip_trivia(s.src, s.pos)
+    let (lo, newline) = skip_trivia(s.src, s.pos, s.end)
+    if s.doc { lo = over_stars(s.src, lo, s.end, newline) }
     s.lo = lo
     s.newline = newline
-    let end = s.src.len()
+    let end = s.end
     if lo >= end { s.tok = .End; s.lo = end; s.hi = end; s.pos = end; return }
     let b = s.src[lo]
     let class = CLASS[b.to_u64()]
@@ -238,7 +254,7 @@ pub fn Scan.next(mut s: Scan) {
 
 @overflow(wrap)
 fn Scan.string(mut s: Scan, quote: u8) {
-    let end = s.src.len()
+    let end = s.end
     let at = s.lo + 1
     loop {
         at = std.bytes.find_byte3(s.src, at, end, quote, '\\', '\n')
@@ -256,7 +272,7 @@ fn Scan.string(mut s: Scan, quote: u8) {
 /// Read template text from `from` to its closing backtick (`full`) or the next `${` (`part`).
 @overflow(wrap)
 fn Scan.template(mut s: Scan, from: u64, full: Tok, part: Tok) {
-    let end = s.src.len()
+    let end = s.end
     let at = from
     let tok = full
     loop {
@@ -330,7 +346,7 @@ pub fn Scan.rescan_greater(mut s: Scan) {
 /// The current `/` or `/=` as the start of a regular expression.
 @overflow(wrap)
 pub fn Scan.rescan_regex(mut s: Scan) {
-    let end = s.src.len()
+    let end = s.end
     let at = s.lo + 1
     let in_class: bool = false
     while at < end {
@@ -373,7 +389,7 @@ pub fn Scan.rescan_jsx_child(mut s: Scan) { s.jsx_child_from(s.prev) }
 
 @overflow(wrap)
 fn Scan.jsx_child_from(mut s: Scan, from: u64) {
-    let end = s.src.len()
+    let end = s.end
     s.lo = from
     s.newline = false
     if from >= end { s.tok = .End; s.lo = end; s.hi = end; s.pos = end; return }
@@ -404,11 +420,11 @@ pub fn Scan.rescan_jsx_name(mut s: Scan) {
 /// The value after `name=` in JSX: its strings have no escapes and may span lines.
 @overflow(wrap)
 pub fn Scan.next_jsx_value(mut s: Scan) {
-    let (lo, _) = skip_trivia(s.src, s.pos)
+    let (lo, _) = skip_trivia(s.src, s.pos, s.end)
     let b = s.byte(lo)
     if b != '"' && b != '\'' { s.next(); return }
     s.prev = s.hi
-    let end = s.src.len()
+    let end = s.end
     let close = std.bytes.find_byte(s.src, lo + 1, end, b)
     s.tok = .Str
     s.lo = lo

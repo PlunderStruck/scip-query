@@ -42,10 +42,16 @@ pub fn heading(p: project.Program, unit: u32, decl: u32, mut out: Vec<u8>) -> bo
             let at = n.first
             while at != 0 {
                 let k = nodes[at.to_u64()]
-                if k.role is .TypeParam | .Heritage { stop = k.hi; if k.role is .TypeParam { stop = close(u.src, k.hi) } }
+                if k.role is .TypeParam | .Heritage && k.lo >= from { stop = k.hi; if k.role is .TypeParam { stop = close(u.src, k.hi) } }
                 at = k.next
             }
             flat(u.src[from.to_u64()..stop.to_u64()], mut out)
+        }
+        .TypeAlias if n.noted() => {
+            flat(ts.text(u.src, nodes[d.name.to_u64()]), mut out)
+            let type_ = nodes[ts.child(nodes, d.node, .Type).to_u64()]
+            // The rest of a long one has the stars of its lines in between.
+            if type_.lo != 0 && std.bytes.find_byte(u.src, type_.lo.to_u64(), type_.hi.to_u64(), '\n') == type_.hi.to_u64() { out.push_bytes(b" = "); flat(ts.text(u.src, type_), mut out) }
         }
         .Module => flat(ts.text(u.src, nodes[d.name.to_u64()]), mut out),
         .Assignment | .PropertyAssignment => {
@@ -58,7 +64,7 @@ pub fn heading(p: project.Program, unit: u32, decl: u32, mut out: Vec<u8>) -> bo
         .VarDecl => {
             let init = ts.child(nodes, d.node, .Init)
             let v = nodes[init.to_u64()]
-            if init != 0 && v.kind is .Arrow | .FunctionExpression && ts.child(nodes, d.node, .Type) == 0 {
+            if init != 0 && v.kind is .Arrow | .FunctionExpression && nodes[ts.child(nodes, d.node, .Type).to_u64()].lo <= from {
                 flat(ts.text(u.src, nodes[d.name.to_u64()]), mut out)
                 out.push_bytes(b": ")
                 callable(u, init, mut out)
@@ -79,7 +85,7 @@ fn callable(u: project.Unit, id: u32, mut out: Vec<u8>) {
     let at = n.first
     while at != 0 {
         let k = nodes[at.to_u64()]
-        if k.role is .TypeParam | .Param { if from == 0 { from = k.lo }; to = k.hi }
+        if k.role is .TypeParam | .Param && k.lo >= n.lo { if from == 0 { from = k.lo }; to = k.hi }
         if k.role is .Type { type_ = at }
         at = k.next
     }

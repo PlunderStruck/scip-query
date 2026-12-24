@@ -128,6 +128,8 @@ pub struct Binder {
     inferred: Vec<u32>
     /// Table of what `exports.f = …` declares, or 0.
     given: u32
+    /// Types declared in comments beside the statements of the file.
+    noted: Vec<u32>
     /// Names the statements of a CommonJS file declare, once someone asked.
     tops: Option<Vec<u64>>
 }
@@ -264,6 +266,7 @@ pub fn bind(src: [u8], tree: Tree, prefix: [u8], library: bool, script: bool) ->
         script,
         inferred: [],
         given: 0,
+        noted: [],
         tops: .None,
     }
     for id in 1..count {
@@ -286,7 +289,11 @@ pub fn bind(src: [u8], tree: Tree, prefix: [u8], library: bool, script: bool) ->
     b.finish()
 }
 
-fn Binder.finish(move b: Binder) -> Bound { b.b }
+/// A module exports the types its comments declare. They do not make a file one.
+fn Binder.finish(move b: Binder) -> Bound {
+    if b.b.is_module { for i in 0..b.noted.len() { b.b.symbols[b.noted[i].to_u64()].flags |= EXPORTED } }
+    b.b
+}
 
 // Tables, symbols and declarations
 

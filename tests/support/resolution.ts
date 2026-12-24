@@ -55,7 +55,10 @@ export function compareResolution(
   const result: Resolution = { compared: 0, disagreements: [] };
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
+    if (isJavaScript(node))
+      for (const comment of ts.getJSDocCommentsAndTags(node)) if (comment.parent === node) visit(comment);
     if (!ts.isIdentifier(node) && !ts.isPrivateIdentifier(node)) return;
+    if (isWordOfTag(node) || isWordOfCommonJs(node)) return;
     const symbols = symbolsAt(checker, node);
     const compiler = [...new Set(symbols.flatMap(declaredAt))];
     const place = placeOf(node);
@@ -85,8 +88,57 @@ function symbolsAt(checker: ts.TypeChecker, node: ts.Identifier | ts.PrivateIden
     symbols.push(checker.getTypeAtLocation(parent.parent).getProperty(node.text));
   return symbols.flatMap((symbol) => {
     if (!symbol) return [];
-    return symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    return isJavaScript(node) ? handedOut(checker, target) : target;
   });
+}
+
+/** `@param`, and the parameter it is about. */
+const isWordOfTag = ({ parent }: ts.Node): boolean =>
+  parent.kind >= ts.SyntaxKind.FirstJSDocTagNode &&
+  parent.kind <= ts.SyntaxKind.LastJSDocTagNode &&
+  !(ts.isJSDocTypedefTag(parent) || ts.isJSDocCallbackTag(parent));
+
+const isJavaScript = (node: ts.Node): boolean => /\.[cm]?jsx?$/.test(node.getSourceFile().fileName);
+
+/** The `module` and `exports` of `module.exports` and `exports.name` stand for nothing that is declared. */
+const isWordOfCommonJs = (node: ts.Identifier | ts.PrivateIdentifier): boolean =>
+  isJavaScript(node) &&
+  ts.isPropertyAccessExpression(node.parent) &&
+  (node.text === 'exports' || (node.text === 'module' && node.parent.name.text === 'exports'));
+
+/** With what `module.exports = name` and `module.exports = { name }` hand out, for whom the compiler only names the place where they do. */
+function handedOut(checker: ts.TypeChecker, symbol: ts.Symbol): ts.Symbol[] {
+  const all = [symbol];
+  const add = (next: ts.Symbol | undefined): void => {
+    if (!next) return;
+    const target = next.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(next) : next;
+    if (!all.includes(target)) all.push(target);
+  };
+  for (const one of all) {
+    if (all.length > 8) break;
+    add(one.exports?.get(ts.InternalSymbolName.ExportEquals));
+    for (const declaration of one.declarations ?? [])
+      add(
+        ts.isShorthandPropertyAssignment(declaration)
+          ? checker.getShorthandAssignmentValueSymbol(declaration)
+          : handedValue(checker, declaration),
+      );
+  }
+  return all;
+}
+
+function handedValue(checker: ts.TypeChecker, declaration: ts.Declaration): ts.Symbol | undefined {
+  let value: ts.Node = declaration;
+  if (ts.isPropertyAccessExpression(value)) value = value.parent;
+  // `const name = exports.name = …`
+  const { parent } = value;
+  if (ts.isBinaryExpression(value) && ts.isVariableDeclaration(parent)) return checker.getSymbolAtLocation(parent.name);
+  while (ts.isBinaryExpression(value)) value = value.right;
+  if (ts.isPropertyAssignment(value)) value = value.initializer;
+  if (ts.isCallExpression(value) && value.expression.getText() === 'require')
+    return checker.getSymbolAtLocation(value.arguments[0]!);
+  return ts.isIdentifier(value) ? checker.getSymbolAtLocation(value) : undefined;
 }
 
 /** For a place in the source, where the engine says the names there are declared. */

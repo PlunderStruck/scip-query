@@ -1,0 +1,705 @@
+namespace ts
+
+// Types in comments: what JavaScript has instead of annotations. A tag becomes the node that TypeScript has
+// syntax for, so that nothing else needs to know where a type was written.
+
+/// Text between two places of a file. Empty when there is none.
+@derive(Copy)
+struct Piece { lo: u64 = 0, hi: u64 = 0 }
+
+@derive(Copy, Eq)
+@repr(u8)
+enum Tag { Other, Type, Param, Returns, Property, Template, Typedef, Callback, Extends, Implements, This, Import, Satisfies }
+
+/// `@param {string} [name=x] …`
+@derive(Copy)
+struct Note {
+    tag: Tag
+    /// Where the `@` is, where the word after it ends and where the next tag starts.
+    lo: u64
+    word: u64
+    end: u64
+    /// What the braces hold.
+    type_: Piece
+    /// All of `a.b.c`
+    name: Piece
+    optional: bool
+}
+
+fn Piece.exists(p: Piece) -> bool { p.hi > p.lo }
+fn Piece.of(p: Piece, src: [u8]) -> [u8] { src[p.lo..p.hi] }
+
+/// The last comment for documentation between `from` and the current token. One that follows other code on its line belongs to
+/// that code, unless `inline`.
+@inline
+fn Parser.comment(p: Parser, from: u64, inline: bool) -> Piece {
+    if p.lang.types || p.s.lo < from + 7 || p.lang.json || p.s.doc { Piece {} } else { p.last_comment(from, inline) }
+}
+
+fn Parser.last_comment(p: Parser, from: u64, inline: bool) -> Piece {
+    let found = Piece {}
+    let at = from
+    let counts = inline || at == 0
+    while comment_in(p.s.src, mut at, p.s.lo, mut counts) is .Some(one) { found = one }
+    found
+}
+
+/// The next comment that starts with two stars, moving `at` behind it.
+fn comment_in(src: [u8], mut at: u64, end: u64, mut counts: bool) -> Option<Piece> {
+    while at + 4 < end {
+        if src[at] == '\n' { counts = true }
+        if src[at] != '/' { at += 1; continue }
+        if src[at + 1] == '/' { while at < end && src[at] != '\n' { at += 1 }; continue }
+        if src[at + 1] != '*' { at += 1; continue }
+        let from = at + 2
+        at = from
+        while at + 1 < end && !(src[at] == '*' && src[at + 1] == '/') { at += 1 }
+        let here = Piece { lo: from + 1, hi: at }
+        at += 2
+        if counts && src[from] == '*' && here.lo < here.hi { return .Some(here) }
+    }
+    .None
+}
+
+// Tags
+
+fn tag_of(word: [u8]) -> Tag {
+    let tags: [([u8], Tag)] = [
+        (b"type", .Type), (b"param", .Param), (b"arg", .Param), (b"argument", .Param), (b"returns", .Returns), (b"return", .Returns),
+        (b"property", .Property), (b"prop", .Property), (b"template", .Template), (b"typedef", .Typedef), (b"callback", .Callback),
+        (b"extends", .Extends), (b"augments", .Extends), (b"implements", .Implements), (b"this", .This), (b"import", .Import),
+        (b"satisfies", .Satisfies),
+    ]
+    for t in tags { if std.slice.eq(t.0, word) { return t.1 } }
+    .Other
+}
+
+fn is_space(c: u8) -> bool { c is ' ' | '\t' | '\n' | '\r' }
+
+/// Past space, and the star that starts a line.
+fn over_space(src: [u8], from: u64, end: u64) -> u64 {
+    let at = from
+    let fresh = false
+    while at < end {
+        if src[at] == '\n' { fresh = true } else if src[at] == '*' && fresh { fresh = false } else if !is_space(src[at]) { break }
+        at += 1
+    }
+    at
+}
+
+/// The end of what starts with a bracket at `from`, or `end` when nothing closes it.
+fn closed(src: [u8], from: u64, end: u64) -> u64 {
+    let depth: u64 = 0
+    let at = from
+    while at < end {
+        let c = src[at]
+        if c is '{' | '[' | '(' { depth += 1 }
+        if c is '}' | ']' | ')' { depth -= 1; if depth == 0 { return at } }
+        if c is '"' | '\'' | '`' {
+            let close = at + 1
+            while close < end && src[close] != c && src[close] != '\n' { close += 1 }
+            if close < end && src[close] == c { at = close }
+        }
+        at += 1
+    }
+    end
+}
+
+/// The tags of a comment, in order.
+fn notes_of(src: [u8], within: Piece) -> Vec<Note> {
+    let out: Vec<Note> = []
+    let at = within.lo
+    while at < within.hi {
+        let c = src[at]
+        if c == '`' {
+            let close = at + 1
+            while close < within.hi && src[close] != '`' && src[close] != '\n' { close += 1 }
+            if close < within.hi && src[close] == '`' { at = close }
+        }
+        if c != '@' || !(is_space(src[at - 1]) || src[at - 1] == '*') { at += 1; continue }
+        let word = at + 1
+        while word < within.hi && is_word_byte(src[word]) { word += 1 }
+        if word == at + 1 { at += 1; continue }
+        if out.len() != 0 { out[out.len() - 1].end = at }
+        let note = Note { tag: tag_of(src[at + 1..word]), lo: at, word, end: within.hi, type_: Piece {}, name: Piece {}, optional: false }
+        at = note.read(src, within.hi)
+        out.push(note)
+    }
+    out
+}
+
+/// Read the type and the name, in either order. Returns where to go on.
+fn Note.read(mut n: Note, src: [u8], end: u64) -> u64 {
+    if n.tag is .Other | .Import { return n.word }
+    let at = n.braces(src, over_space(src, n.word, end), end)
+    if !(n.tag is .Param | .Property | .Typedef | .Callback | .Template) { return at }
+    let from = over_space(src, at, end)
+    if from < end && src[from] == '[' && !(n.tag is .Typedef | .Callback) {
+        n.optional = true
+        let close = closed(src, from, end)
+        n.named(src, over_space(src, from + 1, close), close)
+        at = if close < end { close + 1 } else { end }
+    } else { at = n.named(src, from, end) }
+    if n.type_.exists() || n.tag is .Template { at } else { n.braces(src, over_space(src, at, end), end) }
+}
+
+fn Note.braces(mut n: Note, src: [u8], from: u64, end: u64) -> u64 {
+    if from >= end || src[from] != '{' { return from }
+    let close = closed(src, from, end)
+    n.type_ = Piece { lo: from + 1, hi: close }
+    if close < end { close + 1 } else { end }
+}
+
+fn Note.named(mut n: Note, src: [u8], from: u64, end: u64) -> u64 {
+    let quoted = from < end && src[from] == '`'
+    let lo = if quoted { from + 1 } else { from }
+    let at = lo
+    while at < end && (is_word_byte(src[at]) || (at != lo && src[at] is '.' | '[' | ']')) { at += 1 }
+    n.name = Piece { lo, hi: at }
+    while n.name.hi > lo && src[n.name.hi - 1] == '.' { n.name.hi -= 1 }
+    if quoted && at < end && src[at] == '`' { at + 1 } else { at }
+}
+
+/// The tags that say something about what follows the comment, not about a type the comment declares.
+fn free_notes(notes: Vec<Note>) -> Vec<Note> {
+    let out: Vec<Note> = []
+    let inside: Tag = .Other
+    let declares = false
+    for n in notes {
+        if n.tag is .Typedef | .Callback { inside = n.tag; declares = true; continue }
+        let part = if inside is .Typedef { n.tag is .Property | .Type } else { inside is .Callback && n.tag is .Param | .Returns }
+        if part { continue }
+        inside = .Other
+        if !(n.tag is .Other | .Import) && !(declares && n.tag is .Template) { out.push(n) }
+    }
+    out
+}
+
+// Building
+
+fn Parser.piece_node(mut p: Parser, kind: Kind, at: Piece, kids: Kids, flags: u16) -> u32 {
+    let id = p.nodes.len().to_u32()
+    p.nodes.push(Node { kind, role: .None, flags, lo: at.lo.to_u32(), hi: at.hi.to_u32(), first: kids.first, next: 0 })
+    id
+}
+
+/// The last word of a dotted name.
+fn Parser.word_node(mut p: Parser, name: Piece) -> u32 {
+    let lo = name.hi
+    while lo > name.lo && is_word_byte(p.s.src[lo - 1]) { lo -= 1 }
+    if lo == name.hi { 0 } else { p.piece_node(.Ident, Piece { lo, hi: name.hi }, Kids {}, 0) }
+}
+
+@derive(Copy, Eq)
+@repr(u8)
+enum Reads { AType, AResult, Parameters, AnImport }
+
+/// Read part of a comment as code.
+fn Parser.inside(mut p: Parser, at: Piece, reads: Reads, mut kids: Kids) -> u32 {
+    let before = p.mark()
+    let end = p.s.end
+    let ctx = p.ctx
+    p.s.end = at.hi
+    p.s.pos = at.lo
+    p.s.hi = at.lo
+    p.s.doc = true
+    p.ctx = Context { no_in: false, yields: false, awaits: false, decorator: false, no_conditional: false }
+    p.s.next()
+    let id: u32 = 0
+    match reads {
+        .AType => {
+            let many = p.accept(.DotDotDot)
+            id = p.type_()
+            if id != 0 && many { let one = Kids {}; p.add(mut one, id, .Expr); id = p.make(.ArrayType, at.lo, one, 0) }
+        }
+        .AResult => { id = p.return_type() }
+        .Parameters => p.names_of_types(mut kids),
+        .AnImport => {
+            id = p.import_declaration(at.lo, TYPE_ONLY | DECLARE, Kids {})
+            p.nodes[id.to_u64()].hi = p.s.prev.to_u32()
+        }
+    }
+    p.go_to(before)
+    p.s.end = end
+    p.s.doc = false
+    p.ctx = ctx
+    p.errors = before.errors
+    p.commented = true
+    id
+}
+
+fn Parser.type_in(mut p: Parser, at: Piece) -> u32 {
+    if !at.exists() { return 0 }
+    let none = Kids {}
+    p.inside(at, .AType, mut none)
+}
+
+/// `T, U` after `@template`, the first of them bound by what the braces hold.
+fn Parser.names_of_types(mut p: Parser, mut kids: Kids) {
+    loop {
+        let lo = p.s.lo
+        let inner = Kids {}
+        let flags: u16 = 0
+        if p.s.tok is .Const && p.names(p.peek().tok) { flags = CONST; p.s.next() }
+        let bracket = p.accept(.LBracket)
+        if !p.at_identifier() { return }
+        let name = p.leaf(.Ident)
+        p.add(mut inner, name, .Name)
+        if bracket && p.accept(.Assign) { let value = p.type_(); p.add(mut inner, value, .Init) }
+        let id = p.make(.TypeParameter, lo, inner, flags)
+        p.add(mut kids, id, .TypeParam)
+        if bracket { p.accept(.RBracket) }
+        if !p.accept(.Comma) { return }
+    }
+}
+
+fn Parser.type_parameters_in(mut p: Parser, notes: Vec<Note>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for n in notes {
+        if !(n.tag is .Template) { continue }
+        let from = over_space(p.s.src, if n.type_.exists() { n.type_.hi + 1 } else { n.word }, n.end)
+        let kids = Kids {}
+        let _ = p.inside(Piece { lo: from, hi: n.end }, .Parameters, mut kids)
+        if kids.first != 0 && n.type_.exists() {
+            let bound = p.type_in(n.type_)
+            p.place(kids.first, bound, .Constraint)
+        }
+        let at = kids.first
+        while at != 0 { out.push(at); at = p.nodes[at.to_u64()].next }
+    }
+    out
+}
+
+/// Whether `name` is `outer.x`, or `outer[].x`. Returns what comes after the dot.
+fn below(src: [u8], name: Piece, outer: Piece) -> Piece {
+    let text = name.of(src)
+    let at = outer.hi - outer.lo
+    if text.len() <= at + 1 || !std.slice.eq(text[0..at], outer.of(src)) { return Piece {} }
+    if text[at] == '[' && at + 2 < text.len() && text[at + 1] == ']' { at += 2 }
+    if text[at] == '.' { Piece { lo: name.lo + at + 1, hi: name.hi } } else { Piece {} }
+}
+
+/// `Object`, `object` or an array of them, whose members the next tags can list.
+fn is_open(text: [u8]) -> bool {
+    let t = std.bytes.trim_ascii(text)
+    while t.len() > 2 && t[t.len() - 1] == ']' && t[t.len() - 2] == '[' { t = t[0..t.len() - 2] }
+    t.len() == 0 || std.slice.eq(t, b"Object") || std.slice.eq(t, b"object") || std.slice.eq(t, b"Array") || std.slice.eq(t, b"array")
+}
+
+/// The type of what `notes[at]` names: its own, or a literal of the notes after it that name its members. Moves `at` past them.
+fn Parser.type_of_note(mut p: Parser, notes: Vec<Note>, mut at: u64) -> u32 {
+    let n = notes[at]
+    at += 1
+    if !is_open(n.type_.of(p.s.src)) || at >= notes.len() || !(notes[at].tag == n.tag) || !below(p.s.src, notes[at].name, n.name).exists() { return p.type_in(n.type_) }
+    let literal = p.literal_of(notes, mut at, n.tag, n.name)
+    p.arrays_of(literal, n.type_)
+}
+
+/// `{ … }[]` when the type is written `Object[]`.
+fn Parser.arrays_of(mut p: Parser, literal: u32, type_: Piece) -> u32 {
+    let text = std.bytes.trim_ascii(type_.of(p.s.src))
+    let many = (text.len() > 2 && text[text.len() - 1] == ']') || (text.len() == 5 && text[1] == 'r')
+    if !many { return literal }
+    let kids = Kids {}
+    let at = Piece { lo: p.start(literal), hi: p.nodes[literal.to_u64()].hi.to_u64() }
+    p.add(mut kids, literal, .Expr)
+    p.piece_node(.ArrayType, at, kids, 0)
+}
+
+fn Parser.literal_of(mut p: Parser, notes: Vec<Note>, mut at: u64, tag: Tag, outer: Piece) -> u32 {
+    let kids = Kids {}
+    let lo = notes[at].lo
+    let hi = lo
+    while at < notes.len() && notes[at].tag == tag {
+        let n = notes[at]
+        let own = if !outer.exists() { n.name } else { below(p.s.src, n.name, outer) }
+        if !own.exists() { break }
+        let name = p.word_node(n.name)
+        let member = Kids {}
+        p.add(mut member, name, .Name)
+        let type_ = p.type_of_note(notes, mut at)
+        p.add(mut member, type_, .Type)
+        hi = std.num.max(notes[at - 1].name.hi, notes[at - 1].type_.hi)
+        let id = p.piece_node(.PropertySignature, Piece { lo: n.lo, hi }, member, if n.optional || ends_optional(p.s.src, n.type_) { OPTIONAL } else { 0 })
+        p.add(mut kids, id, .Member)
+    }
+    p.piece_node(.TypeLiteral, Piece { lo, hi }, kids, 0)
+}
+
+// Types only a comment can spell
+
+/// `*`, `?`, `?T`, `!T` and `function(T): U`. 0 when the type is one that code can have as well.
+fn Parser.comment_type(mut p: Parser, lo: u64) -> u32 {
+    match p.s.tok {
+        .Star => p.leaf(.KeywordType),
+        .Question | .Not => {
+            let any = p.s.tok is .Question && p.peek().tok is .Comma | .RBrace | .RParen | .Gt | .Assign | .Bar | .End
+            if any { return p.leaf(.KeywordType) }
+            let whole = p.s.tok is .Question
+            p.s.next()
+            if !p.enter() { return 0 }
+            let id = if whole { p.type_() } else { p.primary_type() }
+            p.depth -= 1
+            id
+        }
+        .Function => if p.peek().tok is .LParen { p.comment_function(lo) } else { p.leaf(.KeywordType) }
+        _ => 0,
+    }
+}
+
+fn Parser.comment_function(mut p: Parser, lo: u64) -> u32 {
+    let kind: Kind = .FunctionType
+    let made: u32 = 0
+    let kids = Kids {}
+    p.s.next()
+    p.s.next()
+    while !(p.s.tok is .RParen | .End) {
+        let from = p.s.lo
+        let inner = Kids {}
+        let flags: u16 = 0
+        let builds = p.s.tok is .New && p.peek().tok is .Colon
+        if builds { p.s.next(); p.s.next() }
+        if p.s.tok is .This && p.peek().tok is .Colon {
+            let name = p.leaf(.Ident)
+            p.add(mut inner, name, .Name)
+            p.s.next()
+        }
+        if p.accept(.DotDotDot) { flags |= REST }
+        let type_ = p.type_()
+        if type_ == 0 { break }
+        if builds { kind = .ConstructorType; made = type_; if !p.accept(.Comma) { break }; continue }
+        if (flags & REST) != 0 { let one = Kids {}; p.add(mut one, type_, .Expr); type_ = p.make(.ArrayType, from, one, 0) }
+        p.add(mut inner, type_, .Type)
+        if p.accept(.Assign) { flags |= OPTIONAL }
+        let id = p.make(.Parameter, from, inner, flags)
+        p.add(mut kids, id, .Param)
+        if !p.accept(.Comma) { break }
+    }
+    p.expect(.RParen)
+    let result = if p.accept(.Colon) { p.type_() } else { 0 }
+    p.add(mut kids, if made != 0 { made } else { result }, .Type)
+    p.make(kind, lo, kids, 0)
+}
+
+/// What some names mean in a comment, whoever declares them: `Object` is anything, `Object<string, T>` a map.
+fn Parser.named_in_comment(mut p: Parser, id: u32) -> u32 {
+    let name = p.nodes[p.nodes[id.to_u64()].first.to_u64()]
+    if !(name.kind is .Ident) { return id }
+    let word = text(p.s.src, name)
+    let plain = false
+    let words: [[u8]] = [b"Object", b"String", b"Number", b"Boolean", b"BigInt", b"Void", b"Undefined", b"Null", b"array", b"promise"]
+    for w in words { if std.slice.eq(w, word) { plain = true } }
+    if !plain { return id }
+    let key = name.next
+    let value = if key != 0 { p.nodes[key.to_u64()].next } else { 0 }
+    if value != 0 && word[0] == 'O' && p.kind(key) is .KeywordType {
+        let n = p.nodes[id.to_u64()]
+        let whole = Piece { lo: n.lo.to_u64(), hi: n.hi.to_u64() }
+        let inner = Kids {}
+        p.add(mut inner, key, .Type)
+        let parameter = p.piece_node(.Parameter, whole, inner, 0)
+        let kids = Kids {}
+        p.add(mut kids, parameter, .Param)
+        p.add(mut kids, value, .Type)
+        let index = p.piece_node(.IndexSignature, whole, kids, 0)
+        p.nodes[index.to_u64()].role = .Member
+        p.nodes[id.to_u64()].kind = .TypeLiteral
+        p.nodes[id.to_u64()].first = index
+        return id
+    }
+    p.nodes[id.to_u64()].kind = .KeywordType
+    p.nodes[id.to_u64()].first = 0
+    id
+}
+
+/// `{string=}`
+fn ends_optional(src: [u8], type_: Piece) -> bool {
+    let t = std.bytes.trim_ascii(type_.of(src))
+    t.len() != 0 && t[t.len() - 1] == '='
+}
+
+// Types a comment declares
+
+/// Add what the comments in front of the current token declare to the statements before it.
+fn Parser.declared_in_comments(mut p: Parser, mut kids: Kids) {
+    if p.lang.types || p.lang.json || p.s.doc || p.s.lo < p.s.prev + 12 { return }
+    let at = p.s.prev
+    let counts = true
+    while comment_in(p.s.src, mut at, p.s.lo, mut counts) is .Some(one) {
+        if std.bytes.find_byte(p.s.src, one.lo, one.hi, '@') >= one.hi { continue }
+        p.declared_in(notes_of(p.s.src, one), mut kids)
+    }
+}
+
+fn Parser.declared_in(mut p: Parser, notes: Vec<Note>, mut kids: Kids) {
+    let at: u64 = 0
+    while at < notes.len() {
+        let n = notes[at]
+        if n.tag is .Import {
+            let none = Kids {}
+            let id = p.inside(Piece { lo: n.lo + 1, hi: n.end }, .AnImport, mut none)
+            p.add(mut kids, id, .Statement)
+        }
+        let plain = n.name.exists() && std.bytes.find_byte(p.s.src, n.name.lo, n.name.hi, '.') == n.name.hi
+        if !(n.tag is .Typedef | .Callback) || !plain { at += 1; continue }
+        let from = p.word_node(n.name)
+        let inner = Kids {}
+        p.add(mut inner, from, .Name)
+        for t in p.type_parameters_in(notes) { p.add(mut inner, t, .TypeParam) }
+        let type_ = if n.tag is .Callback { at += 1; p.function_of(notes, mut at, n) } else { p.type_of_typedef(notes, mut at) }
+        p.add(mut inner, type_, .Type)
+        let last = notes[at - 1]
+        let hi = std.num.max(std.num.max(last.name.hi, last.type_.hi), last.word)
+        let id = p.piece_node(.TypeAlias, Piece { lo: n.lo, hi }, inner, DECLARE)
+        p.commented = true
+        p.add(mut kids, id, .Statement)
+    }
+}
+
+/// `@typedef {T} Name`, or `@typedef {Object} Name` with a `@property` for each member.
+fn Parser.type_of_typedef(mut p: Parser, notes: Vec<Note>, mut at: u64) -> u32 {
+    let n = notes[at]
+    at += 1
+    if at < notes.len() && is_open(n.type_.of(p.s.src)) {
+        if notes[at].tag is .Property {
+            let literal = p.literal_of(notes, mut at, .Property, Piece {})
+            return p.arrays_of(literal, n.type_)
+        }
+        if notes[at].tag is .Type && !n.type_.exists() { at += 1; return p.type_in(notes[at - 1].type_) }
+    }
+    p.type_in(n.type_)
+}
+
+/// The function that `@param` and `@returns` after a `@callback` describe.
+fn Parser.function_of(mut p: Parser, notes: Vec<Note>, mut at: u64, n: Note) -> u32 {
+    let kids = Kids {}
+    while at < notes.len() && notes[at].tag is .Param {
+        let one = notes[at]
+        let inner = Kids {}
+        let name = p.word_node(one.name)
+        p.add(mut inner, name, .Name)
+        let type_ = p.type_of_note(notes, mut at)
+        p.add(mut inner, type_, .Type)
+        let flags = (if one.optional || ends_optional(p.s.src, one.type_) { OPTIONAL } else { 0 }) | (if is_rest(p.s.src, one.type_) { REST } else { 0 })
+        let id = p.piece_node(.Parameter, Piece { lo: one.lo, hi: std.num.max(one.name.hi, one.type_.hi) }, inner, flags)
+        p.add(mut kids, id, .Param)
+    }
+    if at < notes.len() && notes[at].tag is .Returns {
+        let result = p.result_in(notes[at].type_)
+        p.add(mut kids, result, .Type)
+        at += 1
+    }
+    let last = notes[at - 1]
+    p.piece_node(.FunctionType, Piece { lo: n.lo, hi: std.num.max(std.num.max(last.name.hi, last.type_.hi), last.word) }, kids, 0)
+}
+
+fn is_rest(src: [u8], type_: Piece) -> bool { let t = std.bytes.trim_ascii(type_.of(src)); t.len() > 3 && t[0] == '.' && t[1] == '.' && t[2] == '.' }
+
+fn Parser.result_in(mut p: Parser, at: Piece) -> u32 {
+    if !at.exists() { return 0 }
+    let none = Kids {}
+    p.inside(at, .AResult, mut none)
+}
+
+// What a comment says about the code after it
+
+fn rank(role: Role) -> u8 { match role { .Decorator => 0, .Name => 1, .TypeParam => 2, .Param => 3, .Type => 4, _ => 5 } }
+
+/// Make `kid` a child of `id`, after those that stand before it in code.
+fn Parser.place(mut p: Parser, id: u32, kid: u32, role: Role) {
+    if id == 0 || kid == 0 { return }
+    p.nodes[kid.to_u64()].role = role
+    let before: u32 = 0
+    let at = p.nodes[id.to_u64()].first
+    while at != 0 && rank(p.nodes[at.to_u64()].role) <= rank(role) { before = at; at = p.nodes[at.to_u64()].next }
+    p.nodes[kid.to_u64()].next = at
+    if before == 0 { p.nodes[id.to_u64()].first = kid } else { p.nodes[before.to_u64()].next = kid }
+}
+
+/// `value as T` in the place of `value`.
+fn Parser.cast(mut p: Parser, holder: u32, value: u32, type_: u32, kind: Kind) {
+    if value == 0 || type_ == 0 { return }
+    let n = p.nodes[value.to_u64()]
+    let kids = Kids {}
+    p.add(mut kids, value, .Expr)
+    p.add(mut kids, type_, .Type)
+    let id = p.piece_node(kind, Piece { lo: n.lo.to_u64(), hi: n.hi.to_u64() }, kids, 0)
+    p.nodes[id.to_u64()].role = n.role
+    p.nodes[id.to_u64()].next = n.next
+    let before: u32 = 0
+    let at = p.nodes[holder.to_u64()].first
+    while at != value { before = at; at = p.nodes[at.to_u64()].next }
+    if before == 0 { p.nodes[holder.to_u64()].first = id } else { p.nodes[before.to_u64()].next = id }
+}
+
+/// The type a comment gives the value after it, and whether it only has to fit.
+fn Parser.type_noted(mut p: Parser, notes: Vec<Note>) -> (u32, Kind) {
+    for n in notes {
+        if n.tag is .Type | .Satisfies && n.type_.exists() { return (p.type_in(n.type_), if n.tag is .Type { .As } else { .Satisfies }) }
+    }
+    (0, .As)
+}
+
+/// What to take for a value after what the comment in front of it says.
+fn Parser.documented_value(mut p: Parser, id: u32, comment: Piece) -> u32 {
+    if id == 0 || !comment.exists() || std.bytes.find_byte(p.s.src, comment.lo, comment.hi, '@') >= comment.hi { return id }
+    let notes = free_notes(notes_of(p.s.src, comment))
+    p.value_noted(id, notes)
+    let (type_, kind) = p.type_noted(notes)
+    if type_ == 0 { return id }
+    let holder = Kids {}
+    p.add(mut holder, id, .Expr)
+    p.add(mut holder, type_, .Type)
+    let n = p.nodes[id.to_u64()]
+    p.piece_node(kind, Piece { lo: n.lo.to_u64(), hi: n.hi.to_u64() }, holder, 0)
+}
+
+/// Give `id` what the comment in front of it says.
+fn Parser.documented(mut p: Parser, id: u32, comment: Piece) {
+    if id == 0 || !comment.exists() || std.bytes.find_byte(p.s.src, comment.lo, comment.hi, '@') >= comment.hi { return }
+    let notes = free_notes(notes_of(p.s.src, comment))
+    if notes.len() == 0 { return }
+    let n = p.nodes[id.to_u64()]
+    match n.kind {
+        .Getter => {
+            p.function_noted(id, notes)
+            if child(p.nodes, id, .Type) == 0 { let (type_, _) = p.type_noted(notes); p.place(id, type_, .Type) }
+        }
+        .Function | .Method | .Constructor | .Setter | .FunctionExpression | .Arrow => p.function_noted(id, notes),
+        .Class | .ClassExpression => p.class_noted(id, notes),
+        .Parameter => { let (type_, _) = p.type_noted(notes); if child(p.nodes, id, .Type) == 0 { p.place(id, type_, .Type) } }
+        .VarStatement => {
+            let list = child(p.nodes, id, .Body)
+            p.variable_noted(p.nodes[list.to_u64()].first, notes)
+        }
+        .VarDecl => p.variable_noted(id, notes),
+        .Property => {
+            let (type_, _) = p.type_noted(notes)
+            if child(p.nodes, id, .Type) == 0 { p.place(id, type_, .Type) }
+            p.value_noted(child(p.nodes, id, .Init), notes)
+        }
+        .PropertyAssignment => {
+            let value = child(p.nodes, id, .Init)
+            p.value_noted(value, notes)
+            let (type_, kind) = p.type_noted(notes)
+            p.cast(id, value, type_, kind)
+        }
+        .ExportAssignment | .Return => {
+            let value = child(p.nodes, id, .Expr)
+            p.value_noted(value, notes)
+            if n.kind is .ExportAssignment { let (type_, kind) = p.type_noted(notes); p.cast(id, value, type_, kind) }
+        }
+        .ExpressionStatement => {
+            let holder = n.first
+            if holder == 0 || !p.assigns(holder) { return }
+            let value = child(p.nodes, holder, .Right)
+            while p.assigns(value) { holder = value; value = child(p.nodes, holder, .Right) }
+            p.value_noted(value, notes)
+            let (type_, kind) = p.type_noted(notes)
+            p.cast(holder, value, type_, kind)
+        }
+        _ => {}
+    }
+}
+
+fn Parser.assigns(p: Parser, id: u32) -> bool { let n = p.nodes[id.to_u64()]; n.kind is .Assignment && n.flags == OP_ASSIGN }
+
+fn Parser.variable_noted(mut p: Parser, id: u32, notes: Vec<Note>) {
+    if id == 0 { return }
+    let value = child(p.nodes, id, .Init)
+    while p.assigns(value) { value = child(p.nodes, value, .Right) }
+    p.value_noted(value, notes)
+    let (type_, kind) = p.type_noted(notes)
+    if kind is .As { if child(p.nodes, id, .Type) == 0 { p.place(id, type_, .Type) } }
+    else { p.cast(id, child(p.nodes, id, .Init), type_, kind) }
+}
+
+fn Parser.value_noted(mut p: Parser, id: u32, notes: Vec<Note>) {
+    match p.kind(id) {
+        .FunctionExpression | .Arrow => p.function_noted(id, notes),
+        .ClassExpression => p.class_noted(id, notes),
+        _ => {}
+    }
+}
+
+fn Parser.function_noted(mut p: Parser, id: u32, notes: Vec<Note>) {
+    for t in p.type_parameters_in(notes) { p.place(id, t, .TypeParam) }
+    let at: u64 = 0
+    let position: u64 = 0
+    let last: u32 = 0
+    let kid = p.nodes[id.to_u64()].first
+    while kid != 0 { if p.nodes[kid.to_u64()].role is .Param { last = kid }; kid = p.nodes[kid.to_u64()].next }
+    while at < notes.len() {
+        let n = notes[at]
+        if n.tag is .Returns {
+            if child(p.nodes, id, .Type) == 0 && !(p.kind(id) is .Constructor) { let result = p.result_in(n.type_); p.place(id, result, .Type) }
+        }
+        if !(n.tag is .Param) { at += 1; continue }
+        let target = p.parameter_called(id, n.name.of(p.s.src), position)
+        position += 1
+        let type_ = p.type_of_note(notes, mut at)
+        if target == 0 || type_ == 0 || child(p.nodes, target, .Type) != 0 { continue }
+        if is_rest(p.s.src, n.type_) && target != last { type_ = p.nodes[type_.to_u64()].first }
+        else if is_rest(p.s.src, n.type_) { p.nodes[target.to_u64()].flags |= REST }
+        if n.optional || ends_optional(p.s.src, n.type_) { p.nodes[target.to_u64()].flags |= OPTIONAL }
+        p.place(target, type_, .Type)
+    }
+    for n in notes {
+        if !(n.tag is .This) || !n.type_.exists() { continue }
+        let kids = Kids {}
+        let name = p.piece_node(.Ident, Piece { lo: n.lo + 1, hi: n.word }, Kids {}, 0)
+        p.add(mut kids, name, .Name)
+        let type_ = p.type_in(n.type_)
+        p.add(mut kids, type_, .Type)
+        let this = p.piece_node(.Parameter, Piece { lo: n.lo + 1, hi: n.type_.hi }, kids, 0)
+        // Before the others.
+        p.place(id, this, .TypeParam)
+        p.nodes[this.to_u64()].role = .Param
+    }
+}
+
+/// The parameter with this name, or else the one at this place when it is a pattern.
+fn Parser.parameter_called(p: Parser, id: u32, name: [u8], position: u64) -> u32 {
+    let at = p.nodes[id.to_u64()].first
+    let count: u64 = 0
+    let there: u32 = 0
+    while at != 0 {
+        let k = p.nodes[at.to_u64()]
+        if k.role is .Param {
+            let own = p.nodes[child(p.nodes, at, .Name).to_u64()]
+            if own.kind is .Ident && std.slice.eq(text(p.s.src, own), name) { return at }
+            if count == position && own.kind is .ObjectPattern | .ArrayPattern { there = at }
+            count += 1
+        }
+        at = k.next
+    }
+    there
+}
+
+fn Parser.class_noted(mut p: Parser, id: u32, notes: Vec<Note>) {
+    for t in p.type_parameters_in(notes) { p.place(id, t, .TypeParam) }
+    for n in notes {
+        if !(n.tag is .Extends | .Implements) { continue }
+        let type_ = p.type_in(if n.type_.exists() { n.type_ } else { Piece { lo: over_space(p.s.src, n.word, n.end), hi: n.end } })
+        if type_ == 0 || !(p.kind(type_) is .TypeReference) { continue }
+        let name = p.nodes[type_.to_u64()].first
+        let arguments = p.nodes[name.to_u64()].next
+        if n.tag is .Implements {
+            p.nodes[type_.to_u64()].kind = .ExpressionWithTypeArguments
+            p.nodes[name.to_u64()].role = .Expr
+            let kids = Kids {}
+            p.add(mut kids, type_, .Member)
+            let t = p.nodes[type_.to_u64()]
+            let clause = p.piece_node(.Heritage, Piece { lo: t.lo.to_u64(), hi: t.hi.to_u64() }, kids, GLOBAL)
+            p.place(id, clause, .Heritage)
+            continue
+        }
+        // `class A extends B` says who, the comment says of what.
+        let clause = child(p.nodes, id, .Heritage)
+        let base = if clause != 0 && !p.nodes[clause.to_u64()].has(GLOBAL) { p.nodes[clause.to_u64()].first } else { 0 }
+        if base == 0 { continue }
+        let end = p.nodes[base.to_u64()].first
+        while p.nodes[end.to_u64()].next != 0 { end = p.nodes[end.to_u64()].next }
+        if p.nodes[end.to_u64()].role is .Expr { p.nodes[end.to_u64()].next = arguments }
+    }
+}

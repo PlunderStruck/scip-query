@@ -66,7 +66,7 @@ Beyond that, no tool that reads code sees what only happens at run time: a metho
 
 ### JavaScript
 
-CommonJS is read as such: `require`, `module.exports` and `exports.name`. JavaScript without types gives less to go on. When a function takes a parameter `user`, nothing says what `user.name` is.
+CommonJS is read as such: `require`, `module.exports` and `exports.name`. Types in JSDoc comments count as they do for the compiler. JavaScript without types gives less to go on. When a function takes a parameter `user` and no comment says what it is, nothing says what `user.name` is.
 
 ## Other languages
 

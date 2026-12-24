@@ -90,6 +90,8 @@ fn Reader.read(mut r: Reader, u: project.Unit, id: u32) {
     let kid = n.first
     while kid != 0 {
         let k = u.tree.nodes[kid.to_u64()]
+        // Comments are not code, whatever they say.
+        if u.tree.commented && (k.lo < at || k.noted()) { kid = k.next; continue }
         r.between(u.src, at, k.lo, raw)
         r.read(u, kid)
         at = std.num.max(at, k.hi)

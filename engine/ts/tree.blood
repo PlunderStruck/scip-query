@@ -80,7 +80,12 @@ pub const OP_KEYOF: u16 = 17
 pub const OP_UNIQUE: u16 = 18
 pub const OP_READONLY: u16 = 19
 
-/// A syntax node. Children are a linked list in source order, each tagged with its role.
+/// A type alias or import that stands in a comment.
+@inline
+pub fn Node.noted(n: Node) -> bool { n.kind is .TypeAlias | .Import && (n.flags & DECLARE) != 0 }
+
+/// A syntax node. Children are a linked list in source order, each tagged with its role. What a comment says about a node is among
+/// its children too, and starts before the node does.
 @derive(Copy)
 pub struct Node {
     kind: Kind
@@ -97,6 +102,8 @@ pub struct Tree {
     root: u32
     /// Places where the source broke the grammar.
     errors: u32
+    /// Some nodes stand in comments, outside of what they belong to.
+    commented: bool
 }
 
 @inline

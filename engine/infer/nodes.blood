@@ -99,6 +99,11 @@ fn owns(p: project.Program, unit: u32, symbol: u32, id: u32) -> bool {
 }
 
 fn encloses(p: project.Program, unit: u32, outer: u32, inner: u32) -> bool {
+    if p.unit(unit).tree.commented {
+        let at = inner
+        while at != 0 && at != outer { at = up(p, unit, at) }
+        return at == outer
+    }
     let o = node_of(p, unit, outer)
     let i = node_of(p, unit, inner)
     o.lo <= i.lo && i.hi <= o.hi
@@ -245,7 +250,8 @@ pub fn Checker.written(mut c: Checker, p: project.Program, unit: u32, id: u32, m
 }
 
 fn keyword(text: [u8]) -> u32 {
-    if text.len() < 3 { return UNSURE }
+    // `*` and `?` in comments
+    if text.len() < 3 { return ANY }
     match text[0] {
         'a' => ANY,
         'b' => if text[1] == 'o' { BOOLEAN } else { BIGINT },
@@ -254,6 +260,13 @@ fn keyword(text: [u8]) -> u32 {
         'u' => if text[2] == 'k' { UNKNOWN } else { UNDEFINED },
         'v' => VOID,
         'o' => NON_PRIMITIVE,
+        // Only in comments
+        'O' => ANY,
+        'S' => STRING,
+        'N' => if text.len() == 6 { NUMBER } else { NULL },
+        'B' => if text[1] == 'o' { BOOLEAN } else { BIGINT },
+        'V' => VOID,
+        'U' => UNDEFINED,
         _ => UNSURE,
     }
 }
