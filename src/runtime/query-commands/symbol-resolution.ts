@@ -41,10 +41,17 @@ export function noMatchMessage(query: string, suggestions: readonly string[]): s
 
 function symbolResolutionNoticeRows(query: string, { match, candidates, total }: SymbolResolution): string[] {
   if (!match) return [];
+  const line = Number(/:(\d+)(?:-\d+)?$/.exec(query)?.[1]) - 1;
+  if (line >= 0) {
+    if (line === match.startLine) return [];
+    return [
+      `Line ${displayLine(line)} is in ${nameInFile(match.symbol)}, which starts at line ${displayLine(match.startLine)}.`,
+      '',
+    ];
+  }
   if (total <= 1) {
     const name = lookupName(match.symbol)?.toLowerCase();
-    // A place or an exact symbol says itself what it stands for.
-    if (!name || query.toLowerCase().includes(name) || /:\d+(?:-\d+)?$/.test(query)) return [];
+    if (!name || query.toLowerCase().includes(name)) return [];
     return [`Nothing is called '${query}'. This is ${nameInFile(match.symbol)} (${match.relativePath}).`, ''];
   }
   const placed = ({ symbol, relativePath, startLine }: Pick<SymbolMatch, 'symbol' | 'relativePath' | 'startLine'>) =>

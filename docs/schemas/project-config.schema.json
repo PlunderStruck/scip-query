@@ -27,7 +27,7 @@
       "items": { "$ref": "#/$defs/supportedLanguage" }
     },
     "indexerConcurrency": { "type": "integer", "minimum": 1 },
-    "watch": { "$ref": "#/$defs/watch" },
+    "watch": { "description": "No longer used.", "deprecated": true },
     "indexer": {
       "type": "object",
       "propertyNames": { "$ref": "#/$defs/supportedLanguage" },
@@ -35,7 +35,7 @@
     },
     "dbPath": { "type": "string", "minLength": 1 },
     "entryRoots": { "$ref": "#/$defs/entryRoots" },
-    "semantic": { "$ref": "#/$defs/semantic" },
+    "semantic": { "description": "No longer used.", "deprecated": true },
     "suppressions": {
       "type": "array",
       "items": { "$ref": "#/$defs/suppression" }
@@ -44,13 +44,10 @@
       "type": "array",
       "items": { "$ref": "#/$defs/declaredCoupling" }
     },
-    "locality": { "$ref": "#/$defs/locality" },
+    "locality": { "description": "No longer used.", "deprecated": true },
     "architecture": { "$ref": "#/$defs/architecture" },
-    "coverageContracts": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/coverageContract" }
-    },
-    "docs": { "$ref": "#/$defs/docs" }
+    "coverageContracts": { "description": "No longer used.", "deprecated": true },
+    "docs": { "description": "No longer used.", "deprecated": true }
   },
   "$defs": {
     "supportedLanguage": {
@@ -77,54 +74,19 @@
       "type": "array",
       "items": { "type": "string" }
     },
-    "watch": {
-      "type": "object",
-      "additionalProperties": true,
-      "properties": {
-        "enabled": { "type": "boolean" },
-        "autoStart": {
-          "type": "boolean",
-          "description": "Whether ordinary commands may automatically start the background watch service. Explicit watch commands remain available when false."
-        },
-        "allowExpensiveRebuild": {
-          "type": "boolean",
-          "description": "Permit watcher-triggered whole-project indexers after an incremental miss. Defaults to false so a watcher cannot silently start an expensive fallback."
-        },
-        "debounceMs": { "type": "integer", "exclusiveMinimum": 0 },
-        "cooldownMs": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "Requested milliseconds between reindexes. Values below 5000 are raised to the 5000ms runtime safety floor."
-        },
-        "gitPollMs": { "type": "integer", "exclusiveMinimum": 0 },
-        "idleTimeoutMs": { "type": "integer", "minimum": 0 },
-        "autoRefresh": { "type": "boolean" },
-        "ignore": { "$ref": "#/$defs/stringArray" },
-        "resourceBudget": {
-          "type": "object",
-          "additionalProperties": true,
-          "properties": {
-            "enabled": { "type": "boolean" },
-            "windowMs": { "type": "integer", "exclusiveMinimum": 0 },
-            "maxRebuilds": { "type": "integer", "exclusiveMinimum": 0 },
-            "maxEstimatedWriteBytes": { "type": "integer", "exclusiveMinimum": 0 }
-          }
-        }
-      }
-    },
     "indexerOverride": {
       "type": "object",
       "additionalProperties": true,
       "properties": {
-        "pnpmWorkspaces": { "type": "boolean" },
-        "projectMode": { "enum": ["single", "workspace"] },
-        "projects": { "$ref": "#/$defs/stringArray" },
         "configPath": { "type": "string", "minLength": 1 },
-        "maxWarmSessions": { "type": "integer", "exclusiveMinimum": 0 },
-        "workerIdleMs": { "type": "integer", "minimum": 0 },
-        "workerSoftMemoryMb": { "type": "integer", "exclusiveMinimum": 0 },
-        "workerHeapMb": { "type": "integer", "exclusiveMinimum": 0 },
-        "maxHeapMb": { "type": "integer", "exclusiveMinimum": 0 }
+        "pnpmWorkspaces": { "description": "No longer used.", "deprecated": true },
+        "projectMode": { "description": "No longer used.", "deprecated": true },
+        "projects": { "description": "No longer used.", "deprecated": true },
+        "maxWarmSessions": { "description": "No longer used.", "deprecated": true },
+        "workerIdleMs": { "description": "No longer used.", "deprecated": true },
+        "workerSoftMemoryMb": { "description": "No longer used.", "deprecated": true },
+        "workerHeapMb": { "description": "No longer used.", "deprecated": true },
+        "maxHeapMb": { "description": "No longer used.", "deprecated": true }
       }
     },
     "entryRoots": {
@@ -135,26 +97,6 @@
         "files": { "$ref": "#/$defs/stringArray" },
         "symbolPatterns": { "$ref": "#/$defs/stringArray" },
         "qualifiedVars": { "$ref": "#/$defs/stringArray" }
-      }
-    },
-    "semantic": {
-      "type": "object",
-      "additionalProperties": true,
-      "properties": {
-        "typescript": {
-          "type": "object",
-          "additionalProperties": true,
-          "properties": {
-            "tsconfigs": { "$ref": "#/$defs/stringArray" }
-          }
-        },
-        "rust": {
-          "type": "object",
-          "additionalProperties": true,
-          "properties": {
-            "rustAnalyzerPath": { "type": "string", "minLength": 1 }
-          }
-        }
       }
     },
     "suppression": {
@@ -234,13 +176,6 @@
         "reason": { "type": "string" }
       }
     },
-    "locality": {
-      "type": "object",
-      "additionalProperties": true,
-      "properties": {
-        "architecturalBoundarySegments": { "$ref": "#/$defs/stringArray" }
-      }
-    },
     "architectureBoundary": {
       "type": "object",
       "required": ["name", "paths"],
@@ -277,43 +212,6 @@
         "maxBoundaryFanOut": { "type": "integer", "minimum": 0 },
         "maxBoundaryFiles": { "type": "integer", "minimum": 1 },
         "testPaths": { "$ref": "#/$defs/stringArray" }
-      }
-    },
-    "coverageContract": {
-      "type": "object",
-      "required": ["name", "file", "keys", "mustEqual"],
-      "additionalProperties": true,
-      "properties": {
-        "name": { "type": "string", "minLength": 1 },
-        "file": { "type": "string", "minLength": 1 },
-        "keys": {
-          "type": "object",
-          "required": ["type"],
-          "additionalProperties": true,
-          "properties": {
-            "type": { "enum": ["object-literal-keys", "string-array", "markdown-list"] },
-            "identifier": { "type": "string", "minLength": 1 },
-            "marker": { "type": "string", "minLength": 1 }
-          }
-        },
-        "mustEqual": {
-          "type": "object",
-          "required": ["type"],
-          "additionalProperties": true,
-          "properties": {
-            "type": { "enum": ["top-level-dirs", "file-glob", "registered-commands", "builtin-skills"] },
-            "path": { "type": "string", "minLength": 1 },
-            "pattern": { "type": "string", "minLength": 1 }
-          }
-        },
-        "allowExtra": { "type": "boolean" }
-      }
-    },
-    "docs": {
-      "type": "object",
-      "additionalProperties": true,
-      "properties": {
-        "snapshotPaths": { "$ref": "#/$defs/stringArray" }
       }
     }
   }

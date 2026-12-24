@@ -27,7 +27,9 @@ export function compareResolution(
   chosen: (path: string) => boolean = () => true,
 ): Resolution {
   const checker = program.getTypeChecker();
-  const files = program.getSourceFiles().filter((file) => !program.isSourceFileDefaultLibrary(file) && !file.fileName.includes('/node_modules/'));
+  const files = program
+    .getSourceFiles()
+    .filter((file) => !program.isSourceFileDefaultLibrary(file) && !file.fileName.includes('/node_modules/'));
   const engine = enginePlaces(
     db,
     files.map((file) => pathIn(file)),

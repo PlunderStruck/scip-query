@@ -2,6 +2,16 @@
 
 All notable changes to `scip-query` are documented here. This file starts at 0.11.0; everything below covers behavior changes made since the 0.10.12 release.
 
+## [Unreleased]
+
+- `review` reports the files that changed in repositories above the source file
+  or byte limit. Each revision was bounded separately, so adding a file could
+  list unchanged files as changes and omit real ones.
+- `file:line` selectors resolve a constant to that constant. They previously
+  returned the references of the whole module and labeled them exact.
+- `health` and `review` resolve stylesheets and other assets imported through
+  path aliases instead of reporting them as broken dependencies.
+
 ## [0.26.0] - 2026-09-11
 
 ### Agent workflows and quality review

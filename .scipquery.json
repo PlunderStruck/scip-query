@@ -3,25 +3,6 @@
   "schemaVersion": 2,
   "collaborationDomainId": "5ea57d1a-936c-4c91-b58f-5d61e45173a5",
   "indexerConcurrency": 2,
-  "watch": {
-    "enabled": true,
-    "autoStart": false,
-    "allowExpensiveRebuild": false,
-    "autoRefresh": true,
-    "debounceMs": 2000,
-    "cooldownMs": 5000,
-    "idleTimeoutMs": 900000,
-    "gitPollMs": 2000
-  },
-  "indexer": {
-    "typescript": {
-      "projectMode": "workspace",
-      "maxWarmSessions": 2,
-      "workerIdleMs": 300000,
-      "workerSoftMemoryMb": 3686,
-      "workerHeapMb": 4096
-    }
-  },
   "architecture": {
     "boundaries": [
       {

@@ -29,7 +29,7 @@ export default defineConfig(() => {
     },
     {
       entry: { cli: 'src/runtime/cli.ts' },
-      external: ['./cli-main.js', './query-service-fastpath.js'],
+      external: ['./cli-main.js'],
       format: ['esm'],
       sourcemap: true,
       minify: true,
@@ -37,13 +37,6 @@ export default defineConfig(() => {
       banner: {
         js: '#!/usr/bin/env node',
       },
-    },
-    {
-      entry: { 'query-service-fastpath': 'src/runtime/query-service-fastpath.ts' },
-      format: ['esm'],
-      sourcemap: true,
-      minify: true,
-      target: 'node22',
     },
     {
       entry: { 'cli-main': 'src/runtime/cli-main.ts' },
@@ -56,19 +49,7 @@ export default defineConfig(() => {
       },
     },
     {
-      entry: {
-        'reindex-worker': 'src/reindex/worker.ts',
-        'typescript-indexer': 'src/reindex/typescript-indexer.ts',
-        'augment-vue-worker': 'src/reindex/vue/augment-vue-worker.ts',
-        'rust-semantic-worker': 'src/semantic/rust/lsp-batch-worker.ts',
-        'rust-semantic-session-worker': 'src/semantic/rust/lsp-session-worker.ts',
-        'rust-semantic-session-server': 'src/semantic/rust/durable-session-server.ts',
-        'typescript-mailbox-worker': 'src/runtime/typescript-mailbox-worker.ts',
-        'query-service-server': 'src/runtime/query-service-server.ts',
-        'watch-server': 'src/runtime/watch-server.ts',
-        'repository-cache-worker': 'src/runtime/repository-cache-worker.ts',
-        postinstall: 'src/runtime/postinstall.ts',
-      },
+      entry: { postinstall: 'src/runtime/postinstall.ts' },
       format: ['esm'],
       sourcemap: true,
       minify: true,
