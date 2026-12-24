@@ -62,7 +62,7 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } 
     if args.len() == 4 && args[0] == "compare" { provide { std.tasks.PoolTasks } { compare(args)? }; return }
     if args.len() < 4 || args[0] != "index" { std.sys.Stdio.eprintln(USAGE); std.sys.Process.exit(2) }
     let started = std.perf.now_ns()
-    let task = Task { root: args[1].clone(), files: std.sys.Fs.read_text(args[2])?.lines(), database: args[3].clone(), known: Map.new(), speakers: [] }
+    let task = Task { root: project.real(args[1]), files: std.sys.Fs.read_text(args[2])?.lines(), database: args[3].clone(), known: Map.new(), speakers: [] }
     let i: u64 = 4
     while i + 1 < args.len() {
         let value = args[i + 1].clone()
@@ -73,7 +73,7 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } 
                     if (try line.find(" ")).ok() is .Some(at) { task.known.insert(line[at + 1..].clone(), std.num.parse_u64(line[0..at]) ?? 0) }
                 }
             }
-            "--libs" => { task.libs = value }
+            "--libs" => { task.libs = project.slashed(value) }
             "--part" => { task.part = .Some(std.sys.Fs.read_text(value)?.lines()) }
             "--speakers" => { task.speakers = std.json.decode<Vec<project.Speaker>>(std.sys.Fs.read_text(value)?)? }
             _ => { std.sys.Stdio.eprintln(USAGE); std.sys.Process.exit(2) }
@@ -145,7 +145,7 @@ fn index(mut task: Task) -> Summary needs { std.sys.Fs, std.sys.Stdio, std.sys.P
     summary.symbols = saved.symbols
     summary.mentions = saved.mentions
     for i in own { if i.to_u64() >= task.files.len() { summary.unlisted.push(p.about(i).path.clone()) } }
-    for c in p.configs { for path in c.sources { if !path.starts_with("/") { summary.configs.push(path.clone()) } } }
+    for c in p.configs { for path in c.sources { if !project.is_absolute(path) { summary.configs.push(path.clone()) } } }
     summary.configs.sort()
     summary.configs.dedup()
     summary.speakers = p.spoken()
@@ -159,7 +159,8 @@ fn describe(p: project.Program, named: emit.FileNames, units: Vec<u32>) -> Vec<e
 
 fn faces(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
     let files: Vec<str> = std.sys.Fs.read_text(args[2])?.lines()
-    let out = std.tasks.par_map_dynamic(files, 4) { file => project.face_of(args[1], file) }
+    let root = project.real(args[1])
+    let out = std.tasks.par_map_dynamic(files, 4) { file => project.face_of(root, file) }
     std.sys.Stdio.write_out(std.json.encode(out))?
 }
 
@@ -168,8 +169,8 @@ fn measure(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } 
     let paths: Vec<str> = std.sys.Fs.read_text(args[3])?.lines()
     let only: Set<str> = Set.with_capacity(paths.len())
     for path in paths { only.insert(path.clone()) }
-    let older = if args.len() > 5 && args[4] == "--older" { args[5].clone() } else { "" }
-    let p = project.Program.open(args[1], files, "", project.View { older, only: .Some(only) })
+    let older = if args.len() > 5 && args[4] == "--older" { project.slashed(args[5]) } else { "" }
+    let p = project.Program.open(project.real(args[1]), files, "", project.View { older, only: .Some(only) })
     p.link(false)
     std.sys.Stdio.write_out(std.json.encode(emit.measure(p, paths)))?
 }
@@ -190,7 +191,7 @@ fn compare(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } 
         let gap = line.find(" ")?
         pairs.push((std.num.parse_u64(line[0..gap])?.to_u32(), std.num.parse_u64(line[gap + 1..])?.to_u32()))
     }
-    let p = project.Program.open(args[1], files, "", project.View { older: "", only: .Some(only) })
+    let p = project.Program.open(project.real(args[1]), files, "", project.View { older: "", only: .Some(only) })
     p.link(false)
     std.sys.Stdio.write_out(std.json.encode(emit.in_common(p, places, pairs)))?
 }

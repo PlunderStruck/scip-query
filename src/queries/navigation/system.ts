@@ -33,7 +33,10 @@ export function system(db: ScipDatabase, selector?: string): SystemMap {
   const code = indexedDocumentPaths(db).filter((file) => !file.endsWith('.json'));
   const boundaryOf = (file: string): string | null => architectureBoundaryForFile(architecture, file);
   if (selector === undefined && architecture?.boundaries.length) {
-    const outside = folderParts(code.filter((file) => !boundaryOf(file)));
+    const outside = folderParts(
+      code.filter((file) => !boundaryOf(file)),
+      MOST_PARTS - architecture.boundaries.length,
+    );
     return mapOf(db, null, 'boundaries', code, (file) => boundaryOf(file) ?? outside(file));
   }
   const folder = selector === undefined ? '' : folderNamed(code, projectRoot, selector);
@@ -129,14 +132,13 @@ const MOST_PARTS = 30;
  * Divides files by folder. The largest part is divided further until all parts
  * are of a similar size or there are too many to read.
  */
-function folderParts(files: readonly string[]): (file: string) => string {
+function folderParts(files: readonly string[], most = MOST_PARTS): (file: string) => string {
   let parts: Folder[] = [{ depth: 0, files }];
-  const fair = Math.max(1, files.length / MOST_PARTS);
+  const fair = Math.max(1, files.length / Math.max(1, most));
   for (;;) {
     parts.sort((left, right) => right.files.length - left.files.length);
     const at = parts.findIndex(
-      (part) =>
-        part.files.length > fair && (parts.length === 1 || parts.length - 1 + divided(part).length <= MOST_PARTS),
+      (part) => part.files.length > fair && (parts.length === 1 || parts.length - 1 + divided(part).length <= most),
     );
     if (at === -1) break;
     parts = [...parts.slice(0, at), ...divided(parts[at]!), ...parts.slice(at + 1)];

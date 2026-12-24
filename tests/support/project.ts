@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { reindex, type ReindexResult } from '../../src/reindex/index.js';
@@ -26,13 +26,19 @@ const TSCONFIG = JSON.stringify({
 /** A project in a folder of its own, with its index beside it. */
 export class TestProject {
   readonly #folder = mkdtempSync(join(tmpdir(), 'scip-query-test-'));
-  readonly root = join(this.#folder, 'project');
+  readonly root: string;
   readonly cache = join(this.#folder, 'cache');
   readonly home = join(this.#folder, 'home');
   readonly database = join(this.cache, 'index.db');
   #files: Files = {};
 
   constructor(files: Files) {
+    this.root = join(this.#folder, 'project');
+    // Many people work in a folder that is a link to another one.
+    if (Object.keys(files).length % 2) {
+      mkdirSync(join(this.#folder, 'elsewhere'));
+      symlinkSync(join(this.#folder, 'elsewhere'), this.root, 'junction');
+    } else mkdirSync(this.root);
     mkdirSync(this.cache, { recursive: true });
     mkdirSync(this.home);
     this.write({ 'tsconfig.json': TSCONFIG, 'package.json': '{"name":"example","type":"module"}', ...files });

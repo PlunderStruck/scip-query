@@ -39,7 +39,7 @@ pub fn config_names() -> Vec<str> { ["tsconfig.json", "jsconfig.json"] }
 pub fn Config.load(root: str, older: str, folder: str) -> Config needs { std.sys.Fs } {
     let c = Config.empty(folder)
     for name in config_names() {
-        c.apply(root, older, std.path.join(root, std.path.join(folder, name)), folder, 0)
+        c.apply(root, older, join(root, join(folder, name)), folder, 0)
         if c.sources.len() != 0 { return c }
     }
     c
@@ -61,13 +61,13 @@ fn Config.apply(mut c: Config, root: str, older: str, path: str, owner: str, dep
         }
     }
     let local = within(root, here)
-    let from = std.path.join(root, owner)
+    let from = join(root, owner)
     if texts(top, "include") is .Some(list) { c.include = placed(list, local, from, root); c.chooses = true }
     if texts(top, "exclude") is .Some(list) { c.exclude = placed(list, local, from, root) }
     if texts(top, "files") is .Some(list) { c.files = placed(list, local, from, root); c.chooses = true }
     if (top.get_field("compilerOptions") ?? .None) is .Some(options) {
         let base = here.clone()
-        if (options.opt_str("baseUrl") ?? .None) is .Some(url) { base = std.path.normalize(std.path.join(here, url)) }
+        if (options.opt_str("baseUrl") ?? .None) is .Some(url) { base = normalize(join(here, url)) }
         let based = (options.opt_str("baseUrl") ?? .None) is .Some(_)
         if (options.get_field("paths") ?? .None) is .Some(paths) {
             c.mappings = []
@@ -76,12 +76,12 @@ fn Config.apply(mut c: Config, root: str, older: str, path: str, owner: str, dep
                 let targets: Vec<str> = []
                 let value = field.value
                 while (value.next_elem() ?? .None) is .Some(item) {
-                    if (try item.as_str()).ok() is .Some(target) { targets.push(std.path.normalize(std.path.join(base, target))) }
+                    if (try item.as_str()).ok() is .Some(target) { targets.push(normalize(join(base, target))) }
                 }
                 c.mappings.push(Mapping.new(key, move targets))
             }
         }
-        if based { c.mappings.push(Mapping.new("*", [std.path.join(base, "*")])) }
+        if based { c.mappings.push(Mapping.new("*", [join(base, "*")])) }
         if texts(options, "moduleSuffixes") is .Some(list) { c.suffixes = list }
         if texts(options, "customConditions") is .Some(list) { c.conditions = list }
         if texts(options, "lib") is .Some(list) { c.libs = list }
@@ -96,16 +96,16 @@ fn Config.apply(mut c: Config, root: str, older: str, path: str, owner: str, dep
 }
 
 fn Config.extend(mut c: Config, root: str, older: str, here: str, base: str, owner: str, depth: u64) needs { std.sys.Fs } {
-    if base.starts_with("./") || base.starts_with("../") || base.starts_with("/") {
-        let path = std.path.normalize(std.path.join(here, base))
+    if base.starts_with("./") || base.starts_with("../") || is_absolute(base) {
+        let path = normalize(join(here, base))
         if !path.ends_with(".json") { path.push(".json") }
         c.apply(root, older, path, owner, depth + 1)
         return
     }
     let folder = here.clone()
     loop {
-        let path = std.path.join(folder, std.path.join("node_modules", base))
-        let names: Vec<str> = [path.clone(), "$path.json", std.path.join(path, "tsconfig.json")]
+        let path = join(folder, join("node_modules", base))
+        let names: Vec<str> = [path.clone(), "$path.json", join(path, "tsconfig.json")]
         for name in names {
             if name.ends_with(".json") && (std.sys.Fs.exists(name) ?? false) { c.apply(root, older, name, owner, depth + 1); return }
         }
@@ -145,8 +145,8 @@ fn placed(list: Vec<str>, folder: str, owner: str, root: str) -> Vec<str> {
     let out: Vec<str> = []
     for item in list {
         let text = item.replace("$${configDir}", owner)
-        if text.starts_with("/") { out.push(within(root, text)) }
-        else { out.push(std.path.normalize(if folder.len() == 0 { text } else { "$folder/$text" })) }
+        if is_absolute(text) { out.push(within(root, text)) }
+        else { out.push(normalize(if folder.len() == 0 { text } else { "$folder/$text" })) }
     }
     out
 }

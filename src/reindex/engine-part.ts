@@ -18,14 +18,16 @@ type ReadFaces = (paths: readonly string[]) => Promise<number[]>;
  * The documents whose rows can differ after an edit, or null when only a new
  * index of the whole project tells.
  *
- * What a file says about others can change only when it is edited itself, or
- * when something it reaches through its imports looks different from outside.
+ * What a file says about others can change only when it is edited itself, when
+ * something it reaches through its imports looks different from outside, or
+ * when one of its imports went `astray`: what it points at came or went.
  * Most edits stay inside function bodies, which nobody outside can see.
  */
 export async function documentsToRedo(
   index: Database.Database,
   { speakers, unlisted }: IndexRecord,
   scan: SourceScan,
+  astray: readonly string[],
   readFaces: ReadFaces,
 ): Promise<string[] | null> {
   const isDocument = (path: string): boolean => isEngineSource(path) || unlisted.includes(path);
@@ -42,7 +44,7 @@ export async function documentsToRedo(
   const heardByAll = new Set(speakers.map(({ path }) => path));
   if ([...turned, ...removed].some((path) => heardByAll.has(path))) return null;
 
-  const named = [...documentsNaming(index, [...added, ...removed])];
+  const named = [...astray, ...documentsNaming(index, [...added, ...removed])];
   const reached = documentsReaching(index, [...turned, ...removed, ...named], most);
   if (!reached) return null;
   const redo = new Set([...edited, ...reached]);
@@ -131,8 +133,9 @@ export function standsAlone(
   );
   if (doubtful.some((name) => !elsewhere.get(name, paths))) return false;
 
+  // A string with its path does not make a file part of the project. An import does.
   const targets = `SELECT DISTINCT t.relative_path FROM imports i JOIN documents t ON t.symbol_id = i.target_id
-                    WHERE t.relative_path IN (SELECT value FROM json_each(?))`;
+                    WHERE i.form != ${PATH_STRING} AND t.relative_path IN (SELECT value FROM json_each(?))`;
   const lost = list(index, `${targets} AND i.${old}`, JSON.stringify(unlisted), paths);
   if (!lost.size) return true;
   const stillThere = list(
@@ -143,7 +146,7 @@ export function standsAlone(
   );
   const symbols = list(
     part,
-    'SELECT DISTINCT s.symbol FROM imports i JOIN global_symbols s ON s.id = i.target_id WHERE i.target_id IS NOT NULL',
+    `SELECT DISTINCT s.symbol FROM imports i JOIN global_symbols s ON s.id = i.target_id WHERE i.form != ${PATH_STRING}`,
   );
   const symbolOf = index
     .prepare(

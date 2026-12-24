@@ -51,10 +51,10 @@ pub struct Speaker { path: str, config: u32 }
 
 /// A file as it was, by its path from the root.
 fn read_as_of(root: str, older: str, path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
-    if older.len() != 0 && !path.starts_with("/") {
-        if (try std.sys.Fs.read(std.path.join(older, path))).ok() is .Some(data) { return .Some(data) }
+    if older.len() != 0 && !is_absolute(path) {
+        if (try std.sys.Fs.read(join(older, path))).ok() is .Some(data) { return .Some(data) }
     }
-    (try std.sys.Fs.read(std.path.join(root, path))).ok()
+    (try std.sys.Fs.read(join(root, path))).ok()
 }
 
 fn load_unit(root: str, older: str, job: Job) -> Unit needs { std.sys.Fs } {
@@ -80,12 +80,12 @@ fn View.skips(v: View, file: str) -> bool { if v.only is .Some(only) { !only.con
 struct Folder { path: str, manifest: str, has_config: bool, has_modules: bool }
 
 fn look(root: str, older: str, path: str) -> Folder needs { std.sys.Fs } {
-    let full = std.path.join(root, path)
+    let full = join(root, path)
     Folder {
         path: path.clone(),
         manifest: manifest_prefix(full),
-        has_config: config_names().any { name => (std.sys.Fs.exists(std.path.join(full, name)) ?? false) || (older.len() != 0 && (std.sys.Fs.exists(std.path.join(older, std.path.join(path, name))) ?? false)) },
-        has_modules: std.sys.Fs.exists(std.path.join(full, "node_modules")) ?? false,
+        has_config: config_names().any { name => (std.sys.Fs.exists(join(full, name)) ?? false) || (older.len() != 0 && (std.sys.Fs.exists(join(older, join(path, name))) ?? false)) },
+        has_modules: std.sys.Fs.exists(join(full, "node_modules")) ?? false,
     }
 }
 
@@ -152,12 +152,12 @@ pub fn Program.open(root: str, files: Vec<str>, libs: str, seen_as: View) -> Pro
         let config = if f.path.len() == 0 { 0 } else { nearest.get_cloned(parent) ?? 0 }
         if f.has_config { config = configs.len().to_u32(); configs.push(Config.load(root, seen_as.older, f.path)) }
         nearest.insert(f.path.clone(), config)
-        if f.has_modules { module_roots.push(std.path.join(root, f.path)) }
+        if f.has_modules { module_roots.push(join(root, f.path)) }
     }
     module_roots.reverse()
     let above = folder_of(root)
     while above.len() > 1 {
-        if std.sys.Fs.exists(std.path.join(above, "node_modules")) ?? false { module_roots.push(above.clone()) }
+        if std.sys.Fs.exists(join(above, "node_modules")) ?? false { module_roots.push(above.clone()) }
         above = folder_of(above)
     }
     let jobs: Vec<Job> = Vec.with_capacity(files.len())

@@ -17,7 +17,7 @@ fn place(l: project.Lines, src: [u8], lo: u32, hi: u32, mut out: std.bytes.Bytes
 /// `D range body name`, `K` for keys whose meaning depends on types, and `R range name…` for names the file explains itself.
 fn dump_file(root: str, path: str, prefix: str) -> std.bytes.Bytes needs { std.sys.Fs } {
     let out = std.bytes.Bytes.new()
-    let src: Vec<u8> = std.sys.Fs.read(std.path.join(root, path)) ?? []
+    let src: Vec<u8> = std.sys.Fs.read(project.join(root, path)) ?? []
     let language = ts.Language.of(path)
     let tree = ts.parse(src, language, [])
     let b = ts.bind(src, tree, prefix, false, !language.types)

@@ -69,7 +69,7 @@ pub fn gather(p: project.Program, files: FileNames, told: infer.Told) -> Doc nee
     spots.sort_unstable()
     spots.dedup()
     let doc = Doc { unit: id, lines: project.Lines.of(u.src), spots: move spots, chunks: [], bodies: [], used: [], functions: [], imports: imports(p, id), face: ts.face(u.source(), u.tree.root, b, ts.Language.of(u.path).types) }
-    if !u.path.ends_with(".json") { for i in named_files(p, files, id) { doc.imports.push(move i) } }
+    if !u.path.ends_with(".json") { for i in move named_files(p, files, id) { doc.imports.push(move i) } }
     let own = p.own_exports(id)
     doc.divide(u)
     if !u.path.ends_with(".json") { doc.functions = functions(u, doc.lines) }

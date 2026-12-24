@@ -8,7 +8,7 @@ pub fn Prefixes.new(root: str) -> Prefixes { Prefixes { root: root.clone(), know
 /// What the name of every declaration under `path` starts with. `path` is relative to the root.
 pub fn Prefixes.of(mut p: Prefixes, path: str) -> str needs { std.sys.Fs } {
     if p.known.get_view_str(path) is .Some(found) { return found.to_owned() }
-    let named = manifest_prefix(std.path.join(p.root, path))
+    let named = manifest_prefix(join(p.root, path))
     if named.len() == 0 {
         if path.len() == 0 { named = "scip-typescript npm . . " }
         else {
@@ -50,7 +50,7 @@ pub fn rfind_slash(path: str) -> Option<u64> {
 
 /// Empty without a manifest that has a name. One that only says `{ "type": "module" }` belongs to the package around it.
 priv fn manifest_prefix(folder: str) -> str needs { std.sys.Fs } {
-    let data: Vec<u8> = std.sys.Fs.read(std.path.join(folder, "package.json")) ?? []
+    let data: Vec<u8> = std.sys.Fs.read(join(folder, "package.json")) ?? []
     if data.len() == 0 { return "" }
     let c = std.json.Cursor.new(data)
     let name = (c.opt_str("name") ?? .None) ?? ""

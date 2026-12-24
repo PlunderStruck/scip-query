@@ -175,6 +175,7 @@ export class IndexEditor {
           Number(typesOnly),
           target === null ? LEADS_TO_PACKAGE : LEADS_TO_FILE,
           specifier,
+          null,
         );
     const mentioned = this.db.prepare('SELECT 1 FROM mentions WHERE symbol_id = ? LIMIT 1').pluck();
     const defined = this.db.prepare('SELECT 1 FROM mentions WHERE symbol_id = ? AND role & 1 LIMIT 1').pluck();
@@ -255,7 +256,7 @@ const symbolColumns = (name: string | null, declared: DeclaredSymbol | null | un
 
 const FUNCTION_COLUMNS =
   'name, start_line, start_char, end_line, end_char, traits, cyclomatic, cognitive, tokens, whole_hash, body_hash, shape_hash, points, sketch';
-const IMPORT_COLUMNS = 'line, form, types_only, leads, specifier';
+const IMPORT_COLUMNS = 'line, form, types_only, leads, specifier, probed';
 const places = (columns: string): string => columns.replaceAll(/\w+/g, '?');
 
 type Statements = ReturnType<typeof prepareStatements>;

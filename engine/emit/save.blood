@@ -76,6 +76,7 @@ const IMPORTS_TABLE: str = "CREATE TABLE imports (
   leads INTEGER NOT NULL,
   target_id INTEGER,
   specifier TEXT NOT NULL,
+  probed TEXT,
   FOREIGN KEY (document_id) REFERENCES documents(id)
 )"
 
@@ -119,6 +120,7 @@ pub fn Doc.hash(d: Doc, p: project.Program, names: Names) -> u64 {
     // An import that leads nowhere mentions nothing, but it matters where it leads.
     for i in d.imports {
         h = mix(h, i.leads.to_u64() << 8 | i.how.to_u64())
+        if i.probed.len() != 0 { h = mix(h, hash_bytes(0, std.bytes.of_str(i.probed))) }
         if i.how == NAMES_FILE && i.target != NO_UNIT { h = mix(h, hash_bytes(0, std.bytes.of_str(p.about(i.target).prefix))) }
     }
     // Small enough for a JavaScript number.
@@ -211,10 +213,14 @@ pub fn save(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, 
     schema.push(("table", "functions", "functions", functions_root, FUNCTIONS.clone()))
     let functions_by_document: Vec<u64> = []
     let imports_by_document: Vec<u64> = []
+    let probed: Vec<u64> = []
     let modules: Vec<u64> = []
     for i in 0..docs.len() {
         for _k in 0..docs[i].functions.len() { functions_by_document.push((i + 1) << 32 | (functions_by_document.len() + 1)) }
-        for _k in 0..docs[i].imports.len() { imports_by_document.push((i + 1) << 32 | (imports_by_document.len() + 1)) }
+        for m in docs[i].imports {
+            imports_by_document.push((i + 1) << 32 | (imports_by_document.len() + 1))
+            if m.probed.len() != 0 { probed.push((i + 1) << 32 | imports_by_document.len()) }
+        }
         modules.push(names.of(docs[i].unit, 0).to_u64() << 32 | (i + 1))
     }
     schema.push(("index", "idx_functions_document", "functions", pair_index(functions_by_document, mut w, disk), "CREATE INDEX idx_functions_document ON functions(document_id)"))
@@ -222,6 +228,7 @@ pub fn save(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, 
     schema.push(("table", "imports", "imports", imports_root, IMPORTS_TABLE.clone()))
     schema.push(("index", "idx_imports_document", "imports", pair_index(imports_by_document, mut w, disk), "CREATE INDEX idx_imports_document ON imports(document_id)"))
     schema.push(("index", "idx_imports_target", "imports", pair_index(by_target, mut w, disk), "CREATE INDEX idx_imports_target ON imports(target_id) WHERE target_id IS NOT NULL"))
+    schema.push(("index", "idx_imports_probed", "imports", pair_index(probed, mut w, disk), "CREATE INDEX idx_imports_probed ON imports(document_id) WHERE probed IS NOT NULL"))
     schema.push(("index", "idx_documents_symbol", "documents", pair_index(modules, mut w, disk), "CREATE INDEX idx_documents_symbol ON documents(symbol_id)"))
     let stats_root = statistics(saved, mut w, disk)
     schema.push(("table", "sqlite_stat1", "sqlite_stat1", stats_root, "CREATE TABLE sqlite_stat1(tbl,idx,stat)"))
@@ -394,6 +401,7 @@ fn fill(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, disk
             row.int(m.leads.to_u64())
             if target == 0 { row.none() } else { row.int(target); by_target.push(target << 32 | import_) }
             row.text(u.src[m.lo.to_u64()..m.hi.to_u64()])
+            if m.probed.len() == 0 { row.none() } else { row.text(std.bytes.of_str(m.probed)) }
             row.into(mut out)
             imported.add(mut w, disk, import_, out)
             import_ += 1

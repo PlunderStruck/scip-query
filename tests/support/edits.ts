@@ -29,6 +29,8 @@ const KINDS = [
   'undo',
   'speak to everyone',
   'import data',
+  'import a picture',
+  'bring or take what is imported',
   'import a package',
   'load late',
   'configure',
@@ -51,6 +53,13 @@ const CONFIGS = [
   { lib: ['es2020'] },
   { moduleResolution: 'node10' },
 ];
+
+/** Files the index lists only once something imports them. The last is one git ignores. */
+const PICTURES = [
+  ['.svg', '<svg />\n'],
+  ['.css', '.a {}\n'],
+  ['.gen.ts', 'export default 1;\n'],
+] as const;
 
 const oneOf = <T>(from: readonly T[], at: number): T | undefined => from[at % Math.max(from.length, 1)];
 
@@ -145,6 +154,27 @@ export function edited(
         ...withText(`import data${wording} from '${from}';\nvoid data${wording}.size;\n${text}`),
         ...(other % 3 ? { [data]: `{ "size": ${other % 7}, "deep": { "id": 1 } }\n` } : {}),
       };
+    }
+    case 'import a picture': {
+      const [ending, content] = oneOf(PICTURES, way)!;
+      const picture = `src/picture${wording}${ending}`;
+      const from = posix.relative(posix.dirname(path), picture).replace(/^(?!\.)/, './');
+      return {
+        ...withText(
+          `import picture${wording} from '${from}${other % 5 ? '' : '?raw'}';\nvoid picture${wording};\n${text}`,
+        ),
+        ...(other % 3 ? { [picture]: content } : {}),
+      };
+    }
+    case 'bring or take what is imported': {
+      const imported = Object.values(files).flatMap((source) =>
+        [...source.matchAll(/'[./]*\/((?:data|picture)\d\.[\w.]+)/g)].map(([, name]) => `src/${name}`),
+      );
+      const target = oneOf(imported, other);
+      if (target === undefined) return files;
+      return target in files
+        ? without(target)
+        : { ...files, [target]: target.endsWith('.json') ? '{ "size": 1 }\n' : oneOf(PICTURES, way)![1] };
     }
     case 'import a package':
       return withText(

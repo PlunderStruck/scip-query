@@ -11,6 +11,8 @@ pub struct Import {
     leads: u32
     /// The file it leads to, when that is one of the project's.
     target: u32
+    /// What decided that it leads nowhere or to an asset: what the disk had there.
+    probed: str
 }
 
 const STATIC_IMPORT: u32 = 0
@@ -57,12 +59,17 @@ pub fn imports(p: project.Program, id: u32) -> Vec<Import> needs { std.sys.Fs } 
         let text = std.text.from_utf8_lossy(ts.unquoted(raw))
         let leads = NOWHERE
         let target = NO_UNIT
-        if m.found() {
-            if p.about(m.unit).library { leads = TO_PACKAGE }
-            else if m.table != 0 { leads = if p.is_own(u, text) { TO_ASSET } else { TO_PACKAGE } }
-            else { leads = TO_FILE; target = m.unit }
-        } else { leads = if !p.is_own(u, text) { TO_PACKAGE } else if p.exists(u, text) { TO_ASSET } else { NOWHERE } }
-        out.push(Import { lo: nodes[i].lo + 1, hi: nodes[i].lo + 1 + ts.unquoted(raw).len().to_u32(), how, types, leads, target })
+        let probed = ""
+        if m.found() && p.about(m.unit).library { leads = TO_PACKAGE }
+        else if m.found() && m.table == 0 { leads = TO_FILE; target = m.unit }
+        else if !p.is_own(u, text) { leads = TO_PACKAGE }
+        else if p.declares(b.specifiers[slot].hash) { leads = TO_ASSET }
+        else {
+            let probe = p.look_for(u, text)
+            if probe.there { leads = TO_ASSET }
+            probed = probe.paths
+        }
+        out.push(Import { lo: nodes[i].lo + 1, hi: nodes[i].lo + 1 + ts.unquoted(raw).len().to_u32(), how, types, leads, target, probed: move probed })
     }
     out
 }

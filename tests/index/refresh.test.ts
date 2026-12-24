@@ -12,6 +12,7 @@ import { typedPrograms } from '../support/typed-program.js';
  * the project, and a package that speaks to all of them once somebody imports it.
  */
 const BYSTANDERS: Files = {
+  '.gitignore': '*.gen.ts\n',
   ...Object.fromEntries(
     Array.from({ length: 16 }, (_, at) => [
       `src/far/away${at}.ts`,
@@ -34,6 +35,7 @@ test('refreshing after any edits gives the index a new one would be', async () =
   await fc.assert(
     fc.asyncProperty(typedPrograms, programs, typedPrograms, rounds, async (typed, plain, spare, plan) => {
       const project = new TestProject({ ...within('typed', typed.files), ...plain.files, ...BYSTANDERS });
+      project.git('init', '-q');
       const sources = { original: project.files(), spare: within('typed', spare.files) };
       const fresh = join(project.root, '../fresh/index.db');
       const history: Edit[][] = [];

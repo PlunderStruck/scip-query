@@ -1,0 +1,31 @@
+namespace project
+
+/// Paths have `/` between their steps on every system. A path from an import, from the list of files
+/// and from the disk are then the same text when they mean the same file.
+pub fn is_absolute(path: str) -> bool { path.starts_with("/") || (path.len() > 2 && path.byte(1) == ':' && path.byte(2) == '/') }
+
+/// `path` seen from `base`.
+pub fn join(base: str, path: str) -> str { if is_absolute(path) { path.clone() } else { std.path.join_in(.Posix, base, path) } }
+
+/// Without `.` and `..`.
+pub fn normalize(path: str) -> str {
+    let plain = std.path.normalize_in(.Posix, path)
+    // `//server/share` on Windows.
+    if path.starts_with("//") && std.os.windows() { "/$plain" } else { plain }
+}
+
+/// The path as the disk has it, absolute and with links followed.
+pub fn real(path: str) -> str needs { std.sys.Fs } { slashed(std.sys.Fs.resolve(path) ?? path.clone()) }
+
+/// A path from outside the engine.
+pub fn slashed(path: str) -> str {
+    if !std.os.windows() { return path.clone() }
+    let out = path.replace("\\", "/")
+    if out.starts_with("//?/UNC/") { return "//${out[8..]}" }
+    if out.starts_with("//?/") { out[4..].clone() } else { out }
+}
+
+test "a drive's root is one" {
+    assert is_absolute("/a") && is_absolute("C:/a") && !is_absolute("a:b/c") && !is_absolute("./a") && !is_absolute("")
+    assert join("C:/a", "../b") == "C:/a/../b" && normalize("C:/a/../b") == "C:/b" && join("C:/a", "D:/b") == "D:/b" && join("", "a") == "a"
+}

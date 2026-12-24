@@ -1,5 +1,5 @@
 import { existsSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { SUPPORTED_LANGUAGES } from '../domain/config-types.js';
 import { indexInputMatcher } from '../domain/project-input.js';
 import type { SupportedLanguage } from '../domain/types.js';
@@ -22,6 +22,13 @@ import { scanSources, type SourceScan } from './source-scan.js';
 export interface PublishedIndex {
   record: IndexRecord;
   files: Map<string, IndexedFile>;
+  probes: ImportProbe[];
+}
+
+/** What the disk had where an import of a document found no code: paths after `+` were there, those after `-` not. */
+interface ImportProbe {
+  document: string;
+  paths: string;
 }
 
 /** `null` when there is no index, or one this version cannot update. */
@@ -33,7 +40,13 @@ export function readPublishedIndex(path: string): PublishedIndex | null {
     db.exec('BEGIN');
     const record = readIndexRecord(db);
     if (record?.format !== INDEX_FORMAT || record.engine !== engineVersion()) return null;
-    return { record, files: readIndexedFiles(db) };
+    const probes = db
+      .prepare(
+        `SELECT DISTINCT relative_path AS document, probed AS paths FROM imports JOIN documents ON documents.id = document_id
+          WHERE probed IS NOT NULL`,
+      )
+      .all() as ImportProbe[];
+    return { record, files: readIndexedFiles(db), probes };
   } catch {
     return null;
   } finally {
@@ -77,6 +90,8 @@ export interface IndexBacklog {
   languages: SupportedLanguage[];
   /** What the engine has to look at: `files` when nothing but the text of files it indexes changed. */
   engine: 'nothing' | 'files' | 'everything';
+  /** Documents with an import of something that came or went, though no input of the index did. */
+  astray: string[];
   /** Languages whose files changed, by the indexer that covers them. */
   external: ExternalLanguage[][];
   /** The same, but left for an explicit reindex because the indexer is slow. */
@@ -88,7 +103,7 @@ export interface IndexBacklog {
 /** Compare a project with its index. */
 export async function indexBacklog(
   root: string,
-  { record, files }: PublishedIndex,
+  { record, files, probes }: PublishedIndex,
   settings: IndexSettings,
   { languageBudgetMs = Infinity, retryFailures = false } = {},
 ): Promise<IndexBacklog> {
@@ -111,22 +126,16 @@ export async function indexBacklog(
   const stale = indexerGroups(languages, root).filter(isStale);
   const isSlow = (group: readonly SupportedLanguage[]) =>
     group.some((language) => (recorded.get(language)?.durationMs ?? 0) > languageBudgetMs);
-  const documents = new Set(record.unlisted);
-  const configs = new Set(record.engineInputs.filter((path) => !documents.has(path)));
-  const isInput = indexInputMatcher(own);
-  const engine =
+  const astray = [...new Set(probes.filter((probe) => !stillHolds(root, probe)).map(({ document }) => document))];
+  const reachesAll =
     settingsChanged ||
     own.some((language) => !recorded.has(language)) ||
-    moved.some((path) => configs.has(path) || (isInput(path) && !isEngineSource(path))) ||
-    JSON.stringify(packageFolders(root, scan.files.keys())) !== JSON.stringify(record.packageFolders)
-      ? 'everything'
-      : moved.some((path) => isEngineSource(path) || documents.has(path))
-        ? 'files'
-        : 'nothing';
+    JSON.stringify(packageFolders(root, scan.files.keys())) !== JSON.stringify(record.packageFolders);
   const backlog: Omit<IndexBacklog, 'current'> = {
     scan,
     languages,
-    engine: own.length > 0 ? engine : 'nothing',
+    engine: own.length === 0 ? 'nothing' : reachesAll ? 'everything' : engineWork(record, own, moved, astray),
+    astray,
     external: stale.filter((group) => !isSlow(group)),
     postponed: stale.filter(isSlow),
     dropped: known.filter((language) => !languages.includes(language)),
@@ -137,6 +146,22 @@ export async function indexBacklog(
       backlog.engine === 'nothing' && !backlog.external.length && !backlog.dropped.length && !scan.touched.length,
   };
 }
+
+function engineWork(
+  { unlisted, engineInputs }: IndexRecord,
+  languages: readonly SupportedLanguage[],
+  moved: readonly string[],
+  astray: readonly string[],
+): IndexBacklog['engine'] {
+  const documents = new Set(unlisted);
+  const configs = new Set(engineInputs.filter((path) => !documents.has(path)));
+  const isInput = indexInputMatcher(languages);
+  if (moved.some((path) => configs.has(path) || (isInput(path) && !isEngineSource(path)))) return 'everything';
+  return astray.length > 0 || moved.some((path) => isEngineSource(path) || documents.has(path)) ? 'files' : 'nothing';
+}
+
+const stillHolds = (root: string, { paths }: ImportProbe): boolean =>
+  paths.split('\n').every((line) => !line || existsSync(resolve(root, line.slice(1))) === line.startsWith('+'));
 
 /** `paths` are the project's files, or at least every one an index could be about. */
 export function resolveLanguages(root: string, settings: IndexSettings, paths: Iterable<string>): SupportedLanguage[] {

@@ -1,7 +1,8 @@
+import { dirname } from 'node:path';
 import { expect, test } from 'vitest';
 import { cycles, type CycleStep } from '../../src/queries/graph/cycles.js';
 import { deps, rdeps, type DepResult } from '../../src/queries/navigation/deps.js';
-import { system } from '../../src/queries/navigation/system.js';
+import { system, type SystemMap } from '../../src/queries/navigation/system.js';
 import { checkPrograms } from '../support/check-programs.js';
 import type { Program } from '../support/program.js';
 
@@ -106,36 +107,46 @@ test('cycles finds every circle, tells which ones matter while loading, and show
 });
 
 test('system puts every file in one part and counts the imports between parts', async () => {
-  await checkPrograms((program) => {
-    const { files, parts } = system(program.db);
-    const all = Object.keys(program.files);
-    expect(files).toBe(all.length);
-    const partOf = new Map<string, string>();
-    for (const { name, files: count } of parts) {
-      const inside = all.filter(
-        (file) =>
-          file === name ||
-          file.startsWith(`${name}/`) ||
-          (name.endsWith('/*') && file.slice(0, file.lastIndexOf('/')) === name.slice(0, -2)),
-      );
-      expect(inside).toHaveLength(count);
-      for (const file of inside) {
-        expect(partOf.has(file)).toBe(false);
-        partOf.set(file, name);
+  await checkPrograms(({ db, project, files: written, imports }) => {
+    const all = Object.keys(written);
+    const check = (map: SystemMap, holds: (part: string, file: string) => boolean): void => {
+      expect(map.files).toBe(all.length);
+      const partOf = new Map<string, string>();
+      for (const { name, files: count } of map.parts) {
+        const inside = all.filter((file) => holds(name, file));
+        expect(inside).toHaveLength(count);
+        for (const file of inside) {
+          expect(partOf.has(file)).toBe(false);
+          partOf.set(file, name);
+        }
       }
-    }
-    expect(partOf.size).toBe(all.length);
+      expect(partOf.size).toBe(all.length);
 
-    const pairs = new Set(program.imports.map(({ file, target }) => `${file} ${target}`));
-    const between = new Map<string, number>();
-    for (const pair of pairs) {
-      const [from, to] = pair.split(' ').map((file) => partOf.get(file)!) as [string, string];
-      if (from !== to) between.set(`${from} ${to}`, (between.get(`${from} ${to}`) ?? 0) + 1);
+      const pairs = new Set(imports.map(({ file, target }) => `${file} ${target}`));
+      const between = new Map<string, number>();
+      for (const pair of pairs) {
+        const [from, to] = pair.split(' ').map((file) => partOf.get(file)!) as [string, string];
+        if (from !== to) between.set(`${from} ${to}`, (between.get(`${from} ${to}`) ?? 0) + 1);
+      }
+      const expected = [...between].map(([link, count]) => `${link} ${count}`).sort();
+      const uses = map.parts.flatMap(({ name, dependsOn }) => dependsOn.map((to) => `${name} ${to.name} ${to.files}`));
+      const users = map.parts.flatMap(({ name, usedBy }) => usedBy.map((from) => `${from.name} ${name} ${from.files}`));
+      expect(uses.sort()).toEqual(expected);
+      expect(users.sort()).toEqual(expected);
+    };
+    const inFolder = (name: string, file: string): boolean =>
+      file === name || file.startsWith(`${name}/`) || (name.endsWith('/*') && dirname(file) === name.slice(0, -2));
+    check(system(db), inFolder);
+
+    // A declared boundary is one part, and everything else is still divided by folder.
+    const [first] = all;
+    const paths = [first!];
+    const declared = project.open({ architecture: { boundaries: [{ name: 'declared', paths }] } });
+    try {
+      const outside = (name: string, file: string): boolean => file !== first && inFolder(name, file);
+      check(system(declared), (name, file) => (name === 'declared' ? file === first : outside(name, file)));
+    } finally {
+      declared.close();
     }
-    const expected = [...between].map(([link, count]) => `${link} ${count}`).sort();
-    const uses = parts.flatMap(({ name, dependsOn }) => dependsOn.map((to) => `${name} ${to.name} ${to.files}`));
-    const users = parts.flatMap(({ name, usedBy }) => usedBy.map((from) => `${from.name} ${name} ${from.files}`));
-    expect(uses.sort()).toEqual(expected);
-    expect(users.sort()).toEqual(expected);
   });
 });

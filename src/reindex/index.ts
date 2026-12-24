@@ -350,7 +350,7 @@ class IndexRun {
   /** Index again what changed, or everything when changes to files reach further than their own rows. */
   private async refreshEngine(
     { record }: PublishedIndex,
-    { engine, languages, scan }: IndexBacklog,
+    { engine, languages, scan, astray }: IndexBacklog,
     paths: readonly string[],
     database: string,
   ): Promise<EngineOutcome & { part: boolean }> {
@@ -360,10 +360,11 @@ class IndexRun {
     try {
       const redo =
         engine === 'files'
-          ? await documentsToRedo(index, record, scan, (files) => readFaces({ root, scratch, signal }, files))
+          ? await documentsToRedo(index, record, scan, astray, (files) => readFaces({ root, scratch, signal }, files))
           : null;
       if (redo) {
-        const outcome = await this.runEngine(languages, [...paths, ...record.unlisted], database, {
+        const unlisted = record.unlisted.filter((path) => scan.files.has(path));
+        const outcome = await this.runEngine(languages, [...paths, ...unlisted], database, {
           known: engineDocuments(index, redo),
           part: { files: redo, speakers: record.speakers },
         });

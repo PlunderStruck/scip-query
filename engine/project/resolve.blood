@@ -126,9 +126,9 @@ fn Program.answer(p: Program, q: Question, lib: str) -> str needs { std.sys.Fs }
         .Lib => {
             if lib.len() == 0 { return "" }
             let name = std.text.ascii_lower_str(q.text)
-            let file = std.path.join(lib, if name.len() == 0 { "lib.d.ts" } else { "lib.$name.d.ts" })
+            let file = join(lib, if name.len() == 0 { "lib.d.ts" } else { "lib.$name.d.ts" })
             if is_file(file) { return p.settled(file) }
-            let plain = std.path.join(lib, "lib.${name.replace(".full", "")}.d.ts")
+            let plain = join(lib, "lib.${name.replace(".full", "")}.d.ts")
             if is_file(plain) { p.settled(plain) } else { "" }
         }
     }
@@ -149,10 +149,10 @@ fn Program.near_links(p: Program, id: u32) -> Near needs { std.sys.Fs } {
         near.links.push(MISSING)
         if p.declared_modules.get_cloned(spec.hash) is .Some(m) { near.links[i] = m; continue }
         if is_relative(text) {
-            let base = std.path.normalize(if text.starts_with("/") { text.clone() } else { std.path.join(folder, text) })
-            if text.ends_with("/") || text.ends_with(".") { base = std.path.join(base, "index") }
+            let base = normalize(join(folder, text))
+            if text.ends_with("/") || text.ends_with(".") { base = join(base, "index") }
             if p.probe(c, base) is .Some(unit) { near.links[i] = Module { unit, table: 0 }; continue }
-            let file = p.on_disk(c, std.path.join(p.root, base))
+            let file = p.on_disk(c, join(p.root, base))
             if file.len() != 0 { near.elsewhere.push(Wanted { unit: id, slot: i.to_u32(), text: file, how: .File }) }
             else if p.wild(text) is .Some(m) { near.links[i] = m }
             continue
@@ -163,7 +163,7 @@ fn Program.near_links(p: Program, id: u32) -> Near needs { std.sys.Fs } {
                 for target in m.targets {
                     let base = within(p.root, target.replace("*", star))
                     if p.probe(c, base) is .Some(unit) { near.links[i] = Module { unit, table: 0 }; mapped = true; break }
-                    let file = p.on_disk(c, std.path.join(p.root, base))
+                    let file = p.on_disk(c, join(p.root, base))
                     if file.len() != 0 { near.elsewhere.push(Wanted { unit: id, slot: i.to_u32(), text: file, how: .File }); mapped = true; break }
                 }
                 if mapped { break }
@@ -175,7 +175,7 @@ fn Program.near_links(p: Program, id: u32) -> Near needs { std.sys.Fs } {
     }
     for r in references(u.src) {
         if r.0 is .File {
-            let file = std.path.normalize(std.path.join(p.root, std.path.join(folder, r.1)))
+            let file = normalize(join(p.root, join(folder, r.1)))
             if is_file(file) { near.elsewhere.push(Wanted { unit: id, slot: NO_SLOT, text: p.settled(file), how: .File }) }
         } else { near.elsewhere.push(Wanted { unit: id, slot: NO_SLOT, text: r.1.clone(), how: r.0 }) }
     }
@@ -184,7 +184,7 @@ fn Program.near_links(p: Program, id: u32) -> Near needs { std.sys.Fs } {
 
 /// The loaded file at `path`, given from the root, with or without its ending.
 pub fn Program.file_at(p: Program, u: Unit, path: str) -> Option<u32> {
-    let id = p.probe(p.configs[u.config.to_u64()], std.path.normalize(path)) ?? return .None
+    let id = p.probe(p.configs[u.config.to_u64()], normalize(path)) ?? return .None
     if p.about(id).library { .None } else { .Some(id) }
 }
 
@@ -195,15 +195,50 @@ pub fn Program.is_own(p: Program, u: Unit, text: str) -> bool {
     false
 }
 
-/// Whether there is something on disk where an import of a project file points.
-pub fn Program.exists(p: Program, u: Unit, text: str) -> bool needs { std.sys.Fs } {
-    if is_relative(text) { return std.sys.Fs.exists(std.path.join(p.root, std.path.join(folder_of(u.path), text))) ?? false }
-    for m in p.configs[u.config.to_u64()].mappings {
-        if m.captured(text) is .Some(star) {
-            for target in m.targets { if std.sys.Fs.exists(std.path.join(p.root, target.replace("*", star))) ?? false { return true } }
+/// Whether a `declare module` names it in full.
+pub fn Program.declares(p: Program, specifier: u64) -> bool { p.declared_modules.contains(specifier) }
+
+/// What the disk has where an import of a project file points.
+pub struct Probe {
+    there: bool
+    /// Each path that decided it, a line each, after `+` when it is there and `-` when it is not.
+    paths: str
+}
+
+pub fn Program.look_for(p: Program, u: Unit, text: str) -> Probe needs { std.sys.Fs } {
+    let whole = p.look_at(u, text)
+    // `./text.md?raw`: the rest is for whoever loads it.
+    let cut = (try text.find("?")).ok() ?? text.len()
+    if whole.there || cut == text.len() { whole } else { p.look_at(u, text[0..cut].clone()) }
+}
+
+fn Program.look_at(p: Program, u: Unit, text: str) -> Probe needs { std.sys.Fs } {
+    let places: Vec<str> = []
+    if is_relative(text) { places.push(normalize(join(folder_of(u.path), text))) }
+    else {
+        for m in p.configs[u.config.to_u64()].mappings {
+            if m.captured(text) is .Some(star) { for target in m.targets { places.push(normalize(target.replace("*", star))) } }
         }
     }
-    false
+    let out = Probe { there: false, paths: "" }
+    for base in places {
+        let paths: Vec<str> = [base.clone()]
+        let full = join(p.root, base)
+        if !is_file(full) {
+            for file in sources_of(base) { paths.push(file.clone()) }
+            for ending in ENDINGS { paths.push("$base$ending") }
+            if std.sys.Fs.exists(full) ?? false {
+                paths.push(join(base, "package.json"))
+                for ending in ENDINGS { paths.push(join(base, "index$ending")) }
+            }
+        }
+        for i in 0..paths.len() {
+            let there = std.sys.Fs.exists(join(p.root, paths[i])) ?? false
+            if there && i == 0 { out.there = true }
+            out.paths = "${out.paths}${if there { "+" } else { "-" }}${paths[i]}\n"
+        }
+    }
+    out
 }
 
 fn is_relative(text: str) -> bool { text.starts_with("./") || text.starts_with("../") || text == "." || text == ".." || text.starts_with("/") }
@@ -263,7 +298,7 @@ fn Program.on_disk(p: Program, c: Config, base: str) -> str needs { std.sys.Fs }
     for file in sources_of(base) { if is_file(file) { return p.settled(file) } }
     if (is_source(base) || base.ends_with(".json")) && is_file(base) { return p.settled(base) }
     for ending in ENDINGS { if is_file("$base$ending") { return p.settled("$base$ending") } }
-    if is_file(std.path.join(base, "package.json")) {
+    if is_file(join(base, "package.json")) {
         let file = p.main_file(c, base)
         if file.len() != 0 { return file }
     }
@@ -272,12 +307,12 @@ fn Program.on_disk(p: Program, c: Config, base: str) -> str needs { std.sys.Fs }
 }
 
 /// The path with links followed, relative when it is the project's own.
-fn Program.settled(p: Program, path: str) -> str needs { std.sys.Fs } { within(p.root, std.sys.Fs.resolve(path) ?? path.clone()) }
+fn Program.settled(p: Program, path: str) -> str needs { std.sys.Fs } { within(p.root, real(path)) }
 
 /// Folder whose `node_modules` the unit's imports are searched from.
 fn Program.modules_near(p: Program, u: Unit) -> str {
     if u.library { return folder_of(u.path) }
-    let full = std.path.join(p.root, u.path)
+    let full = join(p.root, u.path)
     for folder in p.module_roots {
         if full.len() > folder.len() && full.starts_with(folder) && full.byte(folder.len()) == '/' { return folder.clone() }
     }
@@ -301,13 +336,13 @@ fn Program.package_file(p: Program, folder: str, text: str, config: u32) -> str 
     let at = folder.clone()
     loop {
         if !at.ends_with("/node_modules") {
-            let base = std.path.join(at, std.path.join("node_modules", name))
-            if is_file(std.path.join(base, "package.json")) {
+            let base = join(at, join("node_modules", name))
+            if is_file(join(base, "package.json")) {
                 let found = p.in_package(c, base, rest)
                 if found.len() != 0 && !is_script(found) { return found }
             }
-            let types = std.path.join(at, std.path.join("node_modules", typed))
-            if is_file(std.path.join(types, "package.json")) {
+            let types = join(at, join("node_modules", typed))
+            if is_file(join(types, "package.json")) {
                 let found = p.in_package(c, types, rest)
                 if found.len() != 0 { return found }
             }
@@ -319,29 +354,29 @@ fn Program.package_file(p: Program, folder: str, text: str, config: u32) -> str 
 }
 
 fn Program.in_package(p: Program, c: Config, base: str, rest: str) -> str needs { std.sys.Fs } {
-    let data: Vec<u8> = std.sys.Fs.read(std.path.join(base, "package.json")) ?? []
+    let data: Vec<u8> = std.sys.Fs.read(join(base, "package.json")) ?? []
     let top = std.json.Cursor.new(data)
     if (top.get_field("exports") ?? .None) is .Some(exports) {
         let target = exported_file(exports, if rest.len() == 0 { "." } else { "./$rest" }, c)
         if target.len() != 0 {
-            let path = std.path.normalize(std.path.join(base, target))
+            let path = normalize(join(base, target))
             for file in sources_of(path) { if is_file(file) { return p.settled(file) } }
             if is_file(path) { return p.settled(path) }
         }
         return ""
     }
     if rest.len() == 0 { return p.main_file(c, base) }
-    p.on_disk(c, std.path.join(base, rest))
+    p.on_disk(c, join(base, rest))
 }
 
 /// What a package's `types` or `main` names.
 fn Program.main_file(p: Program, c: Config, base: str) -> str needs { std.sys.Fs } {
-    let data: Vec<u8> = std.sys.Fs.read(std.path.join(base, "package.json")) ?? []
+    let data: Vec<u8> = std.sys.Fs.read(join(base, "package.json")) ?? []
     let top = std.json.Cursor.new(data)
     let keys: Vec<str> = ["types", "typings", "main"]
     for key in keys {
         if (top.opt_str(key) ?? .None) is .Some(named) {
-            let path = std.path.normalize(std.path.join(base, named))
+            let path = normalize(join(base, named))
             if is_source(path) && is_file(path) && !is_script(path) { return p.settled(path) }
             for file in sources_of(path) { if is_file(file) { return p.settled(file) } }
             for ending in ENDINGS { if is_file("$path$ending") { return p.settled("$path$ending") } }
@@ -402,7 +437,7 @@ fn chosen(value: std.json.Cursor, c: Config, star: str) -> str {
 }
 
 fn load_library(root: str, job: Job) -> Unit needs { std.sys.Fs } {
-    let path = std.path.join(root, job.path)
+    let path = join(root, job.path)
     let library = path.contains("/node_modules/")
     let prefixes = Prefixes.new("")
     let prefix = if job.unread && library { "" } else { prefixes.of(path) }

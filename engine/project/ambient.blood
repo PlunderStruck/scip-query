@@ -65,13 +65,13 @@ fn Program.ambient(p: Program) -> Vec<Question> needs { std.sys.Fs } {
     }
     for id in used {
         let c = p.configs[id.to_u64()]
-        let folder = std.path.join(p.root, c.folder)
+        let folder = join(p.root, c.folder)
         if c.libs.len() == 0 { out.push(Question { folder: "", text: whole_lib(c.target), config: id, how: .Lib }) }
         for lib in c.libs { out.push(Question { folder: "", text: lib.clone(), config: id, how: .Lib }) }
         if c.every_type {
             for root in p.module_roots {
                 if !(folder == root || (folder.len() > root.len() && folder.starts_with(root) && folder.byte(root.len()) == '/')) { continue }
-                let types = std.path.join(root, "node_modules/@types")
+                let types = join(root, "node_modules/@types")
                 for entry in std.sys.Fs.list(types) ?? [] {
                     if entry.name.starts_with(".") { continue }
                     out.push(Question { folder: root.clone(), text: entry.name.clone(), config: id, how: .Types })
@@ -96,8 +96,8 @@ fn whole_lib(target: str) -> str {
 /// Folder of the compiler's library files.
 fn Program.lib_folder(p: Program) -> str needs { std.sys.Fs } {
     for root in p.module_roots {
-        let base = std.path.join(root, "node_modules/typescript/lib")
-        if is_file(std.path.join(base, "lib.es5.d.ts")) { return base }
+        let base = join(root, "node_modules/typescript/lib")
+        if is_file(join(base, "lib.es5.d.ts")) { return base }
     }
     p.fallback_libs.clone()
 }

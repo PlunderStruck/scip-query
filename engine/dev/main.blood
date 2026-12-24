@@ -12,7 +12,7 @@ struct Digest { path: str, bytes: u64, nodes: u64, sum: u32, errors: u32 }
 
 @overflow(wrap)
 fn digest(root: str, path: str) -> Digest needs { std.sys.Fs } {
-    let data: Vec<u8> = std.sys.Fs.read(std.path.join(root, path)) ?? []
+    let data: Vec<u8> = std.sys.Fs.read(project.join(root, path)) ?? []
     let tree = ts.parse(data, ts.Language.of(path), [])
     let sum: u32 = 0
     let count: u64 = 0
@@ -137,7 +137,7 @@ pub fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.t
 }
 
 fn timed(root: str, path: str) -> u64 needs { std.sys.Fs } {
-    let data: Vec<u8> = std.sys.Fs.read(std.path.join(root, path)) ?? []
+    let data: Vec<u8> = std.sys.Fs.read(project.join(root, path)) ?? []
     let tree = ts.parse(data, ts.Language.of(path), [])
     let b = ts.bind(data, tree, "scip-typescript npm x 1.0 a/b/", false, false)
     tree.nodes.len() + b.free.len()

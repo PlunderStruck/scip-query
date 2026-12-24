@@ -10,7 +10,7 @@ pub fn own_files(p: project.Program, listed: u64) -> Vec<u32> {
     let more: Vec<u32> = []
     for i in listed..p.units.len() {
         let u = p.units[i]
-        if !u.library && !u.path.starts_with("/") && !u.path.starts_with("..") { more.push(i.to_u32()) }
+        if !u.library && !project.is_absolute(u.path) && !u.path.starts_with("..") { more.push(i.to_u32()) }
     }
     more.sort_by { a, b => p.about(a).path.cmp(p.about(b).path) }
     out.append_copy(more)

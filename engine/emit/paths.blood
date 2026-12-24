@@ -37,10 +37,10 @@ fn named_files(p: project.Program, files: FileNames, id: u32) -> Vec<Import> {
             let text = std.text.from_utf8_lossy(u.src[from..at])
             let found = files.find(p, u, text)
             for target in found {
-                if target != id { out.push(Import { lo: from.to_u32(), hi: at.to_u32(), how: NAMES_FILE, types: false, leads: TO_FILE, target }) }
+                if target != id { out.push(Import { lo: from.to_u32(), hi: at.to_u32(), how: NAMES_FILE, types: false, leads: TO_FILE, target, probed: "" }) }
             }
             // Kept so that a file that turns up there later is known to be named here.
-            if found.len() == 0 && may_turn_up(text) { out.push(Import { lo: from.to_u32(), hi: at.to_u32(), how: NAMES_FILE, types: false, leads: NOWHERE, target: NO_UNIT }) }
+            if found.len() == 0 && may_turn_up(text) { out.push(Import { lo: from.to_u32(), hi: at.to_u32(), how: NAMES_FILE, types: false, leads: NOWHERE, target: NO_UNIT, probed: "" }) }
         }
     }
     out
@@ -77,7 +77,7 @@ fn FileNames.find(files: FileNames, p: project.Program, u: project.Unit, text: s
     if text.starts_with("//") || text.contains("node_modules") { return [] }
     let folder = project.folder_of(u.path)
     if text.starts_with("./") || text.starts_with("../") {
-        if p.file_at(u, std.path.join(folder, text)) is .Some(id) { return [id] }
+        if p.file_at(u, project.join(folder, text)) is .Some(id) { return [id] }
         if without_ending(text).len() == 0 { return [] }
     }
     let rest = text.clone()
@@ -115,7 +115,7 @@ fn FileNames.find(files: FileNames, p: project.Program, u: project.Unit, text: s
 fn from_above(p: project.Program, u: project.Unit, folder: str, text: str) -> Option<u32> {
     let at = folder.clone()
     loop {
-        if p.file_at(u, std.path.join(at, text)) is .Some(id) { return .Some(id) }
+        if p.file_at(u, project.join(at, text)) is .Some(id) { return .Some(id) }
         if at.len() == 0 { return .None }
         at = project.folder_of(at)
     }
