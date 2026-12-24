@@ -1,3 +1,4 @@
+import { escapeRegExp } from './text-pattern.js';
 import type { SupportedLanguage } from './types.js';
 
 /**
@@ -115,5 +116,3 @@ export function indexInputMatcher(languages: readonly SupportedLanguage[]): (pat
     );
   };
 }
-
-const escapeRegExp = (text: string): string => text.replace(/[.+?^${}()|[\]\\]/g, '\\$&');

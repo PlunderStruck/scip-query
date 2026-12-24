@@ -23,6 +23,7 @@ This version replaces most of the tool. It has 28 commands instead of 81, a new 
 
 - Names lead to the declaration the TypeScript compiler finds in more than 99.8% of cases in Vue and VS Code. Many callers, methods and uses that were missing or assigned to the wrong function are now right.
 - `review` no longer leaves out changed files in projects with more than 10,000 files, and no longer reports files that nobody changed.
+- Type tests (`.test-d.ts`) and benchmarks (`.bench.ts`, `__benchmarks__`) count as tests.
 - `src/file.ts:42` finds the constant declared on that line. It used to answer for the whole file.
 - `health` and `review` no longer call imports of stylesheets and other assets broken.
 - `cleanup-plan` finds everything that can go once the unused code is gone, checks it with the compiler (`--verify`) and prints a patch (`--patch`). It no longer suggests the public methods of classes, what frameworks load by name, or what the configured `entryRoots` use.
@@ -36,6 +37,13 @@ This version replaces most of the tool. It has 28 commands instead of 81, a new 
 - `co-change` says how often two files changed together, and names couplings declared as intended.
 - `architecture` follows folders and simple patterns, and does not demand a boundary for tests.
 - Python and Rust projects get better entry points, and fewer false findings in `dead`.
+
+### Output
+
+- Answers are short. They name a folder once with its files below it, put the most important rows first and tests last, and leave out what no reader needs.
+- There are no pages to turn anymore. A list that gets long ends with how much more there is, and `--full` prints it. No answer is longer than about 2,500 tokens, or 6,000 with source, however large the project is.
+- JSON always holds the whole answer. In `call-graph` and `context`, `site` names the file and line of each call.
+- `cycles` leaves out circles with tests unless you add `--include-tests`, and lists the largest first.
 
 ### Speed
 
@@ -57,7 +65,7 @@ Times of whole commands in a project with 17,000 files, before and after: `dead`
 | `check-deps`, `capabilities`                                                                                                                                                                                 | `doctor`                                                                                  |
 | `watch`, `augment-sources`, `augment-vue`, `session`                                                                                                                                                         | nothing: not needed anymore                                                               |
 
-**Options.** Gone are `--output-page-size`, `--output-cursor`, `--agent-output`, `--raw-json`, `--no-session`, `--help-all`, `reindex --reemit`, `cycles --imports-only` and `--max-depth`, `call-graph --full`, `co-change --full`, `dead --include-tests`, `--include-members`, `--only-dead` and `--only-internal`, `cleanup-plan --min-loc` and `--max-depth`, `--max-files` and `--include-references` of `review`, `health` and `system`, `system --source`, `setup --no-parsers`, `suppress --check` and `--file`, `install-skills --all`. Commands print everything that matters without them. `co-change`, `similar` and others say how much they leave out.
+**Options.** Gone are `--output-page-size`, `--output-cursor`, `--agent-output`, `--raw-json`, `--compact`, `--no-session`, `--help-all`, `reindex --reemit`, `cycles --imports-only` and `--max-depth`, `refs --limit` and `--cursor`, `context --limit` and `--detail`, `co-change --full`, `dead --include-tests`, `--include-members`, `--only-dead` and `--only-internal`, `cleanup-plan --min-loc` and `--max-depth`, `--max-files` and `--include-references` of `review`, `health` and `system`, `system --source`, `setup --no-parsers`, `suppress --check` and `--file`, `install-skills --all`. JSON is always on one line, as `--compact` made it.
 
 **JSON.** The wrapper has `schemaVersion` 2, with the fields `kind`, `schemaVersion`, `producer`, `command`, `args`, `options` and `result`. Lines count from one everywhere. Several results have a new shape. [JSON output](docs/CLI_JSON_OUTPUT.md) describes them.
 

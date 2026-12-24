@@ -1,6 +1,6 @@
 import type { ArchitectureConfig } from '../domain/config-types.js';
 import { matchesPathGlob } from '../domain/path-glob.js';
-import { classifyFile } from '../source/file-kind.js';
+import { classifyFile } from '../domain/file-kind.js';
 import type { ScipDatabase } from '../storage/db.js';
 import { pathScope } from '../storage/scip-documents.js';
 

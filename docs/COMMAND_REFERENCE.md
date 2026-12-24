@@ -12,7 +12,6 @@ Every command but `init`, `setup-agent` and `install-skills` also takes:
 | ---------------------- | ------------------------------------------------------ |
 | `--json`               | Print the whole result as JSON                         |
 | `--result-only`        | JSON without what surrounds the result                 |
-| `--compact`            | JSON on one line                                       |
 | `--json-output <path>` | Write the JSON result to a file instead of printing it |
 
 ## Find your way
@@ -21,9 +20,9 @@ Every command but `init`, `setup-agent` and `install-skills` also takes:
 
 The parts of a project or folder, and which part depends on which.
 
-| Option   | What it does                                    |
-| -------- | ----------------------------------------------- |
-| `--full` | Print every dependency instead of the 5 largest |
+| Option   | What it does                                              |
+| -------- | --------------------------------------------------------- |
+| `--full` | Print every part and dependency, not the 40 and 5 largest |
 
 ```bash
 scip-query system
@@ -34,9 +33,10 @@ scip-query system src/queries
 
 What a file declares, nested as in the file, with line ranges.
 
-| Option         | What it does                     |
-| -------------- | -------------------------------- |
-| `--signatures` | Also the start of each signature |
+| Option         | What it does                                              |
+| -------------- | --------------------------------------------------------- |
+| `--signatures` | Also the start of each signature                          |
+| `--full`       | Print every declaration, also in files with more than 200 |
 
 ```bash
 scip-query outline src/service.ts
@@ -44,11 +44,11 @@ scip-query outline src/service.ts
 
 ### `refs <symbol>`
 
-Every place that uses a symbol, and how.
+Every line that uses a symbol, and how.
 
-| Option            | What it does                   |
-| ----------------- | ------------------------------ |
-| `-n, --limit <n>` | Places to report (default all) |
+| Option   | What it does                        |
+| -------- | ----------------------------------- |
+| `--full` | Print every line, not the first 200 |
 
 ```bash
 scip-query refs parseConfig
@@ -66,6 +66,7 @@ The source of symbols, line ranges, or what files export.
 | `--bindings`                | Also constants the source uses and does not show                                |
 | `--local-calls`             | For a line range, also the functions of the same file that it calls             |
 | `--members <exported\|all>` | For a file, what it exports and needs for that, or all of it (default exported) |
+| `--full`                    | Print symbols and files whole, also beyond 400 lines                            |
 
 ```bash
 scip-query code parseRequest handleRequest
@@ -76,6 +77,10 @@ scip-query code src/api.ts src/web.ts:10-40
 
 What calls a function and what it calls, with the line of each call.
 
+| Option   | What it does                      |
+| -------- | --------------------------------- |
+| `--full` | Print every row, not the first 60 |
+
 ```bash
 scip-query call-graph parseConfig
 ```
@@ -84,6 +89,10 @@ scip-query call-graph parseConfig
 
 The files of the project that a file depends on.
 
+| Option   | What it does                       |
+| -------- | ---------------------------------- |
+| `--full` | Print every file, not the first 60 |
+
 ```bash
 scip-query deps src/api.ts
 ```
@@ -91,6 +100,10 @@ scip-query deps src/api.ts
 ### `rdeps <file>`
 
 The files of the project that depend on a file.
+
+| Option   | What it does                       |
+| -------- | ---------------------------------- |
+| `--full` | Print every file, not the first 60 |
 
 ```bash
 scip-query rdeps src/api.ts
@@ -106,8 +119,7 @@ What to know before changing a symbol, file or folder: its source, who uses it a
 | -------------------- | -------------------------------------------------- |
 | `--impact-depth <n>` | How many steps of indirect users to follow         |
 | `-s, --scope <path>` | Only indirect users in files at or below this path |
-| `-n, --limit <n>`    | Rows per section (default 20)                      |
-| `--full`             | Print every row                                    |
+| `--full`             | Print every row and all of the source              |
 
 ```bash
 scip-query context parseSymbol
@@ -119,11 +131,11 @@ scip-query context src/queries
 
 Everything that could notice a change to a symbol: its users, their users, and so on.
 
-| Option               | What it does                            |
-| -------------------- | --------------------------------------- |
-| `--max-depth <n>`    | How many steps to follow (default 5)    |
-| `--full`             | Follow every step, and print every file |
-| `-s, --scope <path>` | Only files at or below this path        |
+| Option               | What it does                                     |
+| -------------------- | ------------------------------------------------ |
+| `--max-depth <n>`    | How many steps to follow (default 5)             |
+| `--full`             | Follow every step, and print every file and name |
+| `-s, --scope <path>` | Only files at or below this path                 |
 
 ```bash
 scip-query affected parseConfig
@@ -137,6 +149,7 @@ The symbols the current changes touch, and the files that use them.
 | Option         | What it does                                           |
 | -------------- | ------------------------------------------------------ |
 | `--base <ref>` | Commit to compare the working tree with (default HEAD) |
+| `--full`       | Print every file and name, not the first 60 files      |
 
 ```bash
 scip-query diff-impact
@@ -150,7 +163,7 @@ Files that commits keep changing together although nothing in the code connects 
 | Option               | What it does                                                          |
 | -------------------- | --------------------------------------------------------------------- |
 | `--min-together <n>` | Commits that must have changed both files (default 4, for one file 2) |
-| `-n, --limit <n>`    | Pairs to report (default 30)                                          |
+| `-n, --limit <n>`    | Pairs to report (default 20)                                          |
 | `--all`              | Also pairs that a dependency already connects                         |
 
 ```bash
@@ -222,11 +235,11 @@ scip-query similar createReader openReader
 
 Files and code nothing uses, or only tests use.
 
-| Option          | What it does                                   |
-| --------------- | ---------------------------------------------- |
-| `--min-loc <n>` | Leave out what is shorter than this many lines |
-| `--exports`     | Also exports only their own file uses          |
-| `--full`        | Print every row instead of the first ones      |
+| Option          | What it does                                                                 |
+| --------------- | ---------------------------------------------------------------------------- |
+| `--min-loc <n>` | Leave out what is shorter than this many lines                               |
+| `--exports`     | Also exports only their own file uses                                        |
+| `--full`        | Print every row, not the 30 largest of each kind, and what imports the files |
 
 ```bash
 scip-query dead
@@ -241,7 +254,7 @@ What to delete: unused files and code, and everything only they needed.
 | ---------- | ------------------------------------------------------------------------------------- |
 | `--verify` | Check that nothing left behind needs what goes, with the compiler and nothing written |
 | `--patch`  | Check it, then print it as a patch for git apply                                      |
-| `--full`   | Print every row instead of the first ones                                             |
+| `--full`   | Print every row, and what used each of them                                           |
 
 ```bash
 scip-query cleanup-plan src/legacy
@@ -255,6 +268,7 @@ Files that import each other in a circle, with the shortest way around and its i
 | Option               | What it does                                                            |
 | -------------------- | ----------------------------------------------------------------------- |
 | `-s, --scope <path>` | Only circles with a file at or below this path                          |
+| `--include-tests`    | Also circles with tests, fixtures and benchmarks                        |
 | `--full`             | Also circles that do nothing while modules load, and every file of each |
 
 ```bash

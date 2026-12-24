@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { changedTogether, latestCommits, type ChangedTogether } from '../../analysis/git-history.js';
 import { isGenerated } from '../../analysis/source-roles.js';
-import { classifyFile } from '../../source/file-kind.js';
+import { classifyFile } from '../../domain/file-kind.js';
 import { projectFileExists } from '../../source/project-file-boundary.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { fileDependencies } from '../../symbols/file-dep-graph.js';
@@ -67,7 +67,7 @@ export function coChange(db: ScipDatabase, asked?: string, options: CoChangeOpti
   const isWanted = (name: string): boolean =>
     name === file ||
     (!changesWithEverything(name) && (file !== null || (!PROSE.test(name) && classifyFile(name) !== 'test')));
-  const { minTogether = file === null ? 4 : 2, limit = 30 } = options;
+  const { minTogether = file === null ? 4 : 2, limit = 20 } = options;
   const candidates = changedTogether(commits, isWanted, file ?? undefined)
     .filter(({ together }) => together >= minTogether)
     .filter(

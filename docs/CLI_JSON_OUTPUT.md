@@ -19,8 +19,16 @@ scip-query refs RetryPolicy --json
     "resolved": { "symbol": "…", "shortName": "RetryPolicy", "relativePath": "src/retry.ts", "startLine": 12 },
     "otherMatches": [],
     "totalMatches": 1,
-    "references": [{ "relativePath": "src/client.ts", "line": 40, "evidence": "compiler", "use": "reference" }],
-    "omitted": 0
+    "references": [
+      {
+        "relativePath": "src/client.ts",
+        "line": 40,
+        "evidence": "indexed-occurrence",
+        "use": "call",
+        "enclosing": "connect()"
+      }
+    ],
+    "possible": []
   }
 }
 ```
@@ -31,9 +39,8 @@ scip-query refs RetryPolicy --json
 
 | Option                 | What it does                                                                          |
 | ---------------------- | ------------------------------------------------------------------------------------- |
-| `--json`               | Print JSON                                                                            |
+| `--json`               | Print JSON, on one line                                                               |
 | `--result-only`        | Print only `result`                                                                   |
-| `--compact`            | Print it on one line                                                                  |
 | `--json-output <path>` | Write it to a file, which only you can read, and print one line that says where it is |
 
 The file appears in one step. A program that reads it at the same time sees the old one or the new one, never half of it.
@@ -49,7 +56,7 @@ scip-query refs RetryPolicy --json --result-only | jq -r '.references[] | "\(.re
 - **Lines count from one**, as in an editor. The [TypeScript API](API.md) counts from zero.
 - **Paths** are relative to the project and use `/` on every system.
 - **`symbol`** is the full name of a declaration in the SCIP format. It stays the same until somebody renames or moves the declaration. `shortName` is for people.
-- **Nothing is cut off silently.** Where a command stops at a limit, a field says how much it left out, such as `omitted` in `refs` or `coverage` in `affected`.
+- **It is the whole answer.** The text of a command stops after the most important rows unless you add `--full`, and JSON does not. Where a query itself has a limit, a field says how much it left out: `coverage` in `affected`, `omitted` in `co-change`.
 - Standard output holds the JSON and nothing else. Notes and errors go to standard error.
 
 `schemaVersion` goes up when a field of the wrapper changes its meaning or goes away. New fields can appear at any time, so ignore what you do not know.
@@ -61,21 +68,21 @@ scip-query refs RetryPolicy --json --result-only | jq -r '.references[] | "\(.re
 |  `0` | The command answered. No uses or no findings is an answer too                                                                                                                                                  |
 |  `1` | It could not: the symbol or file does not exist, the configuration is wrong. Also when a check fails: `architecture`, `doctor`, `config-validate`, `health --check`, `review --check`, `cleanup-plan --verify` |
 
-When a symbol does not exist, `result` still says so, with `"matched": null` and names that are close.
+When a symbol does not exist, `result` still says so, with `"matched": false` and `suggestions` with names that are close.
 
 ## The results
 
 | Command           | `result`                                                                                                                                                                            |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `context`         | `{ matched, context }`. `context.kind` is `symbol`, `file` or `module`                                                                                                              |
-| `refs`            | `{ matched, resolved, references, omitted, possible }`. `possible` has the lines that call a method of that name on a value of unknown type: `[{ relativePath, line }]`             |
+| `refs`            | `{ matched, resolved, references, possible }`. `possible` has the lines that call a method of that name on a value of unknown type: `[{ relativePath, line }]`                      |
 | `code`            | `{ requested, matched, ambiguous, missing, entries, literalValues }`                                                                                                                |
 | `outline`         | A tree: `[{ symbol, shortName, startLine, endLine, signature, children }]`                                                                                                          |
-| `call-graph`      | `{ matched, resolved, callGraph: { callers, callees, coverage } }`                                                                                                                  |
+| `call-graph`      | `{ matched, resolved, callGraph: { callers, callees } }`. `site` in each of them is where the call is, and `file` where the other function is declared                              |
 | `affected`        | `{ matched, resolved, affected: [{ symbol, shortName, file, depth }], coverage }`                                                                                                   |
 | `deps`, `rdeps`   | `[{ relativePath, relation }]`                                                                                                                                                      |
 | `system`          | `{ of, basis, files, parts: [{ name, files, dependsOn, usedBy }] }`                                                                                                                 |
-| `cycles`          | `[{ kind, files, steps }]`                                                                                                                                                          |
+| `cycles`          | `[{ kind, files, steps }]`, the largest first. Circles with tests only with `--include-tests`                                                                                       |
 | `co-change`       | `{ file, commits, pairs, omitted }`                                                                                                                                                 |
 | `diff-impact`     | `{ changedFiles, unindexedChangedFiles, changedSymbols, affectedConsumers, outsideSymbols, summary }`                                                                               |
 | `health`          | `{ files, functions, leftOut, findings, blocking, suppressions }`                                                                                                                   |

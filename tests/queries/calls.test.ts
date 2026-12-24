@@ -20,7 +20,9 @@ test('call-graph finds every call and nothing else', async () => {
     for (const unit of units) {
       const graph = callGraph(db, unit.selector)!;
       const others = calls.filter(({ from, to }) => from !== to);
-      const callers = graph.callers.map(({ symbol, file, line }) => `${unitOf(symbol)?.selector ?? file} at ${line}`);
+      const callers = graph.callers.map(
+        ({ symbol, file, site }) => `${unitOf(symbol)?.selector ?? file} at ${site.line}`,
+      );
       expect(callers.sort()).toEqual(
         firstLines(
           others.filter(({ to }) => to === unit),
@@ -28,8 +30,8 @@ test('call-graph finds every call and nothing else', async () => {
         ),
       );
       // `new Box().load()` also calls the constructor of the class, which is no unit.
-      const callees = graph.callees.flatMap(({ symbol, line }) =>
-        unitOf(symbol) ? [`${unitOf(symbol)!.selector} at ${line}`] : [],
+      const callees = graph.callees.flatMap(({ symbol, site }) =>
+        unitOf(symbol) ? [`${unitOf(symbol)!.selector} at ${site.line}`] : [],
       );
       expect(callees.sort()).toEqual(
         firstLines(

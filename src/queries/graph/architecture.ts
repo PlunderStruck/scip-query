@@ -1,4 +1,4 @@
-import { classifyFile } from '../../source/file-kind.js';
+import { classifyFile } from '../../domain/file-kind.js';
 import { stronglyConnectedComponents } from '../../analysis/strongly-connected-components.js';
 import type { ArchitectureConfig } from '../../domain/config-types.js';
 import { matchesPathGlob } from '../../domain/path-glob.js';

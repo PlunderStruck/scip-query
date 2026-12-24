@@ -73,6 +73,25 @@ scip-query cleanup-plan src/legacy --verify
 
 Before you delete, search for the name as text. No command sees a use that exists only as a string: a route that a framework finds by its file name, a handler in a config file, a method called through a computed name. When a whole folder is used that way, tell the tool with [`entryRoots`](CONFIGURATION.md#code-that-something-outside-uses).
 
+## Read an answer
+
+```console
+$ scip-query refs parseDate
+
+9 lines in 5 files
+  src/dates/
+    index.ts  export 3
+    range.ts  import 1; DateRange.from(): call 12, 19
+  src/ui/calendar.ts  import 4; Calendar(): call 31
+  src/dates/parse.test.ts  import 2; call 8, 15
+```
+
+- A name below a folder is a file in it, and a number is a line. Files that need no further words stand side by side: `src/ui/: calendar.ts, clock.ts`.
+- A name with a colon after it is the declaration around the lines that follow. Without one, the lines are at the top level of the file.
+- The most important rows come first, and tests last.
+- `… 40 more files (--full)` says what is left out and how to get it. A default answer is at most about 2,500 tokens long, and 6,000 when it prints source.
+- `(maybe)` marks a call of a member of an interface or a base class, where another implementation may run.
+
 ## Name a symbol
 
 | You write               | It finds                                 |
@@ -89,6 +108,6 @@ When a name fits several symbols, the answer says which one it took and lists th
 
 - A use that is listed was resolved, not guessed from its name.
 - A use can be missing when its type cannot be worked out: a value typed `any`, or some heavily generic library types. Where it matters that nothing is missed, search for the name as text too.
-- An answer that leaves out rows says how many, and which option shows them. An answer from a command that failed is no answer: the exit code is 1.
+- An answer from a command that failed is no answer: the exit code is 1.
 
 [How it works](HOW_IT_WORKS.md#how-accurate-it-is) has measurements.

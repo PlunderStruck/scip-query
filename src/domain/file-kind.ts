@@ -1,4 +1,4 @@
-import { normalizePathSeparators as normalizePath } from '../domain/path-normalization.js';
+import { normalizePathSeparators as normalizePath } from './path-normalization.js';
 
 /**
  * A file kind is a source-path role distinguished by the convention that
@@ -19,18 +19,16 @@ export function classifyFile(file: string): FileKind {
 
 const TEST_PATH_PATTERNS = [
   /(?:^|\/)(?:e2e|cypress|playwright)\//i,
-  /\.(?:test|spec)\.[a-z0-9]+$/i,
+  /\.(?:test|spec|test-d|bench)\.[a-z0-9]+$/i,
   /(?:^|\/)(?:_)?test_[^/]+$/i,
   /(?:^|\/)spec_[^/]+$/i,
   /(?:^|\/)[^/]+_test\.[a-z0-9]+$/i,
   /(?:^|\/)[^/]+_tests\.rs$/i,
   /(?:^|\/)tests\.rs$/i,
   /(?:^|\/)[^/]+_spec\.[a-z0-9]+$/i,
-  /(?:^|\/)__tests__\//i,
+  /(?:^|\/)__(?:tests|fixtures|mocks|benchmarks)__\//i,
   /(?:^|\/)test\//i,
   /(?:^|\/)tests\//i,
-  /(?:^|\/)__fixtures__\//i,
-  /(?:^|\/)__mocks__\//i,
   /(?:^|\/)test-support\//i,
   /(?:^|\/)test-utils\//i,
   /(?:^|\/)testing\//i,

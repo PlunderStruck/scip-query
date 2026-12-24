@@ -113,7 +113,7 @@ export function compareFunctions(db: ScipDatabase, first: string, second: string
   const alike =
     rows[0]!.length === 1 && rows[1]!.length === 1 ? alikeness(db, [[rows[0]![0]!, rows[1]![0]!]])[0]! : null;
   const [calls, otherCalls] = [callsOf(db, one), callsOf(db, other)];
-  const compared = (symbol: SymbolMatch, own: Set<string>, theirs: Set<string>): ComparedFunction => ({
+  const compared = (symbol: SymbolMatch, own: ReadonlySet<string>, theirs: ReadonlySet<string>): ComparedFunction => ({
     name: nameInFile(symbol.symbol),
     file: symbol.relativePath,
     startLine: symbol.startLine,

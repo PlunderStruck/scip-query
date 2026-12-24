@@ -18,6 +18,8 @@ export function matchesPathGlob(pattern: string, relativePath: string): boolean 
   return normalizedPattern === normalizedPath || normalizedPath.startsWith(`${normalizedPattern}/`);
 }
 
-function normalizePathGlobValue(path: string): string {
-  return path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
-}
+/** Most paths are written the usual way already, and this runs for every file and pattern. */
+const normalizePathGlobValue = (path: string): string =>
+  path.includes('\\') || path.startsWith('./') || path.endsWith('/')
+    ? path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
+    : path;

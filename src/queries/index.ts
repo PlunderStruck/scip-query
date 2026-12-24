@@ -31,7 +31,7 @@ export type {
   ArchitectureReciprocalPair,
   ArchitectureReport,
 } from './graph/architecture.js';
-export type { CallGraphEvidenceRow, CallGraphResult } from './navigation/call-graph.js';
+export type { CallEdge, CallGraphResult } from './navigation/call-graph.js';
 export type {
   CodeBatchEntry,
   CodeBatchResult,

@@ -1,0 +1,103 @@
+{
+  "acceptedAt": "2026-12-24T13:44:22.219Z",
+  "automaticClassification": "breaking",
+  "baselineDigest": "5aa591a0e48b1bbb0625d9cc1222330127aa7b1ad6d95bc3fe94e6e9a72f9c66",
+  "changes": [
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export CallEdge.",
+      "target": "./queries:CallEdge"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CallGraphEvidenceRow.",
+      "target": "./queries:CallGraphEvidenceRow"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "CallGraphResult changed from interface CallGraphResult { symbol: string; shortName: string; callers: CallGraphEvidenceRow[]; callees: CallGraphEvidenceRow[]; coverage: { scope: 'indexed-static-call-graph'; ... to interface CallGraphResult { symbol: string; shortName: string; file: string; startLine: number; endLine: number; callers: CallEdge[]; callees: CallEdge[]; }.",
+      "target": "./queries:CallGraphResult"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "ContextEdge changed from interface ContextEdge { symbol: string; name: string; file: string; line: number; code: string; relationship: CallGraphEvidenceRow['relationship']; } to interface ContextEdge extends CallEdge { code: string; }.",
+      "target": "./queries:ContextEdge"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "cycles changed from declare function cycles(db: ScipDatabase, { scope }?: { scope?: string; }): DependencyCycle[]; to declare function cycles(db: ScipDatabase, { scope, includeTests }?: { scope?: string; includeTests?: boolean; }): DependencyCycle[];.",
+      "target": "./queries:cycles"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export CallEdge.",
+      "target": "./queries/call-graph:CallEdge"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CallGraphEvidenceRow.",
+      "target": "./queries/call-graph:CallGraphEvidenceRow"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "CallGraphResult changed from interface CallGraphResult { symbol: string; shortName: string; callers: CallGraphEvidenceRow[]; callees: CallGraphEvidenceRow[]; coverage: { scope: 'indexed-static-call-graph'; ... to interface CallGraphResult { symbol: string; shortName: string; file: string; startLine: number; endLine: number; callers: CallEdge[]; callees: CallEdge[]; }.",
+      "target": "./queries/call-graph:CallGraphResult"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "ContextEdge changed from interface ContextEdge { symbol: string; name: string; file: string; line: number; code: string; relationship: CallGraphEvidenceRow['relationship']; } to interface ContextEdge extends CallEdge { code: string; }.",
+      "target": "./queries/context:ContextEdge"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "cycles changed from declare function cycles(db: ScipDatabase, { scope }?: { scope?: string; }): DependencyCycle[]; to declare function cycles(db: ScipDatabase, { scope, includeTests }?: { scope?: string; includeTests?: boolean; }): DependencyCycle[];.",
+      "target": "./queries/cycles:cycles"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export CallEdge.",
+      "target": "./queries/index:CallEdge"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CallGraphEvidenceRow.",
+      "target": "./queries/index:CallGraphEvidenceRow"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "CallGraphResult changed from interface CallGraphResult { symbol: string; shortName: string; callers: CallGraphEvidenceRow[]; callees: CallGraphEvidenceRow[]; coverage: { scope: 'indexed-static-call-graph'; ... to interface CallGraphResult { symbol: string; shortName: string; file: string; startLine: number; endLine: number; callers: CallEdge[]; callees: CallEdge[]; }.",
+      "target": "./queries/index:CallGraphResult"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "ContextEdge changed from interface ContextEdge { symbol: string; name: string; file: string; line: number; code: string; relationship: CallGraphEvidenceRow['relationship']; } to interface ContextEdge extends CallEdge { code: string; }.",
+      "target": "./queries/index:ContextEdge"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "cycles changed from declare function cycles(db: ScipDatabase, { scope }?: { scope?: string; }): DependencyCycle[]; to declare function cycles(db: ScipDatabase, { scope, includeTests }?: { scope?: string; includeTests?: boolean; }): DependencyCycle[];.",
+      "target": "./queries/index:cycles"
+    }
+  ],
+  "classification": "breaking",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "d87934b7a99b643772e7c13fd41d6ea54c3521470f63d814b78da683528c1a7c",
+  "reason": "Call edges name the place of each call in site and carry no evidence fields; cycles, co-change and context follow the shorter answers",
+  "schemaVersion": 1
+}

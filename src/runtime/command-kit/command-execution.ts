@@ -1,7 +1,8 @@
 import type { ScipDatabase } from '../../storage/db.js';
 import { withDb } from '../project/cli-context.js';
-import { render, type ReportSection } from './render.js';
-import type { CommandHandler } from './command-descriptor-types.js';
+import { printLines } from './render.js';
+import type { CommandDescriptor, CommandHandler } from './command-descriptor-types.js';
+import { withJsonOptions } from './command-spec-builders.js';
 import { printJson } from './json-output.js';
 
 export type CommandOptions = Record<string, unknown>;
@@ -13,22 +14,18 @@ export interface CommandContext {
 }
 
 /** A command that asks the index one question and prints the answer as text or as JSON. */
-export interface ReportCommandSpec<Result> {
-  commandName: string;
+interface QuerySpec<Result> {
   query: (ctx: CommandContext) => Result;
-  /** What to print instead when there is nothing to report. */
-  emptyMessage?: (result: Result, ctx: CommandContext) => string | undefined;
-  before?: (result: Result, ctx: CommandContext) => void;
-  render: (result: Result, ctx: CommandContext) => void;
+  /**
+   * The lines to print, or nothing when it printed something else itself. An agent pays for every word of them, so they
+   * hold what the reader does next with, say how much they leave out, and leave the rest to `--full` and `--json`.
+   */
+  text: (result: Result, ctx: CommandContext) => readonly string[] | void;
   /** The result for other programs, when it differs from what the query returns. */
   toJson?: (result: Result, ctx: CommandContext) => unknown;
   /** Runs for text and for JSON; sets the exit code. */
   after?: (result: Result, ctx: CommandContext) => void;
 }
-
-export type SectionedReportCommandSpec<Result> = Omit<ReportCommandSpec<Result>, 'render'> & {
-  sections: (result: Result, ctx: CommandContext) => readonly ReportSection[];
-};
 
 export function dbCommand(run: (ctx: CommandContext) => void): CommandHandler {
   return (...rawArgs) => {
@@ -37,25 +34,44 @@ export function dbCommand(run: (ctx: CommandContext) => void): CommandHandler {
   };
 }
 
-export function reportCommand<Result>(spec: ReportCommandSpec<Result>): CommandHandler {
-  return dbCommand((ctx) => {
-    const result = spec.query(ctx);
-    const empty = spec.emptyMessage?.(result, ctx);
-    if (ctx.opts['json']) printJson(spec.commandName, ctx.args, ctx.opts, spec.toJson?.(result, ctx) ?? result);
-    else if (empty) render.empty(empty);
-    else {
-      spec.before?.(result, ctx);
-      spec.render(result, ctx);
-    }
-    spec.after?.(result, ctx);
-  });
+export function queryCommand<Result>(
+  metadata: Omit<CommandDescriptor, 'handler'>,
+  { query, text, toJson, after }: QuerySpec<Result>,
+): CommandDescriptor {
+  return {
+    ...metadata,
+    options: withJsonOptions(metadata.options),
+    handler: dbCommand((ctx) => {
+      const result = query(ctx);
+      if (ctx.opts['json']) printJson(metadata.id, ctx.args, ctx.opts, toJson ? toJson(result, ctx) : result);
+      else {
+        const lines = text(result, ctx) ?? [];
+        const asked = ctx.opts['full'] || numberOptionValue(ctx.opts, 'limit') !== undefined;
+        printLines(asked ? lines : readable(lines));
+      }
+      after?.(result, ctx);
+    }),
+  };
 }
 
-export function sectionedReportCommand<Result>({
-  sections,
-  ...spec
-}: SectionedReportCommandSpec<Result>): CommandHandler {
-  return reportCommand({ ...spec, render: (result, ctx) => render.sectionedReport(sections(result, ctx)) });
+/**
+ * Characters printed unless somebody asks for more. The lists of a command end long before, but lines can be long.
+ * Agents see only the start of an output that is much longer than this, and nothing tells them how much is missing.
+ */
+const MOST = 24_000;
+const LONGEST_LINE = 4_000;
+
+function readable(lines: readonly string[]): readonly string[] {
+  let room = MOST;
+  const shown = lines
+    .map((line) =>
+      line.length <= LONGEST_LINE
+        ? line
+        : `${line.slice(0, LONGEST_LINE)}… ${line.length - LONGEST_LINE} more characters (--full)`,
+    )
+    .filter((line) => (room -= line.length + 1) >= 0);
+  const missing = lines.length - shown.length;
+  return missing === 0 ? shown : [...shown, `… ${missing} more lines (--full)`];
 }
 
 export function stringArg(args: readonly unknown[], index: number): string {

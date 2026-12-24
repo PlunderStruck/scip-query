@@ -2,18 +2,19 @@
 
 A property test makes up inputs and checks a rule that must hold for all of them. Nearly all tests here are of that kind: they generate whole projects, index them, and compare the answers with something that knows the truth.
 
-| Test                   | What it makes up                                                                                          | What it compares with                                     |
-| ---------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `index/typed-programs` | TypeScript programs with classes, generics, overloads, callbacks, destructuring                           | The TypeScript compiler, for every name                   |
-| `index/packages`       | Installed packages, workspaces, `exports`, `typesVersions`, module settings                               | The TypeScript compiler, and the known source files       |
-| `index/refresh`        | Sequences of edits: rename, move, delete, break, configure                                                | A new index of the same files                             |
-| `index/processes`      | Several processes that index, ask, and are killed at random moments                                       | The same index made by one process in peace               |
-| `index/broken-source`  | Damaged files, deep nesting, arbitrary bytes                                                              | The answers for the files around them                     |
-| `index/own-source`     | Nothing: it reads this repository                                                                         | The TypeScript compiler                                   |
-| `queries/*`            | Programs of which the generator knows every call, import and unused part                                  | What the generator knows                                  |
-| `queries/cleanup`      | The same, with entry roots                                                                                | The compiler: what is left must compile, and need nothing |
-| `cli/*`                | Command lines, setups of a home folder, suppressions                                                      | What the documentation promises                           |
-| `models/*`             | Every order of steps in the locking protocol, with [TLA+](https://lamport.azurewebsites.net/tla/tla.html) | That no reader ever sees half an index                    |
+| Test                   | What it makes up                                                                                          | What it compares with                                                           |
+| ---------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `index/typed-programs` | TypeScript programs with classes, generics, overloads, callbacks, destructuring                           | The TypeScript compiler, for every name                                         |
+| `index/packages`       | Installed packages, workspaces, `exports`, `typesVersions`, module settings                               | The TypeScript compiler, and the known source files                             |
+| `index/refresh`        | Sequences of edits: rename, move, delete, break, configure                                                | A new index of the same files                                                   |
+| `index/processes`      | Several processes that index, ask, and are killed at random moments                                       | The same index made by one process in peace                                     |
+| `index/broken-source`  | Damaged files, deep nesting, arbitrary bytes                                                              | The answers for the files around them                                           |
+| `index/own-source`     | Nothing: it reads this repository                                                                         | The TypeScript compiler                                                         |
+| `queries/*`            | Programs of which the generator knows every call, import and unused part                                  | What the generator knows                                                        |
+| `queries/cleanup`      | The same, with entry roots                                                                                | The compiler: what is left must compile, and need nothing                       |
+| `cli/answers`          | Projects of up to 5,000 files where every list gets long                                                  | The JSON: no row is lost, what is left out is counted, and the text stays short |
+| `cli/*`                | Command lines, setups of a home folder, suppressions                                                      | What the documentation promises                                                 |
+| `models/*`             | Every order of steps in the locking protocol, with [TLA+](https://lamport.azurewebsites.net/tla/tla.html) | That no reader ever sees half an index                                          |
 
 ## Run them
 

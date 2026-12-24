@@ -1,5 +1,5 @@
 {
-  "digest": "d87934b7a99b643772e7c13fd41d6ea54c3521470f63d814b78da683528c1a7c",
+  "digest": "5aa591a0e48b1bbb0625d9cc1222330127aa7b1ad6d95bc3fe94e6e9a72f9c66",
   "kind": "scip-query-api-manifest",
   "schemaVersion": 1,
   "surface": {
@@ -36,7 +36,7 @@
         "types": "dist/index.d.ts"
       },
       "./queries": {
-        "declaration": "export { RefResult, refs } from \"./refs.js\";\n\nexport { DepResult, deps, rdeps } from \"./deps.js\";\n\nexport { system, SystemLink, SystemMap, SystemPart } from \"./system.js\";\n\nexport { dead } from \"./dead.js\";\n\nexport { outline, OutlineNode } from \"./outline.js\";\n\nexport { cycles, CycleStep, DependencyCycle } from \"./cycles.js\";\n\nexport { analyzeArchitectureGraph, architecture, ArchitectureAmbiguousFile, ArchitectureBoundaryEdge, ArchitectureBoundarySummary, ArchitectureCoverage, ArchitectureCycle, ArchitectureFileEdge, architectureFindingIdentities, ArchitecturePolicyStatus, ArchitectureReciprocalPair, ArchitectureReport } from \"./architecture.js\";\n\nexport { callGraph, CallGraphEvidenceRow, CallGraphResult } from \"./call-graph.js\";\n\nexport { affected, AffectedResult } from \"./affected.js\";\n\nexport { cleanupPlan, CleanupPlan, PlannedDeclaration, PlannedFile } from \"./cleanup-plan.js\";\n\nexport { coChange, CoChange, CoChangeOptions, CoChangePair } from \"./co-change.js\";\n\nexport { ContextEdge, ContextExport, ContextOptions, FileContext, ModuleContext, repositoryContext, RepositoryContext, SymbolContext } from \"./context.js\";\n\nexport { diffImpact, diffImpactPlan, DiffImpactPlan, DiffImpactResult } from \"./diff-impact.js\";\n\nexport { i as codeBatch, C as CodeBatchEntry, a as CodeBatchResult, b as CodeFileCoverage, c as CodeFileDefinitionLedgerEntry, d as CodeFileMemberMode, e as CodeResolutionCandidate, f as CodeResult, g as CodeSelectorKind, h as CodeSelectorStatus, L as LiteralValue } from \"../code-<hash>.js\";\n\nexport { U as UnusedCode, a as UnusedDeclaration, b as UnusedFile } from \"../unused-<hash>.js\";\n\nexport { health, HealthOptions, HealthReport } from \"./health.js\";\n\nexport { FunctionChange, review, ReviewFinding, ReviewOptions, ReviewReport } from \"./review.js\";\n\nexport { F as Finding, a as FindingRule, b as FindingSite } from \"../suppressions-<hash>.js\";\n\nexport { C as ComparedFunction, a as ComparedLine, f as compareFunctions, b as Comparison, c as Copy, d as CopyGroup, n as nearCopies, R as Resemblance, S as SharedCalls, e as SimilarOptions, s as similarTo } from \"../similar-<hash>.js\";\n\nimport \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\nimport \"../symbol-types-<hash>.js\";\n\nimport \"../git-history-<hash>.js\";\n\nimport \"../source-roles-<hash>.js\";\n\nimport \"../function-rows-<hash>.js\";\n\ntype BaseContentResult = {\n    state: 'present';\n    content: string;\n} | {\n    state: 'absent';\n} | {\n    state: 'unavailable';\n    reason: string;\n};\n\ntype BaseContentReader = (relativePath: string) => BaseContentResult;\n\ninterface BaseContentsLookupOptions {\n    projectRoot: string;\n    base: string;\n    relativePaths: readonly string[];\n}\n\ndeclare function readBaseContents({ projectRoot, base, relativePaths, }: BaseContentsLookupOptions): Map<string, BaseContentResult>;\n\ndeclare function createBaseContentReader({ preloadPaths, ...revision }: Omit<BaseContentsLookupOptions, 'relativePaths'> & {\n    preloadPaths?: readonly string[];\n}): BaseContentReader;\n\nexport { type BaseContentReader, type BaseContentResult, type BaseContentsLookupOptions, createBaseContentReader, readBaseContents };\n",
+        "declaration": "export { RefResult, refs } from \"./refs.js\";\n\nexport { DepResult, deps, rdeps } from \"./deps.js\";\n\nexport { system, SystemLink, SystemMap, SystemPart } from \"./system.js\";\n\nexport { dead } from \"./dead.js\";\n\nexport { outline, OutlineNode } from \"./outline.js\";\n\nexport { cycles, CycleStep, DependencyCycle } from \"./cycles.js\";\n\nexport { analyzeArchitectureGraph, architecture, ArchitectureAmbiguousFile, ArchitectureBoundaryEdge, ArchitectureBoundarySummary, ArchitectureCoverage, ArchitectureCycle, ArchitectureFileEdge, architectureFindingIdentities, ArchitecturePolicyStatus, ArchitectureReciprocalPair, ArchitectureReport } from \"./architecture.js\";\n\nexport { CallEdge, callGraph, CallGraphResult } from \"./call-graph.js\";\n\nexport { affected, AffectedResult } from \"./affected.js\";\n\nexport { cleanupPlan, CleanupPlan, PlannedDeclaration, PlannedFile } from \"./cleanup-plan.js\";\n\nexport { coChange, CoChange, CoChangeOptions, CoChangePair } from \"./co-change.js\";\n\nexport { ContextEdge, ContextExport, ContextOptions, FileContext, ModuleContext, repositoryContext, RepositoryContext, SymbolContext } from \"./context.js\";\n\nexport { diffImpact, diffImpactPlan, DiffImpactPlan, DiffImpactResult } from \"./diff-impact.js\";\n\nexport { i as codeBatch, C as CodeBatchEntry, a as CodeBatchResult, b as CodeFileCoverage, c as CodeFileDefinitionLedgerEntry, d as CodeFileMemberMode, e as CodeResolutionCandidate, f as CodeResult, g as CodeSelectorKind, h as CodeSelectorStatus, L as LiteralValue } from \"../code-<hash>.js\";\n\nexport { U as UnusedCode, a as UnusedDeclaration, b as UnusedFile } from \"../unused-<hash>.js\";\n\nexport { health, HealthOptions, HealthReport } from \"./health.js\";\n\nexport { FunctionChange, review, ReviewFinding, ReviewOptions, ReviewReport } from \"./review.js\";\n\nexport { F as Finding, a as FindingRule, b as FindingSite } from \"../suppressions-<hash>.js\";\n\nexport { C as ComparedFunction, a as ComparedLine, f as compareFunctions, b as Comparison, c as Copy, d as CopyGroup, n as nearCopies, R as Resemblance, S as SharedCalls, e as SimilarOptions, s as similarTo } from \"../similar-<hash>.js\";\n\nimport \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\nimport \"../symbol-types-<hash>.js\";\n\nimport \"../git-history-<hash>.js\";\n\nimport \"../source-roles-<hash>.js\";\n\nimport \"../function-rows-<hash>.js\";\n\ntype BaseContentResult = {\n    state: 'present';\n    content: string;\n} | {\n    state: 'absent';\n} | {\n    state: 'unavailable';\n    reason: string;\n};\n\ntype BaseContentReader = (relativePath: string) => BaseContentResult;\n\ninterface BaseContentsLookupOptions {\n    projectRoot: string;\n    base: string;\n    relativePaths: readonly string[];\n}\n\ndeclare function readBaseContents({ projectRoot, base, relativePaths, }: BaseContentsLookupOptions): Map<string, BaseContentResult>;\n\ndeclare function createBaseContentReader({ preloadPaths, ...revision }: Omit<BaseContentsLookupOptions, 'relativePaths'> & {\n    preloadPaths?: readonly string[];\n}): BaseContentReader;\n\nexport { type BaseContentReader, type BaseContentResult, type BaseContentsLookupOptions, createBaseContentReader, readBaseContents };\n",
         "exports": [
           {
             "kind": "function",
@@ -124,19 +124,19 @@
             "signature": "interface BaseContentsLookupOptions {\n    projectRoot: string;\n    base: string;\n    relativePaths: readonly string[];\n}"
           },
           {
+            "kind": "type",
+            "name": "CallEdge",
+            "signature": "interface CallEdge {\n    symbol: string;\n    shortName: string;\n    file: string;\n    relationship: 'call' | 'possible-call' | 'use';\n    site: {\n        file: string;\n        line: number;\n    };\n}"
+          },
+          {
             "kind": "function",
             "name": "callGraph",
             "signature": "declare function callGraph(db: ScipDatabase, symbolPattern: string): CallGraphResult | null;"
           },
           {
             "kind": "type",
-            "name": "CallGraphEvidenceRow",
-            "signature": "interface CallGraphEvidenceRow {\n    symbol: string;\n    shortName: string;\n    file: string;\n    relationship: 'resolved-call' | 'source-call-candidate' | 'reference-candidate';\n    evidenceStrength: 'exact' | 'candidate';\n    evidenceSource: CallEvidence;\n    line: number;\n    interaction?: 'render';\n}"
-          },
-          {
-            "kind": "type",
             "name": "CallGraphResult",
-            "signature": "interface CallGraphResult {\n    symbol: string;\n    shortName: string;\n    callers: CallGraphEvidenceRow[];\n    callees: CallGraphEvidenceRow[];\n    coverage: {\n        scope: 'indexed-static-call-graph';\n        blindSpots: string[];\n    };\n}"
+            "signature": "interface CallGraphResult {\n    symbol: string;\n    shortName: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    callers: CallEdge[];\n    callees: CallEdge[];\n}"
           },
           {
             "kind": "function",
@@ -241,7 +241,7 @@
           {
             "kind": "type",
             "name": "ContextEdge",
-            "signature": "interface ContextEdge {\n    symbol: string;\n    name: string;\n    file: string;\n    line: number;\n    code: string;\n    relationship: CallGraphEvidenceRow['relationship'];\n}"
+            "signature": "interface ContextEdge extends CallEdge {\n    code: string;\n}"
           },
           {
             "kind": "type",
@@ -271,7 +271,7 @@
           {
             "kind": "function",
             "name": "cycles",
-            "signature": "declare function cycles(db: ScipDatabase, { scope }?: {\n    scope?: string;\n}): DependencyCycle[];"
+            "signature": "declare function cycles(db: ScipDatabase, { scope, includeTests }?: {\n    scope?: string;\n    includeTests?: boolean;\n}): DependencyCycle[];"
           },
           {
             "kind": "type",
@@ -604,8 +604,13 @@
         "types": "dist/queries/architecture.d.ts"
       },
       "./queries/call-graph": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ntype CallEvidence = 'scip-occurrence' | 'scip-declaration';\n\ninterface CallGraphEvidenceRow {\n    symbol: string;\n    shortName: string;\n    file: string;\n    relationship: 'resolved-call' | 'source-call-candidate' | 'reference-candidate';\n    evidenceStrength: 'exact' | 'candidate';\n    evidenceSource: CallEvidence;\n    line: number;\n    interaction?: 'render';\n}\n\ninterface CallGraphResult {\n    symbol: string;\n    shortName: string;\n    callers: CallGraphEvidenceRow[];\n    callees: CallGraphEvidenceRow[];\n    coverage: {\n        scope: 'indexed-static-call-graph';\n        blindSpots: string[];\n    };\n}\n\ndeclare function callGraph(db: ScipDatabase, symbolPattern: string): CallGraphResult | null;\n\nexport { callGraph, type CallGraphEvidenceRow, type CallGraphResult };\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface CallEdge {\n    symbol: string;\n    shortName: string;\n    file: string;\n    relationship: 'call' | 'possible-call' | 'use';\n    site: {\n        file: string;\n        line: number;\n    };\n}\n\ninterface CallGraphResult {\n    symbol: string;\n    shortName: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    callers: CallEdge[];\n    callees: CallEdge[];\n}\n\ndeclare function callGraph(db: ScipDatabase, symbolPattern: string): CallGraphResult | null;\n\nexport { type CallEdge, callGraph, type CallGraphResult };\n",
         "exports": [
+          {
+            "kind": "type",
+            "name": "CallEdge",
+            "signature": "interface CallEdge {\n    symbol: string;\n    shortName: string;\n    file: string;\n    relationship: 'call' | 'possible-call' | 'use';\n    site: {\n        file: string;\n        line: number;\n    };\n}"
+          },
           {
             "kind": "function",
             "name": "callGraph",
@@ -613,13 +618,8 @@
           },
           {
             "kind": "type",
-            "name": "CallGraphEvidenceRow",
-            "signature": "interface CallGraphEvidenceRow {\n    symbol: string;\n    shortName: string;\n    file: string;\n    relationship: 'resolved-call' | 'source-call-candidate' | 'reference-candidate';\n    evidenceStrength: 'exact' | 'candidate';\n    evidenceSource: CallEvidence;\n    line: number;\n    interaction?: 'render';\n}"
-          },
-          {
-            "kind": "type",
             "name": "CallGraphResult",
-            "signature": "interface CallGraphResult {\n    symbol: string;\n    shortName: string;\n    callers: CallGraphEvidenceRow[];\n    callees: CallGraphEvidenceRow[];\n    coverage: {\n        scope: 'indexed-static-call-graph';\n        blindSpots: string[];\n    };\n}"
+            "signature": "interface CallGraphResult {\n    symbol: string;\n    shortName: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    callers: CallEdge[];\n    callees: CallEdge[];\n}"
           }
         ],
         "types": "dist/queries/call-graph.d.ts"
@@ -743,12 +743,12 @@
         "types": "dist/queries/code.d.ts"
       },
       "./queries/context": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { F as FileHistory } from \"../git-history-<hash>.js\";\n\nimport { AffectedResult } from \"./affected.js\";\n\nimport { CallGraphEvidenceRow } from \"./call-graph.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface ContextOptions {\n    impactDepth?: number;\n    scope?: string;\n}\n\ninterface ContextEdge {\n    symbol: string;\n    name: string;\n    file: string;\n    line: number;\n    code: string;\n    relationship: CallGraphEvidenceRow['relationship'];\n}\n\ninterface ContextExport {\n    symbol: string;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    usedBy: string[];\n}\n\ninterface SymbolContext {\n    kind: 'symbol';\n    symbol: string;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    source: string;\n    callers: ContextEdge[];\n    callees: ContextEdge[];\n    indirect: AffectedResult[];\n    history: FileHistory | null;\n}\n\ninterface FileContext {\n    kind: 'file';\n    file: string;\n    exports: ContextExport[];\n    internal: string[];\n    imports: string[];\n    importedBy: string[];\n    history: FileHistory | null;\n}\n\ninterface ModuleContext {\n    kind: 'module';\n    files: string[];\n    exports: ContextExport[];\n    imports: string[];\n    importedBy: string[];\n}\n\ntype RepositoryContext = SymbolContext | FileContext | ModuleContext;\n\ndeclare function repositoryContext(db: ScipDatabase, target: string, opts?: ContextOptions): RepositoryContext | null;\n\nexport { type ContextEdge, type ContextExport, type ContextOptions, type FileContext, type ModuleContext, repositoryContext, type RepositoryContext, type SymbolContext };\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { F as FileHistory } from \"../git-history-<hash>.js\";\n\nimport { AffectedResult } from \"./affected.js\";\n\nimport { CallEdge } from \"./call-graph.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface ContextOptions {\n    impactDepth?: number;\n    scope?: string;\n}\n\ninterface ContextEdge extends CallEdge {\n    code: string;\n}\n\ninterface ContextExport {\n    symbol: string;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    usedBy: string[];\n}\n\ninterface SymbolContext {\n    kind: 'symbol';\n    symbol: string;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    signature: string | null;\n    source: string;\n    callers: ContextEdge[];\n    callees: ContextEdge[];\n    indirect: AffectedResult[];\n    history: FileHistory | null;\n}\n\ninterface FileContext {\n    kind: 'file';\n    file: string;\n    exports: ContextExport[];\n    internal: string[];\n    imports: string[];\n    importedBy: string[];\n    history: FileHistory | null;\n}\n\ninterface ModuleContext {\n    kind: 'module';\n    files: string[];\n    exports: ContextExport[];\n    imports: string[];\n    importedBy: string[];\n}\n\ntype RepositoryContext = SymbolContext | FileContext | ModuleContext;\n\ndeclare function repositoryContext(db: ScipDatabase, target: string, opts?: ContextOptions): RepositoryContext | null;\n\nexport { type ContextEdge, type ContextExport, type ContextOptions, type FileContext, type ModuleContext, repositoryContext, type RepositoryContext, type SymbolContext };\n",
         "exports": [
           {
             "kind": "type",
             "name": "ContextEdge",
-            "signature": "interface ContextEdge {\n    symbol: string;\n    name: string;\n    file: string;\n    line: number;\n    code: string;\n    relationship: CallGraphEvidenceRow['relationship'];\n}"
+            "signature": "interface ContextEdge extends CallEdge {\n    code: string;\n}"
           },
           {
             "kind": "type",
@@ -789,12 +789,12 @@
         "types": "dist/queries/context.d.ts"
       },
       "./queries/cycles": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ntype ImportForm = 'import' | 'reexport' | 'reexport-all' | 'require' | 'late-require' | 'dynamic-import' | 'type-import';\n\ntype ImportDestination = 'file' | 'package' | 'asset' | 'nowhere';\n\ninterface FileImport {\n    file: string;\n    line: number;\n    form: ImportForm;\n    typesOnly: boolean;\n    destination: ImportDestination;\n    target: string | null;\n    specifier: string;\n}\n\ninterface DependencyCycle {\n    kind: 'load' | 'deferred' | 'use';\n    files: string[];\n    steps: CycleStep[];\n}\n\ninterface CycleStep {\n    from: string;\n    to: string;\n    line?: number;\n}\n\ndeclare function cycles(db: ScipDatabase, { scope }?: {\n    scope?: string;\n}): DependencyCycle[];\n\ndeclare function loadCycles(imports: readonly FileImport[]): DependencyCycle[];\n\ndeclare function importGraph(imports: readonly FileImport[]): Map<string, Set<string>>;\n\nexport { cycles, type CycleStep, type DependencyCycle, importGraph, loadCycles };\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ntype ImportForm = 'import' | 'reexport' | 'reexport-all' | 'require' | 'late-require' | 'dynamic-import' | 'type-import';\n\ntype ImportDestination = 'file' | 'package' | 'asset' | 'nowhere';\n\ninterface FileImport {\n    file: string;\n    line: number;\n    form: ImportForm;\n    typesOnly: boolean;\n    destination: ImportDestination;\n    target: string | null;\n    specifier: string;\n}\n\ninterface DependencyCycle {\n    kind: 'load' | 'deferred' | 'use';\n    files: string[];\n    steps: CycleStep[];\n}\n\ninterface CycleStep {\n    from: string;\n    to: string;\n    line?: number;\n}\n\ndeclare function cycles(db: ScipDatabase, { scope, includeTests }?: {\n    scope?: string;\n    includeTests?: boolean;\n}): DependencyCycle[];\n\ndeclare function loadCycles(imports: readonly FileImport[]): DependencyCycle[];\n\ndeclare function importGraph(imports: readonly FileImport[]): Map<string, Set<string>>;\n\nexport { cycles, type CycleStep, type DependencyCycle, importGraph, loadCycles };\n",
         "exports": [
           {
             "kind": "function",
             "name": "cycles",
-            "signature": "declare function cycles(db: ScipDatabase, { scope }?: {\n    scope?: string;\n}): DependencyCycle[];"
+            "signature": "declare function cycles(db: ScipDatabase, { scope, includeTests }?: {\n    scope?: string;\n    includeTests?: boolean;\n}): DependencyCycle[];"
           },
           {
             "kind": "type",
@@ -929,7 +929,7 @@
         "types": "dist/queries/health.d.ts"
       },
       "./queries/index": {
-        "declaration": "export { RefResult, refs } from \"./refs.js\";\n\nexport { DepResult, deps, rdeps } from \"./deps.js\";\n\nexport { system, SystemLink, SystemMap, SystemPart } from \"./system.js\";\n\nexport { dead } from \"./dead.js\";\n\nexport { outline, OutlineNode } from \"./outline.js\";\n\nexport { cycles, CycleStep, DependencyCycle } from \"./cycles.js\";\n\nexport { analyzeArchitectureGraph, architecture, ArchitectureAmbiguousFile, ArchitectureBoundaryEdge, ArchitectureBoundarySummary, ArchitectureCoverage, ArchitectureCycle, ArchitectureFileEdge, architectureFindingIdentities, ArchitecturePolicyStatus, ArchitectureReciprocalPair, ArchitectureReport } from \"./architecture.js\";\n\nexport { callGraph, CallGraphEvidenceRow, CallGraphResult } from \"./call-graph.js\";\n\nexport { affected, AffectedResult } from \"./affected.js\";\n\nexport { cleanupPlan, CleanupPlan, PlannedDeclaration, PlannedFile } from \"./cleanup-plan.js\";\n\nexport { coChange, CoChange, CoChangeOptions, CoChangePair } from \"./co-change.js\";\n\nexport { ContextEdge, ContextExport, ContextOptions, FileContext, ModuleContext, repositoryContext, RepositoryContext, SymbolContext } from \"./context.js\";\n\nexport { diffImpact, diffImpactPlan, DiffImpactPlan, DiffImpactResult } from \"./diff-impact.js\";\n\nexport { i as codeBatch, C as CodeBatchEntry, a as CodeBatchResult, b as CodeFileCoverage, c as CodeFileDefinitionLedgerEntry, d as CodeFileMemberMode, e as CodeResolutionCandidate, f as CodeResult, g as CodeSelectorKind, h as CodeSelectorStatus, L as LiteralValue } from \"../code-<hash>.js\";\n\nexport { U as UnusedCode, a as UnusedDeclaration, b as UnusedFile } from \"../unused-<hash>.js\";\n\nexport { health, HealthOptions, HealthReport } from \"./health.js\";\n\nexport { FunctionChange, review, ReviewFinding, ReviewOptions, ReviewReport } from \"./review.js\";\n\nexport { F as Finding, a as FindingRule, b as FindingSite } from \"../suppressions-<hash>.js\";\n\nexport { C as ComparedFunction, a as ComparedLine, f as compareFunctions, b as Comparison, c as Copy, d as CopyGroup, n as nearCopies, R as Resemblance, S as SharedCalls, e as SimilarOptions, s as similarTo } from \"../similar-<hash>.js\";\n\nimport \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\nimport \"../symbol-types-<hash>.js\";\n\nimport \"../git-history-<hash>.js\";\n\nimport \"../source-roles-<hash>.js\";\n\nimport \"../function-rows-<hash>.js\";\n\ntype BaseContentResult = {\n    state: 'present';\n    content: string;\n} | {\n    state: 'absent';\n} | {\n    state: 'unavailable';\n    reason: string;\n};\n\ntype BaseContentReader = (relativePath: string) => BaseContentResult;\n\ninterface BaseContentsLookupOptions {\n    projectRoot: string;\n    base: string;\n    relativePaths: readonly string[];\n}\n\ndeclare function readBaseContents({ projectRoot, base, relativePaths, }: BaseContentsLookupOptions): Map<string, BaseContentResult>;\n\ndeclare function createBaseContentReader({ preloadPaths, ...revision }: Omit<BaseContentsLookupOptions, 'relativePaths'> & {\n    preloadPaths?: readonly string[];\n}): BaseContentReader;\n\nexport { type BaseContentReader, type BaseContentResult, type BaseContentsLookupOptions, createBaseContentReader, readBaseContents };\n",
+        "declaration": "export { RefResult, refs } from \"./refs.js\";\n\nexport { DepResult, deps, rdeps } from \"./deps.js\";\n\nexport { system, SystemLink, SystemMap, SystemPart } from \"./system.js\";\n\nexport { dead } from \"./dead.js\";\n\nexport { outline, OutlineNode } from \"./outline.js\";\n\nexport { cycles, CycleStep, DependencyCycle } from \"./cycles.js\";\n\nexport { analyzeArchitectureGraph, architecture, ArchitectureAmbiguousFile, ArchitectureBoundaryEdge, ArchitectureBoundarySummary, ArchitectureCoverage, ArchitectureCycle, ArchitectureFileEdge, architectureFindingIdentities, ArchitecturePolicyStatus, ArchitectureReciprocalPair, ArchitectureReport } from \"./architecture.js\";\n\nexport { CallEdge, callGraph, CallGraphResult } from \"./call-graph.js\";\n\nexport { affected, AffectedResult } from \"./affected.js\";\n\nexport { cleanupPlan, CleanupPlan, PlannedDeclaration, PlannedFile } from \"./cleanup-plan.js\";\n\nexport { coChange, CoChange, CoChangeOptions, CoChangePair } from \"./co-change.js\";\n\nexport { ContextEdge, ContextExport, ContextOptions, FileContext, ModuleContext, repositoryContext, RepositoryContext, SymbolContext } from \"./context.js\";\n\nexport { diffImpact, diffImpactPlan, DiffImpactPlan, DiffImpactResult } from \"./diff-impact.js\";\n\nexport { i as codeBatch, C as CodeBatchEntry, a as CodeBatchResult, b as CodeFileCoverage, c as CodeFileDefinitionLedgerEntry, d as CodeFileMemberMode, e as CodeResolutionCandidate, f as CodeResult, g as CodeSelectorKind, h as CodeSelectorStatus, L as LiteralValue } from \"../code-<hash>.js\";\n\nexport { U as UnusedCode, a as UnusedDeclaration, b as UnusedFile } from \"../unused-<hash>.js\";\n\nexport { health, HealthOptions, HealthReport } from \"./health.js\";\n\nexport { FunctionChange, review, ReviewFinding, ReviewOptions, ReviewReport } from \"./review.js\";\n\nexport { F as Finding, a as FindingRule, b as FindingSite } from \"../suppressions-<hash>.js\";\n\nexport { C as ComparedFunction, a as ComparedLine, f as compareFunctions, b as Comparison, c as Copy, d as CopyGroup, n as nearCopies, R as Resemblance, S as SharedCalls, e as SimilarOptions, s as similarTo } from \"../similar-<hash>.js\";\n\nimport \"../db-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\nimport \"../symbol-types-<hash>.js\";\n\nimport \"../git-history-<hash>.js\";\n\nimport \"../source-roles-<hash>.js\";\n\nimport \"../function-rows-<hash>.js\";\n\ntype BaseContentResult = {\n    state: 'present';\n    content: string;\n} | {\n    state: 'absent';\n} | {\n    state: 'unavailable';\n    reason: string;\n};\n\ntype BaseContentReader = (relativePath: string) => BaseContentResult;\n\ninterface BaseContentsLookupOptions {\n    projectRoot: string;\n    base: string;\n    relativePaths: readonly string[];\n}\n\ndeclare function readBaseContents({ projectRoot, base, relativePaths, }: BaseContentsLookupOptions): Map<string, BaseContentResult>;\n\ndeclare function createBaseContentReader({ preloadPaths, ...revision }: Omit<BaseContentsLookupOptions, 'relativePaths'> & {\n    preloadPaths?: readonly string[];\n}): BaseContentReader;\n\nexport { type BaseContentReader, type BaseContentResult, type BaseContentsLookupOptions, createBaseContentReader, readBaseContents };\n",
         "exports": [
           {
             "kind": "function",
@@ -1017,19 +1017,19 @@
             "signature": "interface BaseContentsLookupOptions {\n    projectRoot: string;\n    base: string;\n    relativePaths: readonly string[];\n}"
           },
           {
+            "kind": "type",
+            "name": "CallEdge",
+            "signature": "interface CallEdge {\n    symbol: string;\n    shortName: string;\n    file: string;\n    relationship: 'call' | 'possible-call' | 'use';\n    site: {\n        file: string;\n        line: number;\n    };\n}"
+          },
+          {
             "kind": "function",
             "name": "callGraph",
             "signature": "declare function callGraph(db: ScipDatabase, symbolPattern: string): CallGraphResult | null;"
           },
           {
             "kind": "type",
-            "name": "CallGraphEvidenceRow",
-            "signature": "interface CallGraphEvidenceRow {\n    symbol: string;\n    shortName: string;\n    file: string;\n    relationship: 'resolved-call' | 'source-call-candidate' | 'reference-candidate';\n    evidenceStrength: 'exact' | 'candidate';\n    evidenceSource: CallEvidence;\n    line: number;\n    interaction?: 'render';\n}"
-          },
-          {
-            "kind": "type",
             "name": "CallGraphResult",
-            "signature": "interface CallGraphResult {\n    symbol: string;\n    shortName: string;\n    callers: CallGraphEvidenceRow[];\n    callees: CallGraphEvidenceRow[];\n    coverage: {\n        scope: 'indexed-static-call-graph';\n        blindSpots: string[];\n    };\n}"
+            "signature": "interface CallGraphResult {\n    symbol: string;\n    shortName: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n    callers: CallEdge[];\n    callees: CallEdge[];\n}"
           },
           {
             "kind": "function",
@@ -1134,7 +1134,7 @@
           {
             "kind": "type",
             "name": "ContextEdge",
-            "signature": "interface ContextEdge {\n    symbol: string;\n    name: string;\n    file: string;\n    line: number;\n    code: string;\n    relationship: CallGraphEvidenceRow['relationship'];\n}"
+            "signature": "interface ContextEdge extends CallEdge {\n    code: string;\n}"
           },
           {
             "kind": "type",
@@ -1164,7 +1164,7 @@
           {
             "kind": "function",
             "name": "cycles",
-            "signature": "declare function cycles(db: ScipDatabase, { scope }?: {\n    scope?: string;\n}): DependencyCycle[];"
+            "signature": "declare function cycles(db: ScipDatabase, { scope, includeTests }?: {\n    scope?: string;\n    includeTests?: boolean;\n}): DependencyCycle[];"
           },
           {
             "kind": "type",

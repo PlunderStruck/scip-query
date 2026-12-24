@@ -1,5 +1,6 @@
 import type { SymbolMatch } from '../../domain/types.js';
 import type { ScipDatabase } from '../../storage/db.js';
+import { createPerDbCache } from '../../storage/per-db-cache.js';
 import { isInvocation } from '../../symbols/calls.js';
 import { documentUses, symbolReferences } from '../../symbols/symbol-references.js';
 
@@ -23,12 +24,20 @@ const LEAST_FOCUS = 0.4;
 const COMMON = 400;
 
 /** What a function calls, constructs or renders itself, without functions declared in it. */
-export function callsOf(db: ScipDatabase, { documentId, symbolId, symbol: own }: SymbolMatch): Set<string> {
-  const calls = new Set<string>();
-  for (const { symbol, form, owner } of documentUses(db, documentId))
-    if (owner?.symbolId === symbolId && symbol !== own && isInvocation(form)) calls.add(symbol);
-  return calls;
-}
+export const callsOf = (db: ScipDatabase, { documentId, symbolId }: SymbolMatch): ReadonlySet<string> =>
+  CALLS.get(db, documentId, () => {
+    const calls = new Map<number, Set<string>>();
+    for (const { symbol, form, owner } of documentUses(db, documentId)) {
+      if (!owner || symbol === owner.symbol || !isInvocation(form)) continue;
+      const known = calls.get(owner.symbolId);
+      if (known) known.add(symbol);
+      else calls.set(owner.symbolId, new Set([symbol]));
+    }
+    return calls;
+  }).get(symbolId) ?? new Set();
+
+/** The calls of every function in a document. */
+const CALLS = createPerDbCache<number, ReadonlyMap<number, Set<string>>>(1024);
 
 /** Functions that call the same things without calling the target itself, closest first. */
 export function functionsWithSameCalls(

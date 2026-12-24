@@ -21,7 +21,7 @@ export interface CliJsonResult<Result = unknown> {
 }
 
 /** Options that say how to print the result, not what it is. */
-const PRESENTATION = new Set(['json', 'compact', 'resultOnly', 'jsonOutput']);
+const PRESENTATION = new Set(['json', 'resultOnly', 'jsonOutput']);
 
 export function printJson(
   command: string,
@@ -38,7 +38,7 @@ export function printJson(
     options: Object.fromEntries(Object.entries(options).filter(([name]) => !PRESENTATION.has(name))),
     result,
   };
-  const text = JSON.stringify(options['resultOnly'] ? (result ?? null) : whole, null, options['compact'] ? 0 : 2);
+  const text = JSON.stringify(options['resultOnly'] ? (result ?? null) : whole);
   const path = options['jsonOutput'];
   if (typeof path === 'string') writeWholeFile(resolve(path), `${text}\n`);
   else writeSerializedJson(text);

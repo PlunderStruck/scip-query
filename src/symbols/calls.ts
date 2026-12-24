@@ -6,30 +6,24 @@ import type { UseForm } from '../storage/occurrence-blobs.js';
 import { documentUses, symbolReferences, type SymbolReference } from './symbol-references.js';
 import { dispatchDeclarations } from './dispatch-declarations.js';
 
-/**
- * How a call edge is known. `scip-occurrence` is the compiler's own binding at
- * the call. `scip-declaration` is bound to an interface or base member, which
- * does not say which implementation runs.
- */
-export type CallEvidence = 'scip-occurrence' | 'scip-declaration';
-
 export interface CalleeRow {
   symbol: string;
+  /** Where the symbol is declared. */
   file: string;
-  source: CallEvidence;
   /** Zero-based line of the call. */
   line: number;
-  /** Set when the edge is a rendered component element rather than a call expression. */
-  kind?: 'jsx-render';
+  /** False when the call names a member of an interface or a base class, which does not say what runs. */
+  certain: boolean;
 }
 
 export interface CallerRow {
   /** Enclosing declaration, or the file path for module-level code. */
   symbol: string;
   file: string;
-  source: CallEvidence;
   /** Zero-based line of the first use. */
   line: number;
+  /** False when the call names a member of an interface or a base class, which does not say what runs. */
+  certain: boolean;
   /** False when the caller only passes the target on or names it. */
   invokes: boolean;
 }
@@ -51,12 +45,12 @@ export function callerRows(db: ScipDatabase, symbols: readonly SymbolMatch[]): M
   for (const target of symbols) {
     const rows = new Map<string, CallerRow>();
     for (const reference of references.get(target.symbolId) ?? []) {
-      if (reference.owner?.symbolId !== target.symbolId) addCaller(rows, reference, 'scip-occurrence');
+      if (reference.owner?.symbolId !== target.symbolId) addCaller(rows, reference, true);
     }
     for (const declaration of declarations.get(target.symbolId) ?? []) {
       for (const reference of throughDeclarations.get(declaration.symbolId) ?? []) {
         if (isInvocation(reference.form) && reference.owner?.symbolId !== target.symbolId)
-          addCaller(rows, reference, 'scip-declaration');
+          addCaller(rows, reference, false);
       }
     }
     result.set(target.symbolId, [...rows.values()]);
@@ -65,16 +59,12 @@ export function callerRows(db: ScipDatabase, symbols: readonly SymbolMatch[]): M
 }
 
 /** Keeps one row per caller, preferring an invocation over a use that only passes the target on. */
-function addCaller(
-  rows: Map<string, CallerRow>,
-  { form, file, line, owner }: SymbolReference,
-  source: CallEvidence,
-): void {
+function addCaller(rows: Map<string, CallerRow>, { form, file, line, owner }: SymbolReference, certain: boolean): void {
   if (form === 'import' || form === 'export') return;
   const symbol = owner?.symbol ?? file;
   const known = rows.get(symbol);
   const invokes = isInvocation(form);
-  if (!known || (invokes && !known.invokes)) rows.set(symbol, { symbol, file, line, source, invokes });
+  if (!known || (invokes && !known.invokes)) rows.set(symbol, { symbol, file, line, certain, invokes });
 }
 
 function uniqueSymbols(symbols: readonly SymbolMatch[]): SymbolMatch[] {
@@ -90,35 +80,23 @@ export function calleeRows(db: ScipDatabase, definitions: readonly SymbolMatch[]
     requested.add(definition.symbolId);
     byDocument.set(definition.documentId, requested);
   }
-  const calls: { caller: number; symbol: string; line: number; form: UseForm }[] = [];
+  const calls: { caller: number; symbol: string; line: number }[] = [];
   for (const [documentId, requested] of byDocument) {
     for (const { symbol, line, form, owner } of documentUses(db, documentId)) {
       if (!isInvocation(form) || !owner || !requested.has(owner.symbolId) || owner.symbol === symbol) continue;
-      calls.push({ caller: owner.symbolId, symbol, line, form });
+      calls.push({ caller: owner.symbolId, symbol, line });
     }
   }
   const declarations = projectDeclarations(
     db,
     calls.map((call) => call.symbol),
   );
-  for (const { caller, symbol, line, form } of calls) {
+  for (const { caller, symbol, line } of calls) {
     const declaration = declarations.get(symbol);
     if (!declaration) continue;
-    result.get(caller)!.push({
-      symbol,
-      file: declaration.file,
-      line,
-      // An interface member names what is called but not which implementation runs.
-      source: declaration.interfaceMember ? 'scip-declaration' : 'scip-occurrence',
-      ...(form === 'render' ? { kind: 'jsx-render' as const } : {}),
-    });
+    result.get(caller)!.push({ symbol, file: declaration.file, line, certain: !declaration.interfaceMember });
   }
   return result;
-}
-
-/** A binding to an implementation settles what runs. Anything else names a candidate. */
-export function calleeEvidenceStrength(source: CallEvidence): 'exact' | 'candidate' {
-  return source === 'scip-occurrence' ? 'exact' : 'candidate';
 }
 
 interface ProjectDeclaration {

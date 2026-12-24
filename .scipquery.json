@@ -105,7 +105,7 @@
       "analysis": ["domain", "platform", "storage", "source", "symbols"],
       "reindex": ["domain", "platform", "storage", "source"],
       "queries/navigation": ["domain", "storage", "source", "symbols"],
-      "queries/graph": ["domain", "storage", "source", "symbols", "analysis"],
+      "queries/graph": ["domain", "storage", "symbols", "analysis"],
       "queries/cleanup": ["domain", "platform", "storage", "source", "symbols", "analysis"],
       "queries/health": ["domain", "platform", "storage", "source", "symbols", "analysis", "queries/graph"],
       "queries/impact": [

@@ -1,7 +1,7 @@
 import type { ScipDatabase } from '../../storage/db.js';
 import { pathScope } from '../../storage/scip-documents.js';
 import { projectImports, type FileImport } from '../../storage/file-imports.js';
-import { classifyFile } from '../../source/file-kind.js';
+import { classifyFile } from '../../domain/file-kind.js';
 import { stronglyConnectedComponents } from '../../analysis/strongly-connected-components.js';
 import { fileGraph } from '../../symbols/file-dep-graph.js';
 import { sourceRole } from '../../analysis/source-roles.js';
@@ -30,12 +30,18 @@ type FileGraph = ReadonlyMap<string, ReadonlySet<string>>;
 
 /**
  * Files that depend on each other in a circle, those that matter while modules
- * load first. Generated files and copies of other projects count only when
- * `scope` names them.
+ * load first, and then the largest. Tests count only with `includeTests`, and
+ * like generated files and copies of other projects when `scope` names them.
  */
-export function cycles(db: ScipDatabase, { scope }: { scope?: string } = {}): DependencyCycle[] {
+export function cycles(
+  db: ScipDatabase,
+  { scope, includeTests = false }: { scope?: string; includeTests?: boolean } = {},
+): DependencyCycle[] {
   const inScope = pathScope(db, scope);
-  const counts = (file: string): boolean => sourceRole(file) !== 'generated' || (scope !== undefined && inScope(file));
+  const counts = (file: string): boolean => {
+    const role = sourceRole(file, db.config.architecture);
+    return role === null || (role === 'test' && includeTests) || (scope !== undefined && inScope(file));
+  };
   const imports = projectImports(db).filter(({ file, target }) => target && counts(file) && counts(target));
   const load = loadCycles(imports);
   const found = new Set(load.flatMap(({ files }) => files));
@@ -74,7 +80,7 @@ export function importGraph(imports: readonly FileImport[]): Map<string, Set<str
 }
 
 const bySize = (left: DependencyCycle, right: DependencyCycle): number =>
-  left.files.length - right.files.length || left.files[0]!.localeCompare(right.files[0]!);
+  right.files.length - left.files.length || left.files[0]!.localeCompare(right.files[0]!);
 
 function circles(graph: FileGraph): string[][] {
   return stronglyConnectedComponents(graph)

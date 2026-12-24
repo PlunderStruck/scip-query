@@ -1,48 +1,38 @@
 import type { ScipDatabase } from '../../storage/db.js';
+import { classifyFile } from '../../domain/file-kind.js';
 import { findFirstSymbolMatch } from '../../symbols/symbol-lookup.js';
-import {
-  calleeEvidenceStrength,
-  calleeRows,
-  callerRows,
-  type CalleeRow,
-  type CallEvidence,
-  type CallerRow,
-} from '../../symbols/calls.js';
+import { calleeRows, callerRows, type CallerRow } from '../../symbols/calls.js';
 import { nameInFile } from '../../symbols/symbol-parser.js';
 
-export interface CallGraphEvidenceRow {
+/** One end of a call, seen from the other. */
+export interface CallEdge {
   symbol: string;
+  /** Name within its file; `(module level)` for code outside any declaration. */
   shortName: string;
+  /** Where the symbol is declared. */
   file: string;
-  relationship: 'resolved-call' | 'source-call-candidate' | 'reference-candidate';
-  evidenceStrength: 'exact' | 'candidate';
-  evidenceSource: CallEvidence;
-  /** Zero-based line of the first use inside the caller, or of the call inside the target. */
-  line: number;
-  /** `render` when the edge is a rendered component element (`<Child />`) rather than a call expression. */
-  interaction?: 'render';
+  /**
+   * `possible-call`: the call names a member of an interface or a base class, so another implementation may run.
+   * `use`: passes the function on without calling it here.
+   */
+  relationship: 'call' | 'possible-call' | 'use';
+  /** Where the first call or use stands, line zero-based. */
+  site: { file: string; line: number };
 }
 
 export interface CallGraphResult {
   symbol: string;
   shortName: string;
-  /** Declarations that call this one, and files that do so at module level. */
-  callers: CallGraphEvidenceRow[];
+  file: string;
+  startLine: number;
+  endLine: number;
+  /** Declarations that call this one, and files that do so at module level. Tests come last. */
+  callers: CallEdge[];
   /** What this one calls. */
-  callees: CallGraphEvidenceRow[];
-  coverage: {
-    scope: 'indexed-static-call-graph';
-    blindSpots: string[];
-  };
+  callees: CallEdge[];
 }
 
-/**
- * Build a call graph for a symbol: who calls it (incoming) and
- * what it calls (outgoing).
- *
- * Incoming: declarations that call this symbol or pass it on, and files that do so at module level.
- * Outgoing: symbols called within this symbol's body.
- */
+/** Who calls a symbol or passes it on, and what it calls within its body. */
 export function callGraph(db: ScipDatabase, symbolPattern: string): CallGraphResult | null {
   const target = findFirstSymbolMatch(db, symbolPattern);
   if (!target) return null;
@@ -54,59 +44,43 @@ export function callGraph(db: ScipDatabase, symbolPattern: string): CallGraphRes
   const callers = callerRows(db, [target])
     .get(target.symbolId)!
     .filter((caller) => caller.invokes || passable);
-  const callees = distinct(
-    calleeRows(db, [target])
-      .get(target.symbolId)!
-      .sort((left, right) => Number(isExact(right.source)) - Number(isExact(left.source))),
-  );
+  const callees = calleeRows(db, [target])
+    .get(target.symbolId)!
+    .sort((left, right) => Number(right.certain) - Number(left.certain));
 
   return {
     symbol: target.symbol,
     shortName: nameInFile(target.symbol),
-    callers: callers.map(callerEvidenceRow),
-    callees: callees.map(calleeEvidenceRow),
-    coverage: {
-      scope: 'indexed-static-call-graph',
-      blindSpots: [
-        'dynamic dispatch and reflection',
-        'calls into packages outside this project',
-        'candidate rows rest on imports or an interface member rather than on the function that runs',
-      ],
-    },
+    file: target.relativePath,
+    startLine: target.startLine,
+    endLine: target.endLine,
+    callers: callers.map(callerEdge).sort((left, right) => Number(isTest(left)) - Number(isTest(right))),
+    callees: distinct(
+      callees.map(({ symbol, file, line, certain }) => ({
+        symbol,
+        shortName: nameInFile(symbol),
+        file,
+        relationship: certain ? 'call' : 'possible-call',
+        site: { file: target.relativePath, line },
+      })),
+    ),
   };
 }
 
-function callerEvidenceRow({ symbol, file, source, line, invokes }: CallerRow): CallGraphEvidenceRow {
-  return {
-    symbol,
-    shortName: symbol === file ? '(module level)' : nameInFile(symbol),
-    file,
-    relationship: !invokes ? 'reference-candidate' : isExact(source) ? 'resolved-call' : 'source-call-candidate',
-    evidenceStrength: invokes ? calleeEvidenceStrength(source) : 'candidate',
-    evidenceSource: source,
-    line,
-  };
-}
+const callerEdge = ({ symbol, file, line, certain, invokes }: CallerRow): CallEdge => ({
+  symbol,
+  shortName: symbol === file ? '(module level)' : nameInFile(symbol),
+  file,
+  relationship: !invokes ? 'use' : certain ? 'call' : 'possible-call',
+  site: { file, line },
+});
 
-function calleeEvidenceRow({ symbol, file, source, line, kind }: CalleeRow): CallGraphEvidenceRow {
-  return {
-    symbol,
-    shortName: nameInFile(symbol),
-    file,
-    relationship: isExact(source) ? 'resolved-call' : 'source-call-candidate',
-    evidenceStrength: calleeEvidenceStrength(source),
-    evidenceSource: source,
-    line,
-    ...(kind === 'jsx-render' && { interaction: 'render' }),
-  };
-}
+const isTest = ({ file }: CallEdge): boolean => classifyFile(file) === 'test';
 
-const isExact = (source: CallEvidence): boolean => calleeEvidenceStrength(source) === 'exact';
-
-/** One row for each symbol of a file, the first of them. */
-function distinct<T extends { symbol: string; file: string }>(rows: readonly T[]): T[] {
+/** The first edge to each symbol of a file. */
+function distinct(edges: readonly CallEdge[]): CallEdge[] {
   const seen = new Set<string>();
-  return rows.filter(({ symbol, file }) => {
+  return edges.filter(({ symbol, file }) => {
     const key = `${symbol}|${file}`;
     if (seen.has(key)) return false;
     seen.add(key);

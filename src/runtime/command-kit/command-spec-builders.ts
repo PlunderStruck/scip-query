@@ -44,7 +44,6 @@ export const JSON_FILE_OPTION = option(
 const JSON_OPTIONS: readonly CommandOption[] = [
   option('--json', 'Print the whole result as JSON'),
   { ...option('--result-only', 'JSON without what surrounds the result'), implies: { json: true } },
-  { ...option('--compact', 'JSON on one line'), implies: { json: true } },
 ];
 
 export const withJsonOptions = (options: readonly CommandOption[] = []): CommandOption[] => [

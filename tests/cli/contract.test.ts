@@ -4,6 +4,7 @@ import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import type { CliJsonResult } from '../../src/runtime/command-kit/json-output.js';
 import { commandDescriptors } from '../../src/runtime/commands/command-descriptors.js';
+import { readAnswer } from '../support/answers.js';
 import { asks, fingerprint, typed } from '../support/asks.js';
 import { type Outcome, runCli } from '../support/cli.js';
 import { edited, edits } from '../support/edits.js';
@@ -13,7 +14,7 @@ import { type Files, TestProject } from '../support/project.js';
 import { typedPrograms } from '../support/typed-program.js';
 
 /** These print source, in which any word can stand. */
-const PRINT_SOURCE = new Set(['code', 'context', 'similar', 'cleanup-plan', 'outline', 'call-graph']);
+const PRINT_SOURCE = new Set(['code', 'context', 'similar', 'cleanup-plan', 'outline']);
 
 /** What nobody should ever see, whatever they typed. */
 function expectSane(argv: readonly string[], { code, signal, out, err }: Outcome): void {
@@ -28,11 +29,10 @@ function expectSane(argv: readonly string[], { code, signal, out, err }: Outcome
 
 type Place = readonly [file: string, line: number];
 
-const placesInText = (text: string): Place[] =>
-  [...text.matchAll(/([\w./@-]+\.[cm]?[jt]sx?):(\d+)(?:-(\d+))?/g)].flatMap(([, file, from, to]): Place[] => [
-    [file!, Number(from)],
-    ...(to ? [[file!, Number(to)] as const] : []),
-  ]);
+const placesInText = (text: string, files: Files): Place[] =>
+  readAnswer(text, new Set(Object.keys(files))).flatMap(({ file, line }): Place[] =>
+    file !== undefined && line !== undefined ? [[file, line]] : [],
+  );
 
 /** Every line in a JSON result that belongs to a file named beside it. */
 function placesInJson(value: unknown, inherited?: string): Place[] {
@@ -83,10 +83,10 @@ test('whatever is typed, a command answers or says what is wrong, and leaves the
               const versions = argv[0] === 'review' ? [now, original] : [now];
               const outcome = await runCli(project, argv);
               expectSane(argv, outcome);
-              const jsonFlag = argv.some((word) => /^--(?:json|compact|result-only)$/.test(word));
+              const jsonFlag = argv.some((word) => /^--(?:json|result-only)$/.test(word));
               if (!jsonFlag) {
                 if (PRINT_SOURCE.has(argv[0]!)) return;
-                const places = placesInText(outcome.out);
+                const places = placesInText(outcome.out, { ...original, ...now });
                 expectRealPlaces(versions, argv, places);
                 if (outcome.code !== 0 || places.length === 0) return;
                 // The JSON leaves nothing out that the text has.
@@ -95,7 +95,7 @@ test('whatever is typed, a command answers or says what is wrong, and leaves the
                 for (const place of places) if (place[0] in now) expect(known, argv.join(' ')).toContain(String(place));
               } else if (outcome.out !== '') {
                 const json: unknown = JSON.parse(outcome.out);
-                if (argv.includes('--compact')) expect(outcome.out.trimEnd()).not.toContain('\n');
+                expect(outcome.out.trimEnd()).not.toContain('\n');
                 if (!argv.includes('--result-only')) {
                   expect(json).toMatchObject({ kind: 'scip-query-result', schemaVersion: 2, command: argv[0] });
                   expect((json as CliJsonResult).args).toEqual(argv.slice(argv.indexOf('--') + 1));
@@ -163,7 +163,7 @@ test('JSON written to a file is the JSON that would be printed', async () => {
       expect(written.out).toContain(path);
       expect(readFileSync(path, 'utf8')).toBe(printed.out);
       const { result } = JSON.parse(printed.out) as CliJsonResult;
-      const { out } = await runCli(project, [...argv, '--result-only', '--compact']);
+      const { out } = await runCli(project, [...argv, '--result-only']);
       expect(JSON.parse(out)).toEqual(result);
     }
     const refused = await runCli(project, ['--json-output', join(project.home, 'x.json'), 'init']);

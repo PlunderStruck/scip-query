@@ -2,8 +2,10 @@ import { count } from '../../domain/wording.js';
 import * as queries from '../../queries/index.js';
 import type { ArchitectureFileEdge, ArchitectureReport } from '../../queries/graph/architecture.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
-import { booleanOptionValue, reportCommand, stringOptionValue } from '../command-kit/command-execution.js';
-import { option, withJsonOptions } from '../command-kit/command-spec-builders.js';
+import { booleanOptionValue, queryCommand, stringOptionValue } from '../command-kit/command-execution.js';
+import { option } from '../command-kit/command-spec-builders.js';
+import { FILES, fewFiles, more } from './file-tree.js';
+import { sections } from '../command-kit/render.js';
 
 /** Rows per section and imports per dependency before `--full`. */
 const ROWS = 10;
@@ -14,50 +16,57 @@ interface Section {
   /** What in `.scipquery.json` makes it a broken rule, or nothing when it is only worth knowing. */
   rule: string | undefined;
   rows: string[];
+  /** The rows are paths of files. */
+  areFiles?: boolean;
 }
 
-const handleArchitecture = reportCommand({
-  commandName: 'architecture',
-  query: ({ db, opts }) => queries.architecture(db, { scope: stringOptionValue(opts, 'scope') }),
-  emptyMessage: ({ configured }) =>
-    configured ? undefined : 'No boundaries are declared. Add architecture.boundaries to .scipquery.json.',
-  render: (report, { opts }) => {
-    const full = booleanOptionValue(opts, 'full');
-    const { coverage, boundaries } = report;
-    console.log(
-      `${count(coverage.totalFiles, 'file')}, ${coverage.mappedFiles} of them in ${count(boundaries.length, 'boundary', 'boundaries')}` +
-        (coverage.scope
-          ? `. Only files at or below ${coverage.scope}, so circles and unused permissions were not judged.`
-          : ''),
-    );
-    const found = sections(report, full).filter(({ rows }) => rows.length > 0);
-    const broken = found.filter(({ rule }) => rule !== undefined);
-    console.log(
-      broken.length > 0 ? '\nThe declared architecture does not hold.' : '\nThe declared architecture holds.',
-    );
-    for (const section of broken) printSection(section, full);
-    for (const section of found) if (section.rule === undefined) printSection(section, full);
+export const architectureCommandDescriptor: CommandDescriptor = queryCommand(
+  {
+    id: 'architecture',
+    command: 'architecture',
+    group: 'Clean up',
+    description: 'Whether the project keeps the boundaries and dependency rules in its .scipquery.json',
+    options: [
+      option('-s, --scope <path>', 'Only files at or below this path'),
+      option('--full', 'Print every row, and every dependency between boundaries'),
+    ],
+    examples: ['scip-query architecture'],
   },
-  after: (report) => {
-    if (queries.architectureFindingIdentities(report).length > 0) process.exitCode = 1;
+  {
+    query: ({ db, opts }) => queries.architecture(db, { scope: stringOptionValue(opts, 'scope') }),
+    text: (report, { opts }) => {
+      const { configured, coverage, boundaries } = report;
+      if (!configured) return ['No boundaries are declared. Add architecture.boundaries to .scipquery.json.'];
+      const full = booleanOptionValue(opts, 'full');
+      const found = findingSections(report, full).filter(({ rows }) => rows.length > 0);
+      const broken = found.filter(({ rule }) => rule !== undefined);
+      const files = `${count(coverage.totalFiles, 'file')}, ${coverage.mappedFiles} of them in ${count(boundaries.length, 'boundary', 'boundaries')}`;
+      const partly = coverage.scope
+        ? ` Only files at or below ${coverage.scope}, so circles and unused permissions were not judged.`
+        : '';
+      return sections(
+        [`The declared architecture ${broken.length > 0 ? 'does not hold' : 'holds'}: ${files}.${partly}`],
+        ...broken.map((section) => sectionRows(section, full)),
+        ...found.filter(({ rule }) => rule === undefined).map((section) => sectionRows(section, full)),
+      );
+    },
+    after: (report) => {
+      if (queries.architectureFindingIdentities(report).length > 0) process.exitCode = 1;
+    },
   },
-});
+);
 
-function printSection({ title, rule, rows }: Section, full: boolean): void {
+function sectionRows({ title, rule, rows, areFiles }: Section, full: boolean): string[] {
   const own = rows.filter((row) => !row.startsWith('  ')).length;
-  console.log(`\n${title}: ${own}${rule ? `  [${rule}]` : ''}`);
-  let shown = 0;
-  for (const row of rows) {
-    if (!row.startsWith('  ') && ++shown > ROWS && !full) {
-      console.log(`  … ${own - ROWS} more; use --full`);
-      return;
-    }
-    console.log(`  ${row}`);
-  }
+  const heading = `${title}: ${own}${rule ? `  [${rule}]` : ''}`;
+  if (areFiles) return [heading, ...fewFiles(rows, full ? Infinity : FILES)];
+  let seen = 0;
+  const shown = rows.filter((row) => (row.startsWith('  ') ? seen : ++seen) <= ROWS || full);
+  return [heading, ...shown.map((row) => `  ${row}`), ...more(full ? 0 : own - ROWS, 'row')];
 }
 
 /** A row starts at the left; the imports that show it are indented below. */
-function sections(report: ArchitectureReport, full: boolean): Section[] {
+function findingSections(report: ArchitectureReport, full: boolean): Section[] {
   const { coverage, policyCoverage: policy } = report;
   const when = (applies: boolean | undefined, rule: string): string | undefined => (applies ? rule : undefined);
   const imports = (examples: readonly ArchitectureFileEdge[]): string[] =>
@@ -123,6 +132,7 @@ function sections(report: ArchitectureReport, full: boolean): Section[] {
       title: 'Files in no boundary',
       rule: when(policy.requiresCompleteCoverage, 'requireCompleteCoverage'),
       rows: coverage.unmappedFiles,
+      areFiles: true,
     },
     {
       title: 'Files in several boundaries',
@@ -155,16 +165,3 @@ function sections(report: ArchitectureReport, full: boolean): Section[] {
       : []),
   ];
 }
-
-export const architectureCommandDescriptor: CommandDescriptor = {
-  id: 'architecture',
-  command: 'architecture',
-  group: 'Clean up',
-  description: 'Whether the project keeps the boundaries and dependency rules in its .scipquery.json',
-  options: withJsonOptions([
-    option('-s, --scope <path>', 'Only files at or below this path'),
-    option('--full', 'Print every row, and every dependency between boundaries'),
-  ]),
-  examples: ['scip-query architecture'],
-  handler: handleArchitecture,
-};

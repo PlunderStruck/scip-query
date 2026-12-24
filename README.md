@@ -27,22 +27,20 @@ queueJob()  packages/runtime-core/src/scheduler.ts:115-133
 117      const jobId = getId(job)
      …
 
-USED BY  6 places in 6 files
-  packages/runtime-core/__tests__/scheduler.spec.ts:41  (module level)  queueJob(job1)
-  packages/runtime-core/src/apiWatch.ts:236  doWatch()  queueJob(job)
-  packages/runtime-core/src/componentPublicInstance.ts:421  publicPropertiesMap  queueJob(i.update)
-  packages/runtime-core/src/components/BaseTransition.ts:240  BaseTransitionImpl  queueJob(job)
-  packages/runtime-core/src/hmr.ts:177  reload()  queueJob(update)
-  packages/runtime-core/src/renderer.ts:1654  baseCreateRenderer()  effect.scheduler = () => queueJob(job)
+Used by 6 in 6 files
+  packages/runtime-core/src/
+    apiWatch.ts:236 doWatch()  queueJob(job)
+    componentPublicInstance.ts:421 publicPropertiesMap  queueJob(i.update)
+    hmr.ts:177 reload()  queueJob(update)
+    renderer.ts:1654 baseCreateRenderer()  effect.scheduler = () => queueJob(job)
+  packages/runtime-core/src/components/BaseTransition.ts:240 BaseTransitionImpl  queueJob(job)
+  packages/runtime-core/__tests__/scheduler.spec.ts:41  queueJob(job1)
 
-CALLS
-  packages/runtime-core/src/scheduler.ts:117  getId  const jobId = getId(job)
-  packages/runtime-core/src/scheduler.ts:126  findInsertionIndex()  queue.splice(findInsertionIndex(jobId), 0, job)
-  packages/runtime-core/src/scheduler.ts:131  queueFlush()  queueFlush()
+Calls, first at line
+  packages/runtime-core/src/scheduler.ts  getId 117, findInsertionIndex() 126, queueFlush() 131
 
-ALSO REACHED THROUGH THOSE USERS
-  packages/runtime-core/src/apiWatch.ts  watch()  [2 steps]
-  …
+Used through those by 110 more symbols in 34 files (scip-query affected queueJob)
+  packages/runtime-core/src/: apiWatch.ts, component.ts, componentPublicInstance.ts, hmr.ts, …
 ```
 
 That took 75 ms in the repository of Vue.
@@ -77,7 +75,7 @@ There is nothing to configure and nothing to keep running. Every command first b
 | Remove it, with everything only it needed            | `scip-query cleanup-plan --patch \| git apply` |
 | Does the code keep our dependency rules?             | `scip-query architecture`                      |
 
-There are [28 commands](docs/COMMAND_REFERENCE.md). [What to ask when](docs/AGENT_GUIDE.md) goes through them by situation. All of them print text for people and agents, and [JSON](docs/CLI_JSON_OUTPUT.md) for programs.
+There are [28 commands](docs/COMMAND_REFERENCE.md). [What to ask when](docs/AGENT_GUIDE.md) goes through them by situation. All of them print short text for agents and people, and [JSON](docs/CLI_JSON_OUTPUT.md) for programs.
 
 ## Fast enough to use on every edit
 
@@ -88,6 +86,12 @@ There are [28 commands](docs/COMMAND_REFERENCE.md). [What to ask when](docs/AGEN
 | [VS Code](https://github.com/microsoft/vscode)  | 16,343 | 5,953,179 |       6.2 s |    0.26 s |                0.4 s |
 
 These are times for the whole command, on 16 threads of a Linux server. The commands that look at every function of a project take longer in VS Code: `health` 0.7 s, `dead` 2.0 s, `review` 2.2 s, `cleanup-plan` 4.3 s.
+
+## Short enough to read
+
+An agent pays for every word it reads. So the answers name a folder once and the files below it, put the most important rows first, and stop before they get long. What they leave out, they count, and `--full` prints it. No answer is longer than about 2,500 tokens, in a project of any size, unless you ask for source or for more.
+
+Searching Vue for the word `track` gives 117 lines and 3,000 tokens. `scip-query refs Dep.track` gives the 7 lines that use that method, in 60 tokens.
 
 ## Accurate enough to act on
 

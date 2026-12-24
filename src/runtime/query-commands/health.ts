@@ -8,14 +8,16 @@ import type { LeftOut, SourceSelection } from '../../queries/health/health.js';
 import type { SuppressionDecision } from '../../queries/health/suppressions.js';
 import { isUnnamed, type FunctionRow } from '../../storage/function-rows.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
-import { option, parsePositiveInteger, withJsonOptions } from '../command-kit/command-spec-builders.js';
+import { option, parsePositiveInteger } from '../command-kit/command-spec-builders.js';
 import {
   booleanOptionValue,
-  reportCommand,
+  queryCommand,
   rowLimit,
   stringOptionValue,
   type CommandOptions,
 } from '../command-kit/command-execution.js';
+import { commonFolder, fewFiles, fewRows, fileTree, more, perFile } from './file-tree.js';
+import { sections, titled } from '../command-kit/render.js';
 
 const SELECTION_OPTIONS = [
   option('-s, --scope <path>', 'Only files at or below this path'),
@@ -43,31 +45,57 @@ const RULE_TITLES: Record<FindingRule, string> = {
   duplication: 'Functions repeated elsewhere',
 };
 
-/** Places and details printed per finding before `--full`. */
-const FEW = 3;
+/** Places printed per finding before `--full`. */
+const PLACES = 3;
 
-function printFinding(finding: Finding, full: boolean, label = ''): void {
-  const { id, summary, sites, details } = finding;
-  const [first] = sites;
-  if (sites.length === 1) console.log(`  ${first!.file}:${first!.line}  ${label}${summary}`);
-  else {
-    console.log(`  ${label}${summary}`);
-    // Details of a finding with several places name the places themselves.
-    if (details.length === 0 || !full)
-      printSome(
-        sites.map(({ file, line, name }) => `${file}:${line}${name ? ` ${name}` : ''}`),
-        full,
-      );
-  }
-  if (!full) return;
-  printSome(details, full);
-  console.log(`    id ${id}`);
+/** What a finding says below the title of its rule. */
+const summaryBelowTitle = ({ rule, summary }: Finding): string =>
+  rule === 'broken-dependency' ? summary.replace(/ matches no file$/, '') : summary;
+
+/** Findings with one place, by file, then those with several or none. */
+function findingRows(
+  findings: readonly Finding[],
+  full: boolean,
+  say: (finding: Finding) => string = ({ summary }) => summary,
+): string[] {
+  if (full) return findings.flatMap((finding) => detailedRows(finding, say(finding)));
+  return [
+    ...fileTree(
+      perFile(
+        findings.filter(({ sites }) => sites.length === 1),
+        ({ sites }) => sites[0]!.file,
+        (finding) => `${finding.sites[0]!.line} ${say(finding)}`,
+      ),
+    ),
+    ...findings
+      .filter(({ sites }) => sites.length !== 1)
+      .flatMap((finding) => [`  ${say(finding)}`, ...placeRows(finding, PLACES)]),
+  ];
 }
 
-function printSome(rows: readonly string[], full: boolean): void {
-  const shown = full ? rows : rows.slice(0, FEW);
-  for (const row of shown) console.log(`    ${row}`);
-  if (rows.length > shown.length) console.log(`    … ${rows.length - shown.length} more`);
+/** A finding with everything that makes it up, and the id that `suppress` takes. */
+function detailedRows(finding: Finding, text: string): string[] {
+  const { id, sites, details } = finding;
+  const [first, ...others] = sites;
+  const alone = first !== undefined && others.length === 0;
+  // The details of some findings name each place again, with what is there.
+  const named = sites.every(({ file, line }, at) => details[at]?.startsWith(`${file}:${line} `));
+  const own = alone ? `${first.file}:` : '';
+  return [
+    `  ${alone ? `${own}${first.line} ` : ''}${text}`,
+    ...(alone || named ? [] : placeRows(finding, Infinity)),
+    ...details.map((detail) => `    ${own && detail.startsWith(own) ? detail.slice(own.length) : detail}`),
+    `    id ${id}`,
+  ];
+}
+
+function placeRows({ sites }: Finding, limit: number): string[] {
+  if (sites.length === 0) return [];
+  const folder = commonFolder(sites.slice(0, limit).map(({ file }) => file));
+  const places = sites
+    .slice(0, limit)
+    .map(({ file, line, name }) => `${file.slice(folder.length)}:${line}${name ? ` ${name}` : ''}`);
+  return [`    ${folder ? `${folder}: ` : ''}${places.join(', ')}`, ...more(sites.length - limit, 'place', '    ')];
 }
 
 /** Findings that somebody accepted are out of the way until `--full` asks for them. */
@@ -81,18 +109,18 @@ function openFindings<F extends Finding>(
   return findings.map((one) => (accepted.has(one.id) ? { ...one, summary: `(accepted) ${one.summary}` } : one));
 }
 
-function printSuppressions(decisions: readonly SuppressionDecision[], full: boolean): void {
+function suppressionRows(decisions: readonly SuppressionDecision[], full: boolean): string[] {
   const accepted = decisions.filter(({ outcome }) => outcome === 'accepted').length;
-  if (accepted > 0)
-    console.log(
-      `\n${count(accepted, 'finding')} accepted in .scipquery/suppressions${full ? '' : '; --full lists them'}.`,
-    );
-  for (const { id, check, outcome, reasons } of decisions) {
-    const what = `The suppression of ${id ?? check ?? 'something without an id'}`;
-    if (outcome === 'unmatched') {
-      if (full) console.log(`${what} is not needed here. ${reasons.join(' ')}`);
-    } else if (outcome !== 'accepted') console.log(`${what} no longer counts. ${reasons.join(' ')}`);
-  }
+  return [
+    ...(accepted > 0
+      ? [`${count(accepted, 'finding')} accepted in .scipquery/suppressions${full ? '' : ' (--full)'}`]
+      : []),
+    ...decisions.flatMap(({ id, check, outcome, reasons }) => {
+      const what = `The suppression of ${id ?? check ?? 'something without an id'}`;
+      if (outcome === 'unmatched') return full ? [`${what} is not needed here. ${reasons.join(' ')}`] : [];
+      return outcome === 'accepted' ? [] : [`${what} no longer counts. ${reasons.join(' ')}`];
+    }),
+  ];
 }
 
 const LEFT_OUT: Record<LeftOut, (files: number) => string> = {
@@ -107,101 +135,152 @@ const coverageSummary = ({ measuredFunctions, outdated, unmeasured }: CoverageUs
     ...(unmeasured.length > 0 ? [`${count(unmeasured.length, 'file')} not in the report`] : []),
   ].join(', ');
 
-const handleHealth = reportCommand({
-  commandName: 'health',
-  query: ({ db, opts }) => {
-    const report = health(db, selectionFrom(opts));
-    if (booleanOptionValue(opts, 'check') && report.blocking.length > 0) process.exitCode = 1;
-    return report;
+export const healthCommandDescriptor: CommandDescriptor = queryCommand(
+  {
+    id: 'health',
+    command: 'health',
+    group: 'Clean up',
+    description: 'Broken imports, import circles, architecture violations, complex functions and repeated code',
+    options: [
+      ...SELECTION_OPTIONS,
+      option('-n, --limit <n>', 'Findings per rule (default 5)', parsePositiveInteger),
+      option('--full', 'Print every finding and what makes it up'),
+      option('--check', 'Exit 1 when a finding follows from the code alone and is not suppressed'),
+    ],
+    examples: ['scip-query health', 'scip-query health --scope src/queries --full'],
   },
-  render: ({ files, functions, leftOut, findings: all, blocking, suppressions, coverage }, { opts }) => {
-    const full = booleanOptionValue(opts, 'full');
-    const findings = openFindings(all, suppressions, full);
-    const limit = rowLimit(opts, 5);
-    console.log(`${count(files, 'TypeScript and JavaScript file')}, ${count(functions, 'function')}`);
-    const skipped = (Object.keys(LEFT_OUT) as LeftOut[]).filter((reason) => leftOut[reason] > 0);
-    if (skipped.length > 0)
-      console.log(`Left out: ${skipped.map((reason) => LEFT_OUT[reason](leftOut[reason])).join(', ')}`);
-    if (coverage) console.log(coverageSummary(coverage));
-    if (findings.length === 0) console.log('\nNo findings.');
-    for (const rule of FINDING_RULES) {
-      const group = findings.filter((finding) => finding.rule === rule);
-      if (group.length === 0) continue;
-      const shown = group.slice(0, limit);
-      console.log(
-        `\n${RULE_TITLES[rule]}: ${group.length}${shown.length < group.length ? `, worst ${shown.length} shown` : ''}`,
+  {
+    query: ({ db, opts }) => {
+      const report = health(db, selectionFrom(opts));
+      if (booleanOptionValue(opts, 'check') && report.blocking.length > 0) process.exitCode = 1;
+      return report;
+    },
+    text: ({ files, functions, leftOut, findings: all, blocking, suppressions, coverage }, { opts }) => {
+      const full = booleanOptionValue(opts, 'full');
+      const findings = openFindings(all, suppressions, full);
+      const limit = rowLimit(opts, 5);
+      const skipped = (Object.keys(LEFT_OUT) as LeftOut[]).filter((reason) => leftOut[reason] > 0);
+      return sections(
+        [
+          `${count(files, 'TypeScript and JavaScript file')}, ${count(functions, 'function')}` +
+            (skipped.length > 0
+              ? `, without ${skipped.map((reason) => LEFT_OUT[reason](leftOut[reason])).join(' and ')}`
+              : ''),
+          ...(coverage ? [coverageSummary(coverage)] : []),
+          ...(findings.length === 0 ? ['No findings.'] : []),
+        ],
+        ...FINDING_RULES.map((rule) => {
+          const group = findings.filter((finding) => finding.rule === rule);
+          const omitted = group.length > limit ? `, the worst ${limit}` : '';
+          return titled(
+            `${RULE_TITLES[rule]}: ${group.length}${omitted}`,
+            findingRows(group.slice(0, limit), full, summaryBelowTitle),
+          );
+        }),
+        [
+          ...suppressionRows(suppressions, full),
+          ...(blocking.length > 0 && booleanOptionValue(opts, 'check')
+            ? [`--check fails on ${blocking.length} of these.`]
+            : []),
+        ],
       );
-      for (const finding of shown) printFinding(finding, full);
-    }
-    printSuppressions(suppressions, full);
-    if (blocking.length > 0) console.log(`\n--check fails on ${blocking.length} of these.`);
+    },
   },
-});
+);
 
 const CHANGE_TITLES = { new: 'New findings', worse: 'Worse than before', fixed: 'Fixed' } as const;
 
-const handleReview = reportCommand({
-  commandName: 'review',
-  query: ({ db, opts }) => {
-    const report = review(db, { ...selectionFrom(opts), base: stringOptionValue(opts, 'base') });
-    if (booleanOptionValue(opts, 'check') && report.blocking.length > 0) process.exitCode = 1;
-    return report;
+export const reviewCommandDescriptor: CommandDescriptor = queryCommand(
+  {
+    id: 'review',
+    command: 'review',
+    group: 'Before and after a change',
+    description: 'What the current changes did to functions, findings and imports, compared with a Git commit',
+    options: [
+      option('--base <ref>', 'Commit to compare the working tree with (default HEAD)'),
+      ...SELECTION_OPTIONS,
+      option('-n, --limit <n>', 'Rows per list (default 20)', parsePositiveInteger),
+      option('--full', 'Print every row, what makes up each finding, and findings the change did not cause'),
+      option('--check', 'Exit 1 when a new or worse finding follows from the code alone and is not suppressed'),
+    ],
+    examples: ['scip-query review', 'scip-query review --base main'],
   },
-  toJson: ({ functions, ...report }) => ({ ...report, functions: functions.map(functionChangeForJson) }),
-  render: (report, { opts }) => {
-    const full = booleanOptionValue(opts, 'full');
-    const limit = rowLimit(opts, 20);
-    const findings = openFindings(report.findings, report.suppressions, full);
-    console.log(changeSummary(report));
-    if (report.coverage) console.log(coverageSummary(report.coverage));
-    for (const change of ['new', 'worse', 'fixed'] as const) {
-      const group = findings.filter((finding) => finding.change === change);
-      if (group.length === 0) continue;
-      console.log(`\n${CHANGE_TITLES[change]}: ${group.length}`);
-      for (const finding of group.slice(0, limit)) printFinding(finding, full, `[${finding.rule}] `);
-      printOmitted(group.length - limit);
-    }
-    const same = findings.filter(({ change }) => change === 'same');
-    if (full && same.length > 0) {
-      console.log(`\nThere before as well, in changed code: ${same.length}`);
-      for (const finding of same) printFinding(finding, full, `[${finding.rule}] `);
-    }
-    printFunctionChanges(report.functions, limit);
-    if (report.importers.length > 0) {
-      console.log(`\nUnchanged files that import changed ones: ${report.importers.length}`);
-      for (const file of report.importers.slice(0, limit)) console.log(`  ${file}`);
-      printOmitted(report.importers.length - limit);
-    }
-    printSuppressions(report.suppressions, full);
-    if (same.length > 0 && !full)
-      console.log(`\n${count(same.length, 'finding')} in changed code not caused by the change; --full lists them.`);
-    if (report.blocking.length > 0)
-      console.log(`\n--check fails on ${report.blocking.length} of the new and worse findings.`);
+  {
+    query: ({ db, opts }) => {
+      const report = review(db, { ...selectionFrom(opts), base: stringOptionValue(opts, 'base') });
+      if (booleanOptionValue(opts, 'check') && report.blocking.length > 0) process.exitCode = 1;
+      return report;
+    },
+    toJson: ({ functions, ...report }) => ({ ...report, functions: functions.map(functionChangeForJson) }),
+    text: (report, { opts }) => {
+      const full = booleanOptionValue(opts, 'full');
+      const limit = rowLimit(opts, 20);
+      const findings = openFindings(report.findings, report.suppressions, full);
+      const same = findings.filter(({ change }) => change === 'same');
+      const labelled = ({ rule, summary }: Finding): string => `[${rule}] ${summary}`;
+      return sections(
+        [...changeSummary(report), ...(report.coverage ? [coverageSummary(report.coverage)] : [])],
+        ...(['new', 'worse', 'fixed'] as const).map((change) => {
+          const group = findings.filter((finding) => finding.change === change);
+          return titled(`${CHANGE_TITLES[change]}: ${group.length}`, [
+            ...findingRows(group.slice(0, limit), full, labelled),
+            ...more(group.length - limit, 'finding'),
+          ]);
+        }),
+        full ? titled(`There before as well, in changed code: ${same.length}`, findingRows(same, full, labelled)) : [],
+        ...functionChangeSections(report.functions, limit),
+        titled(
+          `Unchanged files that import changed ones: ${report.importers.length}`,
+          fewFiles(report.importers, full ? Infinity : undefined),
+        ),
+        [
+          ...suppressionRows(report.suppressions, full),
+          ...(same.length > 0 && !full
+            ? [`${count(same.length, 'finding')} in changed code not caused by the change (--full)`]
+            : []),
+          ...(report.blocking.length > 0 && booleanOptionValue(opts, 'check')
+            ? [`--check fails on ${report.blocking.length} of the new and worse findings.`]
+            : []),
+        ],
+      );
+    },
   },
-});
+);
 
-function printOmitted(rows: number): void {
-  if (rows > 0) console.log(`  … ${rows} more; use --full or --limit`);
-}
-
-function changeSummary({ base, files, otherFiles, functions }: ReviewReport): string {
+function changeSummary({ base, files, otherFiles, functions }: ReviewReport): string[] {
   const changes = (['added', 'changed', 'moved', 'removed'] as const).flatMap((change) => {
     const amount = functions.filter((one) => one.change === change).length;
     return amount > 0 ? `${amount} ${change}` : [];
   });
   return [
-    `Compared with ${base.slice(0, 12)}: ${count(files.length, 'TypeScript and JavaScript file')} changed, ${count(otherFiles.length, 'other file')}`,
-    `Functions: ${changes.join(', ') || 'none changed'}`,
-  ].join('\n');
+    `Compared with ${base.slice(0, 12)}: ${count(files.length, 'TypeScript and JavaScript file')} and ${count(otherFiles.length, 'other file')} changed; functions: ${changes.join(', ') || 'none'}`,
+  ];
 }
 
-function printFunctionChanges(functions: readonly FunctionChange[], limit: number): void {
+/** Functions whose complexity changed, the largest increase first, and the names of the others. */
+function functionChangeSections(functions: readonly FunctionChange[], limit: number): string[][] {
   const named = functions.filter(({ after, before }) => !isUnnamed((after ?? before)!));
-  if (named.length === 0) return;
-  console.log('\nChanged functions, largest increase in complexity first');
-  const ordered = [...named].sort((left, right) => growth(right) - growth(left));
-  for (const change of ordered.slice(0, limit)) console.log(`  ${functionChangeRow(change)}`);
-  printOmitted(ordered.length - limit);
+  const [grown, same] = [named.filter((one) => growth(one) !== 0), named.filter((one) => growth(one) === 0)];
+  const ordered = [...grown].sort((left, right) => growth(right) - growth(left));
+  return [
+    titled('Functions by the change of their cyclomatic and cognitive complexity', [
+      ...ordered.slice(0, limit).map((one) => `  ${functionChangeRow(one)}`),
+      ...more(ordered.length - limit, 'function'),
+    ]),
+    titled(
+      'Other changed functions',
+      fewRows(
+        same,
+        limit,
+        'function',
+        ({ before, after }) => (after ?? before)!.file,
+        ({ change, before, after }) => {
+          const { startLine, name } = (after ?? before)!;
+          return `${startLine + 1} ${name}${change === 'changed' ? '' : ` (${change})`}`;
+        },
+      ),
+    ),
+  ];
 }
 
 const growth = ({ before, after }: FunctionChange): number =>
@@ -209,12 +288,10 @@ const growth = ({ before, after }: FunctionChange): number =>
 
 function functionChangeRow({ change, before, after }: FunctionChange): string {
   const row = (after ?? before)!;
-  const measure = (name: 'cyclomatic' | 'cognitive'): string =>
-    before && after && before[name] !== after[name]
-      ? `${name} ${before[name]} → ${after[name]}`
-      : `${name} ${row[name]}`;
+  const measures = (one: FunctionRow | undefined): string => (one ? `${one.cyclomatic}/${one.cognitive}` : '');
   const from = change === 'moved' ? ` from ${before!.file}:${before!.startLine + 1} ${before!.name}` : '';
-  return `${change.padEnd(7)}  ${row.file}:${row.startLine + 1} ${row.name}${from}  ${measure('cyclomatic')}, ${measure('cognitive')}`;
+  const amount = before && after ? `${measures(before)} → ${measures(after)}` : `${change} ${measures(row)}`;
+  return `${row.file}:${row.startLine + 1} ${row.name}${from}  ${amount}`;
 }
 
 const functionChangeForJson = ({ change, before, after }: FunctionChange): object => ({
@@ -232,34 +309,3 @@ const functionForJson = ({ file, name, startLine, endLine, cyclomatic, cognitive
   cognitive,
   tokens,
 });
-
-export const reviewCommandDescriptor: CommandDescriptor = {
-  id: 'review',
-  command: 'review',
-  group: 'Before and after a change',
-  description: 'What the current changes did to functions, findings and imports, compared with a Git commit',
-  options: withJsonOptions([
-    option('--base <ref>', 'Commit to compare the working tree with (default HEAD)'),
-    ...SELECTION_OPTIONS,
-    option('-n, --limit <n>', 'Rows per list (default 20)', parsePositiveInteger),
-    option('--full', 'Print every row, what makes up each finding, and findings the change did not cause'),
-    option('--check', 'Exit 1 when a new or worse finding follows from the code alone and is not suppressed'),
-  ]),
-  examples: ['scip-query review', 'scip-query review --base main'],
-  handler: handleReview,
-};
-
-export const healthCommandDescriptor: CommandDescriptor = {
-  id: 'health',
-  command: 'health',
-  group: 'Clean up',
-  description: 'Broken imports, import circles, architecture violations, complex functions and repeated code',
-  options: withJsonOptions([
-    ...SELECTION_OPTIONS,
-    option('-n, --limit <n>', 'Findings per rule (default 5)', parsePositiveInteger),
-    option('--full', 'Print every finding and what makes it up'),
-    option('--check', 'Exit 1 when a finding follows from the code alone and is not suppressed'),
-  ]),
-  examples: ['scip-query health', 'scip-query health --scope src/queries --full'],
-  handler: handleHealth,
-};
