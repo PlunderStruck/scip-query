@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { code } from '../../src/queries/navigation/code.js';
+import { codeBatch } from '../../src/queries/navigation/code.js';
 import { outline, type OutlineNode } from '../../src/queries/navigation/outline.js';
 import { checkPrograms } from '../support/check-programs.js';
 import { isInClass } from '../support/program.js';
@@ -10,9 +10,9 @@ test('code gives the exact text of a declaration', async () => {
       const { selector, file, startLine, endLine } = unit;
       const lines = files[file]!.split('\n');
       const [from, to] = isInClass(unit) ? [startLine + 1, endLine - 1] : [startLine, endLine];
-      const found = code(db, selector)!;
-      expect([found.relativePath, found.startLine, found.endLine]).toEqual([file, from, to]);
-      expect(found.source).toBe(lines.slice(from, to + 1).join('\n'));
+      const [found] = codeBatch(db, [selector]).entries[0]!.results;
+      expect([found?.relativePath, found?.startLine, found?.endLine]).toEqual([file, from, to]);
+      expect(found?.source).toBe(lines.slice(from, to + 1).join('\n'));
     }
   });
 });

@@ -29,6 +29,7 @@
         "kind": { "const": "automated-adjudication" },
         "reasonCode": {
           "enum": [
+            "accepted",
             "entry-surface",
             "generated-code",
             "compatibility-shim",
@@ -41,7 +42,6 @@
         },
         "decidedBy": { "enum": ["agent", "human"] },
         "policyVersion": { "const": 1 },
-        "observation": { "$ref": "./observation-receipt.schema.json" },
         "evidence": {
           "type": "array",
           "minItems": 1,

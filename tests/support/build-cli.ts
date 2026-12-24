@@ -10,7 +10,9 @@ export default async function setup(): Promise<void> {
   await build({
     config: false,
     silent: true,
-    entry: { cli: join(ROOT, 'src/runtime/cli.ts'), 'cli-main': join(ROOT, 'src/runtime/cli-main.ts') },
+    entry: Object.fromEntries(
+      ['cli', 'cli-main', 'update-check'].map((name) => [name, join(ROOT, `src/runtime/${name}.ts`)]),
+    ),
     external: ['./cli-main.js'],
     outDir: TEST_BUILD,
     format: ['esm'],

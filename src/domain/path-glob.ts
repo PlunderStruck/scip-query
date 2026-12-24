@@ -1,7 +1,4 @@
-/**
- * Match the repository's deliberately narrow path-glob vocabulary: literal
- * paths, one-level `*`, or recursive `**` suffixes.
- */
+/** Whether a path is what a pattern names: a file, a folder with everything below it, `folder/*` or `folder/**`. */
 export function matchesPathGlob(pattern: string, relativePath: string): boolean {
   const normalizedPattern = normalizePathGlobValue(pattern);
   const normalizedPath = normalizePathGlobValue(relativePath);
@@ -18,7 +15,7 @@ export function matchesPathGlob(pattern: string, relativePath: string): boolean 
   }
   if (normalizedPattern === '**') return true;
   if (normalizedPattern === '*') return normalizedPath.length > 0 && !normalizedPath.includes('/');
-  return normalizedPattern === normalizedPath;
+  return normalizedPattern === normalizedPath || normalizedPath.startsWith(`${normalizedPattern}/`);
 }
 
 function normalizePathGlobValue(path: string): string {

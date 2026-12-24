@@ -10,10 +10,9 @@ export { affected } from './graph/affected.js';
 export { cleanupPlan } from './cleanup/cleanup-plan.js';
 export { coChange } from './cleanup/co-change.js';
 export { repositoryContext } from './impact/context.js';
-export { checkArchitectureBaseline } from './graph/architecture-baseline.js';
 export { createBaseContentReader, readBaseContents } from './impact/base-content.js';
 export { diffImpact, diffImpactPlan } from './impact/diff-impact.js';
-export { code, codeBatch } from './navigation/code.js';
+export { codeBatch } from './navigation/code.js';
 
 export type { RefResult } from './navigation/refs.js';
 export type { DepResult } from './navigation/deps.js';
@@ -39,7 +38,6 @@ export type {
   CodeFileCoverage,
   CodeFileDefinitionLedgerEntry,
   CodeFileMemberMode,
-  CodeRangeCoverage,
   CodeResolutionCandidate,
   CodeResult,
   CodeSelectorKind,

@@ -2,6 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { LANGUAGE_SOURCE_EXTENSIONS } from '../../domain/project-input.js';
 import type { SupportedLanguage } from '../../domain/types.js';
+import { findingWithId } from '../../queries/health/find-finding.js';
 import { detectLanguages } from '../../reindex/detect.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { readSuppressionDir } from '../../storage/suppression-store.js';
@@ -12,13 +13,12 @@ import {
   commandOptions,
   dbCommand,
   numberOptionValue,
-  printJsonEnvelope,
   stringArrayOptionValue,
   stringOptionValue,
 } from '../command-kit/command-execution.js';
+import { printJson } from '../command-kit/json-output.js';
 import { initProjectConfigDetailed, loadProjectConfig, SUPPORTED_LANGUAGES, validateProjectConfig } from '../config.js';
 import { getIndexFreshness, type IndexFreshness } from '../index-freshness.js';
-import { currentCliIndexGenerationObservationReceipt } from '../observation-receipt.js';
 import { describeIndexer, getProjectReadiness, type ProjectReadiness } from '../project-readiness.js';
 import { reindexConfiguredProject } from '../project-reindex.js';
 import {
@@ -33,27 +33,18 @@ import { promptSetupChecklist } from '../setup-wizard.js';
 import { installSkills } from '../setup.js';
 import {
   buildAutomatedSuppressionDecision,
-  formatSuppressionWriteReceipt,
+  describeSuppressionWrite,
   writeSuppressionFile,
 } from '../suppression-writer.js';
-import { formatUninstallReport, runUninstall, selectUninstallScope } from '../uninstall.js';
-import { evaluateArchitectureStop, renderArchitectureStopOutput } from './architecture-stop-hook.js';
+import { formatUninstallReport, runUninstall } from '../uninstall.js';
+import { architectureStop, readHookInput } from './architecture-stop-hook.js';
 
 // Commands that change something or describe the installation. Commands that
 // answer questions about a project live under runtime/query-commands.
 const SUPPORTED_LANGUAGE_SET = new Set<SupportedLanguage>(SUPPORTED_LANGUAGES);
 
 export const handleArchitectureStopHook = dbCommand(({ db }) => {
-  try {
-    const evaluation = evaluateArchitectureStop(resolveProjectRoot(), db);
-    process.stdout.write(`${JSON.stringify(renderArchitectureStopOutput(evaluation))}\n`);
-  } catch (error) {
-    const reason =
-      'scip-query could not verify architecture at Stop: ' +
-      `${error instanceof Error ? error.message : String(error)}. ` +
-      'The Stop was blocked because the architecture result is unknown.';
-    process.stdout.write(`${JSON.stringify({ decision: 'block', reason })}\n`);
-  }
+  console.log(JSON.stringify(architectureStop(db, readHookInput())));
 });
 
 function supportedLanguages(values: readonly string[]): SupportedLanguage[] {
@@ -77,7 +68,7 @@ export async function handleReindex(rawOpts: unknown): Promise<void> {
     trigger: { kind: 'manual-cli', detail: 'scip-query reindex' },
     onStatus: json ? undefined : console.log,
   });
-  if (json) return printJsonEnvelope('reindex', [], opts, result);
+  if (json) return printJson('reindex', [], opts, result);
   console.log(describeReindex(result));
 }
 
@@ -93,7 +84,7 @@ interface StatusReport {
 export async function handleStatus(rawOpts: unknown): Promise<void> {
   const opts = commandOptions(rawOpts);
   const report = await projectStatus();
-  if (booleanOptionValue(opts, 'json')) return printJsonEnvelope('status', [], opts, report);
+  if (booleanOptionValue(opts, 'json')) return printJson('status', [], opts, report);
   const { projectRoot, dbPath, freshness, stats, leftOut = [] } = report;
   console.log(`Project:  ${projectRoot}`);
   console.log(`Index:    ${dbPath}`);
@@ -167,7 +158,7 @@ export async function handleDoctor(rawOpts: unknown): Promise<void> {
     readiness.languages.length > 0 &&
     readiness.indexers.every((indexer) => indexer.runnable);
   if (booleanOptionValue(opts, 'json'))
-    printJsonEnvelope('doctor', [], opts, { projectRoot, ok, configDiagnostics, readiness, freshness });
+    printJson('doctor', [], opts, { projectRoot, ok, configDiagnostics, readiness, freshness });
   else {
     console.log(`Doctor: ${ok ? 'OK' : 'needs attention'}`);
     for (const { level, path, message } of configDiagnostics) console.log(`${level.toUpperCase()} ${path}: ${message}`);
@@ -184,16 +175,17 @@ function renderReadiness({ languages, indexers, checkers, gitAvailable }: Projec
   if (!gitAvailable) console.log('Git:      not a Git checkout, so review, diff-impact and co-change have no history');
 }
 
-export function handleInstallSkills(rawOpts: unknown): void {
-  const opts = commandOptions(rawOpts);
-  const result = installSkills({ all: booleanOptionValue(opts, 'all') });
-  const total = result.installed.length + result.alreadyLinked.length;
-  console.log(
-    `\n${result.installed.length} installed, ${result.alreadyLinked.length} already linked, ${result.pruned.length} pruned, ${result.skipped.length} skipped.`,
-  );
-  if (total > 0) {
-    console.log('Skills will be available in your next Claude Code / Codex session.');
-  }
+export function handleInstallSkills(): void {
+  const { installed, alreadyLinked, pruned, skipped } = installSkills();
+  if (installed.length + alreadyLinked.length + skipped.length === 0)
+    throw new Error('Found no agent to install skills for: the home folder has no .claude, .codex or .agents.');
+  const counts = [
+    `${installed.length} installed`,
+    `${alreadyLinked.length} there already`,
+    ...(pruned.length > 0 ? [`${pruned.length} old removed`] : []),
+    ...(skipped.length > 0 ? [`${skipped.length} left alone`] : []),
+  ];
+  console.log(`\n${counts.join(', ')}. Agents see new skills when they start.`);
 }
 
 export function handleInit(): void {
@@ -222,7 +214,7 @@ export function handleConfigValidate(rawOpts: unknown): void {
     })),
   ];
   if (booleanOptionValue(opts, 'json')) {
-    printJsonEnvelope('config-validate', [], opts, { diagnostics });
+    printJson('config-validate', [], opts, { diagnostics });
   } else if (diagnostics.length === 0) {
     console.log('Config OK.');
   } else {
@@ -233,54 +225,35 @@ export function handleConfigValidate(rawOpts: unknown): void {
   if (diagnostics.some((diagnostic) => diagnostic.level === 'error')) process.exitCode = 1;
 }
 
-export function handleSuppress(id: unknown, rawOpts: unknown): void {
-  const opts = commandOptions(rawOpts);
-  const reason = stringOptionValue(opts, 'reason');
-  if (!reason || reason.trim() === '') {
-    console.error('error: suppress requires --reason <text>.');
-    process.exitCode = 1;
-    return;
-  }
-  const reasonCode = stringOptionValue(opts, 'reasonCode');
-  const evidence = stringArrayOptionValue(opts, 'evidence');
-  if (!reasonCode || evidence.length === 0) {
-    console.error(
-      'error: suppress requires --reason-code <code> and at least one --evidence <source|config|test|graph>:<referent> so automatic adjudication has inspectable counterevidence.',
-    );
-    process.exitCode = 1;
-    return;
-  }
-  try {
-    const projectRoot = resolveProjectRoot();
-    const observation = (() => {
-      if (!evidence.some((entry) => entry.startsWith('graph:'))) return undefined;
-      try {
-        return withDb(() => currentCliIndexGenerationObservationReceipt());
-      } catch {
-        return undefined;
-      }
-    })();
-    const suppression = {
-      id: String(id),
-      check: stringOptionValue(opts, 'check'),
-      file: stringOptionValue(opts, 'file'),
+export const handleSuppress = dbCommand(({ db, args, opts }) => {
+  const id = String(args[0]);
+  const reason = stringOptionValue(opts, 'reason')?.trim();
+  if (!reason) throw new Error('Say with --reason why the finding does not call for a change.');
+  const finding = findingWithId(db, id, stringOptionValue(opts, 'base'));
+  if (!finding)
+    throw new Error(`There is no finding ${JSON.stringify(id)}. health --full and review --full print the id of each.`);
+  const { projectRoot } = db.config;
+  const suppression = {
+    id,
+    check: finding.rule,
+    reason,
+    expiresAt: stringOptionValue(opts, 'expiresAt'),
+    decision: buildAutomatedSuppressionDecision(
+      projectRoot,
+      stringOptionValue(opts, 'reasonCode') ?? 'accepted',
+      new Set([...finding.sites.map(({ file }) => `source:${file}`), ...stringArrayOptionValue(opts, 'evidence')]),
       reason,
-      expiresAt: stringOptionValue(opts, 'expiresAt'),
-      decision: buildAutomatedSuppressionDecision(projectRoot, reasonCode, evidence, reason, observation),
-    };
-    const result = writeSuppressionFile(projectRoot, suppression, {
-      expectedRevision: stringOptionValue(opts, 'replace'),
-    });
-    if (booleanOptionValue(opts, 'json')) {
-      printJsonEnvelope('suppress', [String(id)], opts, result);
-      return;
-    }
-    for (const line of formatSuppressionWriteReceipt(result, suppression)) console.log(line);
-  } catch (err) {
-    console.error(`error: ${err instanceof Error ? err.message : err}`);
-    process.exitCode = 1;
-  }
-}
+      () => db.generation.identity,
+    ),
+  };
+  if (suppression.expiresAt && !(Date.parse(suppression.expiresAt) > Date.now()))
+    throw new Error(`--expires-at is a date in the future, such as 2030-01-31, not ${suppression.expiresAt}.`);
+  const result = writeSuppressionFile(projectRoot, suppression, {
+    expectedRevision: stringOptionValue(opts, 'replace'),
+  });
+  if (booleanOptionValue(opts, 'json')) printJson('suppress', [id], opts, result);
+  else for (const line of describeSuppressionWrite(result, suppression)) console.log(line);
+});
 
 export async function handleSetup(rawOpts: unknown): Promise<void> {
   const opts = commandOptions(rawOpts);
@@ -299,7 +272,7 @@ export async function handleSetup(rawOpts: unknown): Promise<void> {
         installIndexers: installMissing,
       };
   const report = await runProjectSetup({ ...options, ...(!json && { onStatus: console.log }) });
-  if (json) printJsonEnvelope('setup', [], opts, report);
+  if (json) printJson('setup', [], opts, report);
   else renderProjectSetupReport(report);
   process.exitCode = report.verdict === 'blocked' ? 1 : 0;
 }
@@ -331,49 +304,21 @@ export async function handleSetupAgent(rawOpts: unknown): Promise<void> {
   for (const target of result.written) console.log(`  done: ${target}`);
   for (const target of result.unchanged) console.log(`  ok:   ${target} (already wired)`);
   for (const skip of result.skipped) console.log(`  skip: ${skip.target} — ${skip.reason}`);
-  const evaluation = evaluateSetupAgentResult(result);
-  if (evaluation.verdict === 'ready') {
-    console.log('\nProject agent guidance is configured for every selected target.');
-  } else if (evaluation.verdict === 'partial') {
-    console.log(
-      `\nProject agent guidance is only partially configured: ${evaluation.ready} target(s) ready, ${evaluation.skipped} skipped. Resolve the skips before relying on every agent integration.`,
-    );
-  } else {
-    console.log(
-      `\nProject agent guidance was not configured: all ${evaluation.skipped} selected target(s) were skipped.`,
-    );
-  }
-  if (evaluation.ready > 0) {
-    console.log(
-      'Configured agents can use compiler-backed exploration, impact, architecture, and health evidence. When declared architecture rules are ready, setup also installs the local architecture-only Stop hook.',
-    );
-  }
-  process.exitCode = evaluation.verdict === 'ready' ? 0 : 1;
+  const { verdict } = evaluateSetupAgentResult(result);
+  if (verdict !== 'ready') console.log('\nWhat was skipped has to be done by hand, or be out of the way first.');
+  process.exitCode = verdict === 'ready' ? 0 : 1;
 }
 
 export function handleUninstall(rawOpts: unknown): void {
   const opts = commandOptions(rawOpts);
-  const selection = selectUninstallScope({
+  const report = runUninstall({
+    projectRoot: resolveProjectRoot(),
     global: booleanOptionValue(opts, 'global'),
     project: booleanOptionValue(opts, 'project'),
     dryRun: booleanOptionValue(opts, 'dryRun'),
   });
-  if (!selection.ok) {
-    console.error(`error: ${selection.message}`);
-    process.exitCode = 1;
-    return;
-  }
-  const report = runUninstall({
-    projectRoot: resolveProjectRoot(),
-    global: selection.global,
-    project: selection.project,
-    dryRun: booleanOptionValue(opts, 'dryRun'),
-  });
-
-  if (booleanOptionValue(opts, 'json')) {
-    printJsonEnvelope('uninstall', [], opts, report);
-    return;
-  }
-
-  for (const line of formatUninstallReport(report, { verbose: booleanOptionValue(opts, 'verbose') })) console.log(line);
+  if (booleanOptionValue(opts, 'json')) printJson('uninstall', [], opts, report);
+  else
+    for (const line of formatUninstallReport(report, { verbose: booleanOptionValue(opts, 'verbose') }))
+      console.log(line);
 }

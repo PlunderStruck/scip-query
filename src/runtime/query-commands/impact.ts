@@ -2,28 +2,28 @@ import * as queries from '../../queries/index.js';
 import { nameInFile } from '../../domain/scip-symbol.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
 import {
-  agentContract,
-  doc,
-  fixedClaimFamily,
-  mixedClaimContract,
   option,
-  parseInteger,
-  withJsonOption,
+  parseNonNegativeInteger,
+  parsePositiveInteger,
+  withJsonOptions,
 } from '../command-kit/command-spec-builders.js';
 import {
   booleanOptionValue,
-  dbCommand,
-  definedNumberOption,
   numberOptionValue,
   optionalStringArg,
-  printJsonEnvelope,
   reportCommand,
   stringArg,
   stringOptionValue,
 } from '../command-kit/command-execution.js';
+import { linesFromOne } from '../command-kit/json-output.js';
 import { sectionedQueryCommand } from '../command-kit/query-command-builders.js';
 import { render, type ReportSection } from '../render.js';
-import { symbolResolutionBefore, symbolResolutionEmptyMessage, withSymbolResolutionJson } from './symbol-resolution.js';
+import {
+  failIfUnknown,
+  symbolResolutionBefore,
+  symbolResolutionEmptyMessage,
+  withSymbolResolutionJson,
+} from './symbol-resolution.js';
 
 /** Files shown per depth before the listing is cut; `--full` and JSON output keep every row. */
 const AFFECTED_FILES_PER_DEPTH = 40;
@@ -47,47 +47,39 @@ function printImpactByDepth(rows: ReturnType<typeof queries.affected>['rows'], f
   }
 }
 
-const handleAffected = dbCommand(({ db, args, opts }) => {
-  const query = stringArg(args, 0);
-  const full = booleanOptionValue(opts, 'full');
-  const maxDepth = numberOptionValue(opts, 'maxDepth');
-  if (full && maxDepth !== undefined) {
-    throw new Error(
-      '--full cannot be combined with --max-depth. Use --full for complete traversal or --max-depth N for a bounded traversal.',
-    );
-  }
-  const result = queries.affected(db, query, {
-    maxDepth: full ? Number.MAX_SAFE_INTEGER : maxDepth,
-    scope: stringOptionValue(opts, 'scope'),
-  });
-  const results = result.rows;
-  if (booleanOptionValue(opts, 'json')) {
-    printJsonEnvelope('affected', args, opts, {
-      ...withSymbolResolutionJson(db, query, results, 'affected'),
-      coverage: result.coverage,
+const handleAffected = reportCommand({
+  commandName: 'affected',
+  query: ({ db, args, opts }) => {
+    const maxDepth = numberOptionValue(opts, 'maxDepth');
+    const full = booleanOptionValue(opts, 'full');
+    if (full && maxDepth !== undefined) throw new Error('Give --full or --max-depth, not both.');
+    return queries.affected(db, stringArg(args, 0), {
+      maxDepth: full ? Number.MAX_SAFE_INTEGER : maxDepth,
+      scope: stringOptionValue(opts, 'scope'),
     });
-    return;
-  }
-  if (results.length === 0) {
-    return render.empty(
-      symbolResolutionEmptyMessage(
-        db,
-        query,
-        'No possible impacts found in the bounded reverse caller/reference closure.',
-      ),
+  },
+  emptyMessage: ({ rows }, { db, args }) =>
+    rows.length === 0 ? symbolResolutionEmptyMessage(db, stringArg(args, 0), 'Nothing found that uses it.') : undefined,
+  toJson: ({ rows, coverage }, { db, args }) => ({
+    ...withSymbolResolutionJson(db, stringArg(args, 0), rows, 'affected'),
+    coverage,
+  }),
+  render: ({ rows, coverage }, { db, args, opts }) => {
+    symbolResolutionBefore(db, stringArg(args, 0));
+    printImpactByDepth(rows, booleanOptionValue(opts, 'full'));
+    console.log(
+      `\n${rows.length} symbol(s) in ${new Set(rows.map(({ file }) => file)).size} file(s) could notice a change. ${coverage.reasons.join(' ')}`,
     );
-  }
-  symbolResolutionBefore(db, query);
-  printImpactByDepth(results, full);
-  console.log(
-    `\n${results.length} possible-impact symbol(s) across ${new Set(results.map((r) => r.file)).size} files; reachability does not prove breakage.`,
-  );
-  console.log(`  coverage: ${result.coverage.status} — ${result.coverage.reasons.join(' ')}`);
+  },
+  after: ({ rows }, { db, args }) => {
+    if (rows.length === 0) failIfUnknown(db, stringArg(args, 0));
+  },
 });
 
 const handleDiffImpact = reportCommand({
   commandName: 'diff-impact',
   query: ({ db, opts }) => queries.diffImpact(db, { base: stringOptionValue(opts, 'base') }),
+  toJson: linesFromOne,
   render: renderDiffImpact,
 });
 
@@ -117,86 +109,56 @@ function renderDiffImpact({
   }
 }
 
-export const impactQueryCommandDescriptors: CommandDescriptor[] = [
-  {
-    id: 'diff-impact',
-    command: 'diff-impact',
-    agent: agentContract(
-      'Which symbols changed in this diff and which downstream consumers are affected?',
-      'changed symbols, downstream consumer identities, and impact paths',
-      [],
-      'bounded',
-      'diff',
-    ),
-    description: 'Map changed symbols and downstream consumers from the current git diff',
-    options: withJsonOption([option('--base <ref>', 'Git ref to diff against (default: HEAD)')]),
-    claims: mixedClaimContract(
-      ['index-generation', 'live-workspace'],
-      [
-        fixedClaimFamily('changed-files', 'changedFiles[]', 'repository-source'),
-        fixedClaimFamily('changed-symbols', 'changedSymbols[]', 'compiler-graph'),
-        fixedClaimFamily('downstream-consumers', 'affectedConsumers[]', 'compiler-graph'),
-      ],
-    ),
-    renderShape: 'custom',
-    docs: doc('Impact'),
-    handler: handleDiffImpact,
-  },
+export const impactCommandDescriptors: CommandDescriptor[] = [
   {
     id: 'affected',
     command: 'affected <symbol>',
-    description: 'Conservative reverse caller/reference closure of symbols that may be impacted by a change',
-    agent: agentContract(
-      'Which downstream symbols are statically reachable as possible change impacts?',
-      'possible-impact symbol identities, files, and traversal depths; not predicted failures',
-      ['symbol'],
-      'bounded',
-    ),
-    options: withJsonOption([
-      option('--full', 'Traverse without the default depth and per-frontier caller caps'),
-      option('--max-depth <n>', 'Maximum traversal depth (default: 5)', parseInteger),
-      option('-s, --scope <path>', 'Limit to files matching path'),
+    group: 'Before and after a change',
+    description: 'Everything that could notice a change to a symbol: its users, their users, and so on',
+    options: withJsonOptions([
+      option('--max-depth <n>', 'How many steps to follow (default 5)', parseNonNegativeInteger),
+      option('--full', 'Follow every step, and print every file'),
+      option('-s, --scope <path>', 'Only files whose path contains this'),
     ]),
-    renderShape: 'custom',
-    docs: doc('Impact'),
+    examples: ['scip-query affected parseConfig', 'scip-query affected parseConfig --scope src/api'],
     handler: handleAffected,
   },
-  sectionedQueryCommand({
-    id: 'co-change',
-    command: 'co-change [file]',
-    description: 'Files that commits keep changing together although nothing in the code connects them',
-    agent: agentContract(
-      'Which files must be changed together although neither depends on the other?',
-      'file pairs with the number of shared commits, the changes to each file, and the last shared commit',
-      ['file'],
-      'bounded',
-      'repository',
-    ),
-    options: [
-      option(
-        '--min-together <n>',
-        'Commits that must have changed both files (default: 4, for one file 2)',
-        parseInteger,
-      ),
-      option('-n, --limit <n>', 'Maximum pairs to report', parseInteger, 30),
-      option('--all', 'Include pairs that a dependency already connects'),
-    ],
-    claims: mixedClaimContract(
-      ['index-generation', 'live-workspace'],
-      [
-        fixedClaimFamily('historical-pairs', 'pairs[]', 'change-history'),
-        fixedClaimFamily('known-links', 'pairs[].link', 'compiler-graph'),
+  {
+    id: 'diff-impact',
+    command: 'diff-impact',
+    group: 'Before and after a change',
+    description: 'The symbols the current changes touch, and the files that use them',
+    options: withJsonOptions([option('--base <ref>', 'Commit to compare the working tree with (default HEAD)')]),
+    examples: ['scip-query diff-impact', 'scip-query diff-impact --base main'],
+    handler: handleDiffImpact,
+  },
+  sectionedQueryCommand(
+    {
+      id: 'co-change',
+      command: 'co-change [file]',
+      group: 'Before and after a change',
+      description: 'Files that commits keep changing together although nothing in the code connects them',
+      options: [
+        option(
+          '--min-together <n>',
+          'Commits that must have changed both files (default 4, for one file 2)',
+          parsePositiveInteger,
+        ),
+        option('-n, --limit <n>', 'Pairs to report (default 30)', parsePositiveInteger),
+        option('--all', 'Also pairs that a dependency already connects'),
       ],
-    ),
-    docs: doc('Impact', ['scip-query co-change', 'scip-query co-change src/runtime/config.ts']),
-    query: ({ db, args, opts }) =>
-      queries.coChange(db, optionalStringArg(args, 0), {
-        minTogether: numberOptionValue(opts, 'minTogether'),
-        limit: definedNumberOption(opts, 'limit', 30),
-        includeLinked: booleanOptionValue(opts, 'all'),
-      }),
-    sections: coChangeSections,
-  }),
+      examples: ['scip-query co-change', 'scip-query co-change src/runtime/config.ts'],
+    },
+    {
+      query: ({ db, args, opts }) =>
+        queries.coChange(db, optionalStringArg(args, 0), {
+          minTogether: numberOptionValue(opts, 'minTogether'),
+          limit: numberOptionValue(opts, 'limit'),
+          includeLinked: booleanOptionValue(opts, 'all'),
+        }),
+      sections: coChangeSections,
+    },
+  ),
 ];
 
 const LINK_NAMES = { dependency: '  [one depends on the other]', declared: '  [declared]' };

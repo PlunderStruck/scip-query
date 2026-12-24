@@ -5,14 +5,14 @@ import type { ScipDatabase } from '../../storage/db.js';
 import { cleanupPatch, verifyCleanup, type CleanupVerification } from '../cleanup/verify.js';
 import type { FileEdits } from '../cleanup/removal-edits.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
-import { agentContract, doc, option, parseInteger, withJsonOption } from '../command-kit/command-spec-builders.js';
+import { option, parsePositiveInteger, withJsonOptions } from '../command-kit/command-spec-builders.js';
 import {
   booleanOptionValue,
-  definedNumberOption,
+  numberOptionValue,
   optionalStringArg,
   reportCommand,
 } from '../command-kit/command-execution.js';
-import { commandOperation } from '../command-operation.js';
+import { linesFromOne } from '../command-kit/json-output.js';
 import { displayPathRange, displayRange, render } from '../render.js';
 
 /** Rows printed per section before `--full`. */
@@ -27,23 +27,24 @@ const lineCount = (rows: ReadonlyArray<{ loc: number }>): string =>
 const handleDead = reportCommand<UnusedCode>({
   commandName: 'dead',
   query: ({ db, args, opts }) =>
-    dead(db, { scope: optionalStringArg(args, 0), minLoc: definedNumberOption(opts, 'minLoc', 1) }),
+    dead(db, { scope: optionalStringArg(args, 0), minLoc: numberOptionValue(opts, 'minLoc') }),
   emptyMessage: (result, { opts }) =>
     Object.entries(result).every(
       ([part, rows]) => rows.length === 0 || (part === 'needlessExports' && !booleanOptionValue(opts, 'exports')),
     )
       ? `Everything is in use.${needlessExportsNote(result)}`
       : undefined,
-  toJson: ({ needlessExports, ...result }, { opts }) => ({
-    ...result,
-    ...(booleanOptionValue(opts, 'exports') ? { needlessExports } : {}),
-    totals: Object.fromEntries(
-      Object.entries({ ...result, needlessExports }).map(([part, rows]) => [
-        part,
-        { count: rows.length, loc: rows.reduce((sum, { loc }) => sum + loc, 0) },
-      ]),
-    ),
-  }),
+  toJson: ({ needlessExports, ...result }, { opts }) =>
+    linesFromOne({
+      ...result,
+      ...(booleanOptionValue(opts, 'exports') ? { needlessExports } : {}),
+      totals: Object.fromEntries(
+        Object.entries({ ...result, needlessExports }).map(([part, rows]) => [
+          part,
+          { count: rows.length, loc: rows.reduce((sum, { loc }) => sum + loc, 0) },
+        ]),
+      ),
+    }),
   render: (result, { opts }) => {
     const limit = booleanOptionValue(opts, 'full') ? Infinity : FEW;
     printFiles('Unused files: nothing loads them, and nothing in use imports them.', result.files, limit);
@@ -123,11 +124,12 @@ const handleCleanupPlan = reportCommand<CleanupReport>({
   },
   emptyMessage: ({ plan }, { opts }) =>
     isEmpty(plan) && !booleanOptionValue(opts, 'patch') ? NOTHING_TO_CLEAN_UP : undefined,
-  toJson: ({ plan, verified }, { opts }) => ({
-    ...plan,
-    verification: verified?.verification,
-    patch: verified && booleanOptionValue(opts, 'patch') ? cleanupPatch(verified.db, verified.edits) : undefined,
-  }),
+  toJson: ({ plan, verified }, { opts }) =>
+    linesFromOne({
+      ...plan,
+      verification: verified?.verification,
+      patch: verified && booleanOptionValue(opts, 'patch') ? cleanupPatch(verified.db, verified.edits) : undefined,
+    }),
   render: ({ plan, verified }, { opts }) => {
     if (!verified && isEmpty(plan)) return console.error(NOTHING_TO_CLEAN_UP);
     if (verified && booleanOptionValue(opts, 'patch')) {
@@ -197,46 +199,31 @@ function verdict({ editedFiles, checkedFiles, checkers }: CleanupVerification): 
   return `Checked with ${by.join(' and ')}: the ${count(editedFiles, 'changed file')} and the files that import them need nothing that goes.`;
 }
 
-export const cleanupQueryCommandDescriptors: CommandDescriptor[] = [
+export const cleanupCommandDescriptors: CommandDescriptor[] = [
+  {
+    id: 'dead',
+    command: 'dead [scope]',
+    group: 'Clean up',
+    description: 'Files and code nothing uses, or only tests use',
+    options: withJsonOptions([
+      option('--min-loc <n>', 'Leave out what is shorter than this many lines', parsePositiveInteger, 1),
+      option('--exports', 'Also exports only their own file uses'),
+      option('--full', 'Print every row instead of the first ones'),
+    ]),
+    examples: ['scip-query dead', 'scip-query dead src/lib --min-loc 10'],
+    handler: handleDead,
+  },
   {
     id: 'cleanup-plan',
     command: 'cleanup-plan [scope]',
-    agent: agentContract(
-      'What can be deleted together, and does the project still hold without it?',
-      'files and declarations to delete, what alone used each of them, and a checked patch',
-      ['path'],
-      'bounded',
-      'repository',
-      commandOperation('repository-preview'),
-    ),
+    group: 'Clean up',
     description: 'What to delete: unused files and code, and everything only they needed',
-    options: withJsonOption([
+    options: withJsonOptions([
       option('--verify', 'Check that nothing left behind needs what goes, with the compiler and nothing written'),
       option('--patch', 'Check it, then print it as a patch for git apply'),
       option('--full', 'Print every row instead of the first ones'),
     ]),
-    renderShape: 'custom',
-    docs: doc('Cleanup', ['scip-query cleanup-plan src/legacy', 'scip-query cleanup-plan --patch | git apply']),
+    examples: ['scip-query cleanup-plan src/legacy', 'scip-query cleanup-plan --patch | git apply'],
     handler: handleCleanupPlan,
-  },
-  {
-    id: 'dead',
-    command: 'dead [scope]',
-    agent: agentContract(
-      'Which files and declarations does nothing need, or only tests?',
-      'unused files and declarations, those only tests use, and needless exports',
-      ['path'],
-      'bounded',
-      'repository',
-    ),
-    description: 'Files and code nothing uses, or only tests use',
-    options: withJsonOption([
-      option('--min-loc <n>', 'Leave out what is shorter than N lines', parseInteger, 1),
-      option('--exports', 'Also list exports only their own file uses'),
-      option('--full', 'Print every row instead of the first ones'),
-    ]),
-    renderShape: 'custom',
-    docs: doc('Cleanup', ['scip-query dead', 'scip-query dead src/lib --min-loc 10']),
-    handler: handleDead,
   },
 ];

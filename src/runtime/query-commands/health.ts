@@ -6,20 +6,11 @@ import type { LeftOut, SourceSelection } from '../../queries/health/health.js';
 import type { SuppressionDecision } from '../../queries/health/suppressions.js';
 import { isUnnamed, type FunctionRow } from '../../storage/function-rows.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
-import {
-  agentContract,
-  doc,
-  fieldClaimFamily,
-  fixedClaimFamily,
-  mixedClaimContract,
-  option,
-  parsePositiveInteger,
-  withJsonOption,
-} from '../command-kit/command-spec-builders.js';
+import { option, parsePositiveInteger, withJsonOptions } from '../command-kit/command-spec-builders.js';
 import {
   booleanOptionValue,
-  definedLimitOption,
   reportCommand,
+  rowLimit,
   stringOptionValue,
   type CommandOptions,
 } from '../command-kit/command-execution.js';
@@ -54,7 +45,7 @@ const RULE_TITLES: Record<FindingRule, string> = {
 const FEW = 3;
 
 function printFinding(finding: Finding, full: boolean, label = ''): void {
-  const { summary, sites, details } = finding;
+  const { id, summary, sites, details } = finding;
   const [first] = sites;
   if (sites.length === 1) console.log(`  ${first!.file}:${first!.line}  ${label}${summary}`);
   else {
@@ -66,7 +57,9 @@ function printFinding(finding: Finding, full: boolean, label = ''): void {
         full,
       );
   }
-  if (full) printSome(details, full);
+  if (!full) return;
+  printSome(details, full);
+  console.log(`    id ${id}`);
 }
 
 function printSome(rows: readonly string[], full: boolean): void {
@@ -75,12 +68,29 @@ function printSome(rows: readonly string[], full: boolean): void {
   if (rows.length > shown.length) console.log(`    … ${rows.length - shown.length} more`);
 }
 
+/** Findings that somebody accepted are out of the way until `--full` asks for them. */
+function openFindings<F extends Finding>(
+  findings: readonly F[],
+  suppressions: readonly SuppressionDecision[],
+  full: boolean,
+): F[] {
+  const accepted = new Set(suppressions.flatMap(({ id, outcome }) => (outcome === 'accepted' ? [id] : [])));
+  if (!full) return findings.filter(({ id }) => !accepted.has(id));
+  return findings.map((one) => (accepted.has(one.id) ? { ...one, summary: `(accepted) ${one.summary}` } : one));
+}
+
 function printSuppressions(decisions: readonly SuppressionDecision[], full: boolean): void {
   const accepted = decisions.filter(({ outcome }) => outcome === 'accepted').length;
-  if (accepted > 0) console.log(`\n${count(accepted, 'finding')} accepted by a recorded suppression.`);
-  const doubtful = decisions.filter(({ outcome }) => outcome !== 'accepted' && (full || outcome !== 'unmatched'));
-  for (const { id, check, outcome, reasons } of doubtful)
-    console.log(`Suppression ${id ?? check ?? 'without id'} is ${outcome}: ${reasons.join(' ')}`);
+  if (accepted > 0)
+    console.log(
+      `\n${count(accepted, 'finding')} accepted in .scipquery/suppressions${full ? '' : '; --full lists them'}.`,
+    );
+  for (const { id, check, outcome, reasons } of decisions) {
+    const what = `The suppression of ${id ?? check ?? 'something without an id'}`;
+    if (outcome === 'unmatched') {
+      if (full) console.log(`${what} is not needed here. ${reasons.join(' ')}`);
+    } else if (outcome !== 'accepted') console.log(`${what} no longer counts. ${reasons.join(' ')}`);
+  }
 }
 
 const LEFT_OUT: Record<LeftOut, (files: number) => string> = {
@@ -95,9 +105,10 @@ const handleHealth = reportCommand({
     if (booleanOptionValue(opts, 'check') && report.blocking.length > 0) process.exitCode = 1;
     return report;
   },
-  render: ({ files, functions, leftOut, findings, blocking, suppressions }, { opts }) => {
+  render: ({ files, functions, leftOut, findings: all, blocking, suppressions }, { opts }) => {
     const full = booleanOptionValue(opts, 'full');
-    const limit = definedLimitOption(opts, 'limit', 5);
+    const findings = openFindings(all, suppressions, full);
+    const limit = rowLimit(opts, 5);
     console.log(`${count(files, 'TypeScript and JavaScript file')}, ${count(functions, 'function')}`);
     const skipped = (Object.keys(LEFT_OUT) as LeftOut[]).filter((reason) => leftOut[reason] > 0);
     if (skipped.length > 0)
@@ -129,16 +140,17 @@ const handleReview = reportCommand({
   toJson: ({ functions, ...report }) => ({ ...report, functions: functions.map(functionChangeForJson) }),
   render: (report, { opts }) => {
     const full = booleanOptionValue(opts, 'full');
-    const limit = definedLimitOption(opts, 'limit', 20);
+    const limit = rowLimit(opts, 20);
+    const findings = openFindings(report.findings, report.suppressions, full);
     console.log(changeSummary(report));
     for (const change of ['new', 'worse', 'fixed'] as const) {
-      const group = report.findings.filter((finding) => finding.change === change);
+      const group = findings.filter((finding) => finding.change === change);
       if (group.length === 0) continue;
       console.log(`\n${CHANGE_TITLES[change]}: ${group.length}`);
       for (const finding of group.slice(0, limit)) printFinding(finding, full, `[${finding.rule}] `);
       printOmitted(group.length - limit);
     }
-    const same = report.findings.filter(({ change }) => change === 'same');
+    const same = findings.filter(({ change }) => change === 'same');
     if (full && same.length > 0) {
       console.log(`\nThere before as well, in changed code: ${same.length}`);
       for (const finding of same) printFinding(finding, full, `[${finding.rule}] `);
@@ -210,61 +222,33 @@ const functionForJson = ({ file, name, startLine, endLine, cyclomatic, cognitive
   tokens,
 });
 
-const FINDING_CLAIMS = fieldClaimFamily('findings', 'findings[]', 'evidence', {
-  derived: 'compiler-graph',
-  candidate: 'heuristic',
-});
-
 export const reviewCommandDescriptor: CommandDescriptor = {
   id: 'review',
   command: 'review',
+  group: 'Before and after a change',
   description: 'What the current changes did to functions, findings and imports, compared with a Git commit',
-  agent: agentContract(
-    'Did my change add or worsen complexity, duplication, broken imports, import circles or architecture violations?',
-    'new, worse and fixed findings, every changed function with its complexity before and after, and files that import changed ones',
-    [],
-    'complete',
-    'diff',
-  ),
-  options: withJsonOption([
+  options: withJsonOptions([
     option('--base <ref>', 'Commit to compare the working tree with (default HEAD)'),
     ...SELECTION_OPTIONS,
     option('-n, --limit <n>', 'Rows per list (default 20)', parsePositiveInteger),
     option('--full', 'Print every row, what makes up each finding, and findings the change did not cause'),
     option('--check', 'Exit 1 when a new or worse finding follows from the code alone and is not suppressed'),
   ]),
-  claims: mixedClaimContract(
-    ['index-generation', 'live-workspace'],
-    [
-      FINDING_CLAIMS,
-      fixedClaimFamily('changed-functions', 'functions[]', 'compiler-graph'),
-      fixedClaimFamily('importers', 'importers[]', 'compiler-graph'),
-    ],
-  ),
-  renderShape: 'custom',
-  docs: doc('Health', ['scip-query review', 'scip-query review --base main']),
+  examples: ['scip-query review', 'scip-query review --base main'],
   handler: handleReview,
 };
 
 export const healthCommandDescriptor: CommandDescriptor = {
   id: 'health',
   command: 'health',
+  group: 'Clean up',
   description: 'Broken imports, import circles, architecture violations, complex functions and repeated code',
-  agent: agentContract(
-    'What in this TypeScript or JavaScript project is broken, hard to follow or repeated?',
-    'findings by rule, worst first, with file and line',
-    [],
-    'complete',
-    'repository',
-  ),
-  options: withJsonOption([
+  options: withJsonOptions([
     ...SELECTION_OPTIONS,
     option('-n, --limit <n>', 'Findings per rule (default 5)', parsePositiveInteger),
     option('--full', 'Print every finding and what makes it up'),
     option('--check', 'Exit 1 when a finding follows from the code alone and is not suppressed'),
   ]),
-  claims: mixedClaimContract(['index-generation', 'live-workspace'], [FINDING_CLAIMS]),
-  renderShape: 'custom',
-  docs: doc('Health', ['scip-query health', 'scip-query health --scope src/queries --full']),
+  examples: ['scip-query health', 'scip-query health --scope src/queries --full'],
   handler: handleHealth,
 };

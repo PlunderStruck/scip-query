@@ -228,6 +228,27 @@ export function architectureFindings(
       score: observed / limit,
     })),
     ...unownedFileFindings(report),
+    ...policyFindings(report, new Set(imports.filter(leadsNowhere).map(({ file }) => owners.get(file)))),
+  ];
+}
+
+const leadsNowhere = ({ destination }: FileImport): boolean => destination === 'nowhere';
+
+/** What `requireCompletePolicy` and `requireMinimalPolicy` ask of the rules themselves. */
+function policyFindings(
+  { policyCoverage, staleAllowances }: ArchitectureReport,
+  withBrokenImports: ReadonlySet<string | null | undefined>,
+): Finding[] {
+  return [
+    ...(policyCoverage.requiresCompletePolicy ? policyCoverage.missingRows : []).map((boundary) =>
+      architectureFinding(`missing-row:${boundary}`, `${boundary} has no row in allowedDependencies`),
+    ),
+    ...(policyCoverage.requiresMinimalPolicy ? staleAllowances : [])
+      // The import that needs it may be the one that leads nowhere.
+      .filter(({ from }) => !withBrokenImports.has(from))
+      .map(({ from, to }) =>
+        architectureFinding(`unused-allowance:${from}:${to}`, `${from} may depend on ${to}, but does not`),
+      ),
   ];
 }
 
@@ -255,4 +276,5 @@ const architectureFinding = (id: string, summary: string): Finding => ({
   details: [],
 });
 
-export const count = (amount: number, noun: string): string => `${amount} ${noun}${amount === 1 ? '' : 's'}`;
+export const count = (amount: number, noun: string, plural = `${noun}s`): string =>
+  `${amount} ${amount === 1 ? noun : plural}`;

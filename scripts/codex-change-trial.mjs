@@ -113,7 +113,6 @@ async function runChangePhase({ task, phase, output, options, artifact, sandbox,
   mkdirSync(phaseOutput);
   const prompt = changePrompt(task, options.mode, phase);
   writeFileSync(join(phaseOutput, 'prompt.txt'), prompt);
-  environment.SCIP_QUERY_SESSION = `change-${task.id}-${options.mode}-${phase}-${artifact.repetition}`;
   const started = Date.now();
   const execution = await runLogged(
     codex,
@@ -186,14 +185,11 @@ function changeTrialEnvironment(work, sandbox, cli, mode) {
       : '#!/bin/sh\necho "scip-query is unavailable in the native control condition" >&2\nexit 126\n',
   );
   chmodSync(shim, 0o755);
-  const environment = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith('SCIP_QUERY_') && !key.startsWith('SCIP_EXPLORE_')),
-  );
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('SCIP_QUERY_')));
   environment.PATH = `${bin}${delimiter}${process.env.PATH ?? ''}`;
   Object.assign(environment, {
     SCIP_QUERY_PROJECT_ROOT: sandbox.repository,
     SCIP_QUERY_CACHE_DIR: sandbox.cacheDir,
-    SCIP_QUERY_SKIP_WATCH_SERVICE: '1',
   });
   return environment;
 }

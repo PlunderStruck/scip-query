@@ -3,8 +3,8 @@ import { isDeepStrictEqual } from 'node:util';
 import type { FindingSuppression } from '../../domain/config-types.js';
 import {
   automaticSuppressionRateIsAnomalous,
-  evaluateSuppressionAdjudication,
-  type SuppressionAdjudicationResult,
+  judgeSuppression,
+  type SuppressionVerdict,
 } from '../../domain/suppression-adjudication.js';
 import { readProjectFile } from '../../platform/project-files.js';
 import type { ScipDatabase } from '../../storage/db.js';
@@ -15,7 +15,7 @@ export interface SuppressionDecision {
   id?: string;
   check?: string;
   file?: string;
-  outcome: SuppressionAdjudicationResult['kind'] | 'unmatched';
+  outcome: SuppressionVerdict['kind'] | 'unmatched';
   reasons: string[];
 }
 
@@ -41,13 +41,13 @@ export function judgeSuppressions(db: ScipDatabase, findings: readonly Finding[]
   };
   const decisions = suppressions.map((suppression) =>
     conflicts.has(suppressionIdentity(suppression))
-      ? decision(suppression, 'escalated', 'Two records say different things about it.')
+      ? decision(suppression, 'incomplete', 'Two records say different things about it.')
       : judge(suppression, findings, runtime),
   );
   const accepted = decisions.filter(({ outcome }) => outcome === 'accepted');
   if (automaticSuppressionRateIsAnomalous(accepted.length, findings.length))
     for (const one of accepted) {
-      one.outcome = 'escalated';
+      one.outcome = 'incomplete';
       one.reasons = ['So many findings are suppressed that the rules themselves need a review.'];
     }
   return {
@@ -59,27 +59,14 @@ export function judgeSuppressions(db: ScipDatabase, findings: readonly Finding[]
 function judge(
   suppression: FindingSuppression,
   findings: readonly Finding[],
-  runtime: Parameters<typeof evaluateSuppressionAdjudication>[2],
+  runtime: Parameters<typeof judgeSuppression>[2],
 ): SuppressionDecision {
   const finding = findings.find(({ id }) => id === suppression.id);
   if (!finding) return decision(suppression, 'unmatched', 'No finding here has this id.');
-  const { check, file, expiresAt } = suppression;
+  const { check, file } = suppression;
   if ((check && check !== finding.rule) || (file && !finding.sites.some((site) => site.file === file)))
-    return decision(suppression, 'escalated', 'It names another rule or file than the finding.');
-  if (expiresAt && !Number.isFinite(Date.parse(expiresAt)))
-    return decision(suppression, 'escalated', 'Its expiry is not a date.');
-  const result = evaluateSuppressionAdjudication(
-    suppression,
-    {
-      id: finding.id,
-      check: finding.rule,
-      evidence: finding.evidence,
-      actionTier: finding.evidence === 'derived' ? 'direct' : 'signal',
-      file: finding.sites[0]?.file,
-      targetFiles: finding.sites.map((site) => site.file),
-    },
-    runtime,
-  );
+    return decision(suppression, 'incomplete', 'It names another rule or file than the finding.');
+  const result = judgeSuppression(suppression, { files: finding.sites.map((site) => site.file) }, runtime);
   return decision(suppression, result.kind, ...(result.kind === 'accepted' ? [] : result.reasons));
 }
 

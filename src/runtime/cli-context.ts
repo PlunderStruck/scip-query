@@ -19,14 +19,9 @@ export interface CliProjectContext {
 }
 
 let activeCliProjectContext: CliProjectContext | undefined;
-let activeCliDatabase: ScipDatabase | undefined;
 
 export function activateCliProjectContext(context: CliProjectContext | undefined): void {
   activeCliProjectContext = context;
-}
-
-export function currentCliDatabase(): ScipDatabase | undefined {
-  return activeCliDatabase;
 }
 
 export function resolveCliProjectContext(projectRoot = resolveProjectRoot()): CliProjectContext {
@@ -43,7 +38,6 @@ export function openProjectDb(projectRoot: string): ScipDatabase {
   const dbConfig: ScipQueryConfig = {
     dbPath: paths.dbPath,
     projectRoot,
-    collaborationDomainId: config.collaborationDomainId,
     entryRoots: config.entryRoots,
     suppressions: [...(config.suppressions ?? []), ...readSuppressionDir(projectRoot).suppressions],
     declaredCouplings: config.declaredCouplings,
@@ -55,19 +49,12 @@ export function openProjectDb(projectRoot: string): ScipDatabase {
 export function withDb<T>(run: (db: ScipDatabase) => T): T {
   return withProjectListingCache(() => {
     const db = openProjectDb(resolveProjectRoot());
-    const previous = activeCliDatabase;
-    activeCliDatabase = db;
     try {
       return run(db);
     } finally {
-      activeCliDatabase = previous;
       db.close();
     }
   });
-}
-
-export function collect(value: string, prev: string[]): string[] {
-  return prev.concat([value]);
 }
 
 export function formatBytes(bytes: number): string {

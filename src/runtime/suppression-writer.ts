@@ -10,7 +10,6 @@ import {
 } from '../domain/config-types.js';
 import { normalizeSafeProjectRelativePath } from '../domain/path-normalization.js';
 import { isSuppressionDecision } from '../domain/suppression-adjudication.js';
-import type { ObservationReceipt } from '../domain/observation-receipt.js';
 import { readProjectFileText } from '../platform/project-files.js';
 import { cliVersion } from '../platform/cli-version.js';
 import {
@@ -44,23 +43,13 @@ export interface WriteSuppressionResult {
   disposition: 'created' | 'unchanged' | 'replaced';
 }
 
-export function formatSuppressionWriteReceipt(
+export function describeSuppressionWrite(
   result: WriteSuppressionResult,
-  suppression: FindingSuppression,
+  { id, expiresAt }: FindingSuppression,
 ): string[] {
-  const scope = [
-    suppression.id ? `finding ${suppression.id}` : undefined,
-    suppression.check ? `check ${suppression.check}` : undefined,
-    suppression.file ? `file ${suppression.file}` : undefined,
-  ].filter((entry): entry is string => entry !== undefined);
-  const decision = suppression.decision;
   return [
-    `Suppression ${result.disposition} at ${result.path}.`,
-    `  scope: ${scope.join('; ')}`,
-    `  reason code: ${decision?.reasonCode ?? 'legacy/manual'}`,
-    `  counterevidence: ${decision?.evidence.length ?? 0} item(s)`,
-    `  expires: ${suppression.expiresAt ?? 'none — no time limit; evidence invalidation still applies'}`,
-    `  revision: ${result.revision}`,
+    `${id} is accepted${expiresAt ? ` until ${expiresAt}` : ''}, as long as the files it is about stay as they are.`,
+    `${{ created: 'Wrote', replaced: 'Replaced', unchanged: 'Already in' }[result.disposition]} ${result.path}`,
   ];
 }
 
@@ -84,25 +73,21 @@ export class SuppressionWriteConflictError extends Error {
 export function buildAutomatedSuppressionDecision(
   projectRoot: string,
   reasonCode: string,
-  evidenceSpecs: readonly string[],
+  evidenceSpecs: ReadonlySet<string>,
   claim: string,
-  observation?: ObservationReceipt,
+  currentIndex: () => string | undefined = () => undefined,
 ): SuppressionDecision {
   if (!SUPPRESSION_REASON_CODES.includes(reasonCode as SuppressionReasonCode)) {
     throw new Error(
-      `unsupported suppression reason code ${JSON.stringify(reasonCode)}; expected one of ${SUPPRESSION_REASON_CODES.join(', ')}`,
+      `--reason-code is one of ${SUPPRESSION_REASON_CODES.join(', ')}, not ${JSON.stringify(reasonCode)}.`,
     );
   }
-  if (evidenceSpecs.length === 0) {
-    throw new Error('automatic suppression requires at least one --evidence <kind:referent>');
-  }
-  const evidence = evidenceSpecs.map((spec) => parseSuppressionEvidence(projectRoot, spec, claim));
+  const evidence = [...evidenceSpecs].map((spec) => parseSuppressionEvidence(projectRoot, spec, claim, currentIndex));
   return {
     kind: 'automated-adjudication',
     reasonCode: reasonCode as SuppressionReasonCode,
     decidedBy: 'agent',
     policyVersion: 1,
-    ...(observation ? { observation } : {}),
     evidence,
     invalidateOn: {
       targetContentChange: evidence.some((entry) => entry.contentHash !== undefined),
@@ -265,24 +250,41 @@ function serializeSuppressionRecord(record: SuppressionFileRecord): string {
   return `${JSON.stringify(record, null, 2)}\n`;
 }
 
-function parseSuppressionEvidence(projectRoot: string, spec: string, claim: string): SuppressionCounterevidence {
+function parseSuppressionEvidence(
+  projectRoot: string,
+  spec: string,
+  claim: string,
+  currentIndex: () => string | undefined,
+): SuppressionCounterevidence {
   const separator = spec.indexOf(':');
   if (separator <= 0 || separator === spec.length - 1) {
-    throw new Error('--evidence must use <source|config|test|graph>:<referent>');
+    throw new Error(
+      `--evidence is <source|config|test>:<file> or graph:<scip-query command>, not ${JSON.stringify(spec)}.`,
+    );
   }
   const kind = spec.slice(0, separator) as SuppressionEvidenceKind;
   const rawReferent = spec.slice(separator + 1).trim();
   if (kind === 'graph') {
     if (!rawReferent.startsWith('scip-query ')) {
-      throw new Error('graph suppression evidence must name the exact scip-query command that produced it');
+      throw new Error(
+        '--evidence graph: takes the scip-query command that shows it, such as "graph:scip-query refs parse".',
+      );
     }
-    return { kind, referent: rawReferent, claim };
+    const generation = currentIndex();
+    return { kind, referent: rawReferent, claim, ...(generation ? { generation } : {}) };
   }
   if (kind !== 'source' && kind !== 'config' && kind !== 'test') {
-    throw new Error(`unsupported suppression evidence kind ${JSON.stringify(kind)}`);
+    throw new Error(
+      `--evidence is <source|config|test>:<file> or graph:<scip-query command>, not ${JSON.stringify(spec)}.`,
+    );
   }
   const referent = normalizeSafeProjectRelativePath(rawReferent);
-  const content = readProjectFileText(projectRoot, referent);
+  let content: string;
+  try {
+    content = readProjectFileText(projectRoot, referent);
+  } catch {
+    throw new Error(`--evidence names ${referent}, which cannot be read.`);
+  }
   return {
     kind,
     referent,

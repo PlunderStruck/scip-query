@@ -12,10 +12,6 @@ export const BUILTIN_SKILLS = [
   'scip-integrity-audit',
   'scip-setup',
 ] as const;
-export const DEFAULT_SKILLS = BUILTIN_SKILLS;
-
-export const COMPATIBILITY_SKILLS = [] as const;
-export const INSTALLABLE_SKILLS = BUILTIN_SKILLS;
 // ── Skills Installation ────────────────────────────────────
 
 export interface InstallSkillsResult {
@@ -38,7 +34,7 @@ export interface UninstallSkillsResult {
  * Uses symlinks (junctions on Windows)
  * so skills auto-update when the package updates.
  */
-export function installSkills(opts: { quiet?: boolean; homeDir?: string; all?: boolean } = {}): InstallSkillsResult {
+export function installSkills(opts: { quiet?: boolean; homeDir?: string } = {}): InstallSkillsResult {
   const log = opts.quiet ? () => {} : console.log;
   const thisFile = fileURLToPath(import.meta.url);
   const skillsSource = resolve(dirname(thisFile), '..', 'skills');
@@ -64,7 +60,7 @@ export function installSkills(opts: { quiet?: boolean; homeDir?: string; all?: b
     const toolName = toolNameForTarget(targetDir);
     pruneStaleOwnedSkillLinks(targetDir, skillsSource, toolName, result, log);
 
-    for (const skill of opts.all ? INSTALLABLE_SKILLS : DEFAULT_SKILLS) {
+    for (const skill of BUILTIN_SKILLS) {
       installSkillLink(targetDir, skillsSource, toolName, skill, result, log);
     }
   }
@@ -105,7 +101,7 @@ function installSkillLink(
     log(`  ok:   ${skill} → ${toolName} (already linked)`);
     return;
   }
-  if (existingTarget && !isPathInside(existingTarget, skillsSource)) {
+  if (existingTarget && !isOwnLink(existingTarget, skillsSource)) {
     result.skipped.push(`${toolName}/${skill}`);
     log(`  skip: ${skill} → ${toolName} (symlink outside this scip-query package)`);
     return;
@@ -125,7 +121,7 @@ function pruneStaleOwnedSkillLinks(
   result: InstallSkillsResult,
   log: (message: string) => void,
 ): void {
-  const shipped = new Set<string>(INSTALLABLE_SKILLS);
+  const shipped = new Set<string>(BUILTIN_SKILLS);
   for (const entry of readdirSync(targetDir)) {
     if (shipped.has(entry)) continue;
     const target = join(targetDir, entry);
@@ -135,7 +131,7 @@ function pruneStaleOwnedSkillLinks(
     } catch {
       continue;
     }
-    if (!isPathInside(resolvedTarget, skillsSource)) continue;
+    if (!isOwnLink(resolvedTarget, skillsSource)) continue;
     unlinkSync(target);
     result.pruned.push(`${toolName}/${entry}`);
     log(`  prune: ${entry} → ${toolName} (removed stale scip-query skill link)`);
@@ -177,7 +173,7 @@ function uninstallSkillEntry(
     result.left.push(`${toolName}/${entry} (not a symlink)`);
     return;
   }
-  if (!isPathInside(resolvedTarget, skillsSource)) {
+  if (!isOwnLink(resolvedTarget, skillsSource)) {
     result.left.push(`${toolName}/${entry} (symlink outside scip-query package)`);
     return;
   }
@@ -190,6 +186,11 @@ function uninstallSkillEntry(
     }
   }
 }
+
+/** A link into this package, or into a copy of it that is gone, as after a change of the Node.js version. */
+const isOwnLink = (target: string, skillsSource: string): boolean =>
+  isPathInside(target, skillsSource) ||
+  (/[\\/]scip-query[\\/]skills[\\/][^\\/]+$/u.test(target) && !existsSync(target));
 
 function isPathInside(path: string, parent: string): boolean {
   const rel = relative(resolve(parent), resolve(path));

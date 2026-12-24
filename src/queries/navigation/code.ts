@@ -9,9 +9,8 @@ import { UnsafeProjectPathError } from '../../source/primitives/project-file-bou
 import type { ScipDatabase } from '../../storage/db.js';
 import { getDefinitionsForFile } from '../../symbols/definition-catalog.js';
 import { calleeRows, type CalleeRow } from '../../symbols/graph/calls.js';
-import { nearestSymbolNames, resolveSymbol } from '../../symbols/symbol-lookup.js';
+import { nearestNames, resolveSymbol } from '../../symbols/symbol-lookup.js';
 import { leafName, nameInFile } from '../../symbols/symbol-parser.js';
-import { SOURCE_INSPECTION_MAX_SELECTORS } from '../../domain/source-inspection-limits.js';
 import { literalValues, type LiteralValue } from './literal-values.js';
 import { outline, type OutlineNode } from './outline.js';
 
@@ -23,7 +22,10 @@ export interface CodeResult {
   endLine: number;
   language: string | null;
   source: string;
-  freshness?: SourceObservationFreshness;
+}
+
+interface ReadSource extends CodeResult {
+  freshness: SourceObservationFreshness;
 }
 
 export type CodeSelectorStatus = 'matched' | 'ambiguous' | 'missing';
@@ -46,25 +48,10 @@ export interface CodeFileDefinitionLedgerEntry extends CodeResolutionCandidate {
 
 export interface CodeFileCoverage {
   members: CodeFileMemberMode;
-  basis:
-    | 'explicit-exports-and-same-file-reference-closure'
-    | 'top-level-and-same-file-reference-closure'
-    | 'complete-file-source';
   totalDefinitions: number;
   returnedDefinitions: number;
-  returnedBodies: number;
-  omittedDefinitions: number;
-  omittedLedger: CodeFileDefinitionLedgerEntry[];
-}
-
-/** Semantic coverage added to an exact line-range selector. */
-export interface CodeRangeCoverage {
-  basis: 'requested-range-and-same-file-call-closure';
-  referencedDefinitions: number;
-  returnedDefinitions: number;
-  returnedBodies: number;
-  omittedDefinitions: number;
-  omittedLedger: CodeResolutionCandidate[];
+  /** Definitions of the file that the returned source does not contain. */
+  omitted: CodeFileDefinitionLedgerEntry[];
 }
 
 /** One selector's exact outcome inside a complete multi-selector code packet. */
@@ -74,21 +61,18 @@ export interface CodeBatchEntry {
   kind: CodeSelectorKind;
   totalCandidates: number;
   results: CodeResult[];
-  definitions: OutlineNode[];
   candidates: CodeResolutionCandidate[];
   omittedCandidates: number;
   suggestions: string[];
   fileCoverage?: CodeFileCoverage;
-  rangeCoverage?: CodeRangeCoverage;
   reason?: 'definition-source-unreadable' | 'definition-not-found' | 'definition-index-stale';
 }
 
-/**
- * A complete accounting of several exact source or file-surface selectors.
- *
- * The packet never ranks selectors against each other or drops one for a byte
- * budget. Ambiguity is an explicit result, never a silent first-match choice.
- */
+interface ReadEntry extends CodeBatchEntry {
+  results: ReadSource[];
+}
+
+/** What every selector gave, in the order asked. A name with several definitions is reported as such, never guessed. */
 export interface CodeBatchResult {
   requested: number;
   matched: number;
@@ -99,61 +83,27 @@ export interface CodeBatchResult {
   literalValues: LiteralValue[];
 }
 
-/**
- * Read the source code for a symbol, bounded to its definition range.
- * Language-agnostic: just reads the file and extracts the relevant lines.
- *
- * Accepts:
- *   - Symbol name pattern: "processVegaMention"
- *   - Full short name: "src:modules:chat:processVegaMention"
- *   - File:line-line syntax: "src/chat/service.ts:100-200"
- */
-export function code(db: ScipDatabase, symbolPattern: string, opts: { context?: number } = {}): CodeResult | null {
-  const { context = 0 } = opts;
-
-  // Handle direct file:line-line syntax (bypass symbol lookup)
-  const directRange = parseFileLineRange(symbolPattern);
-  if (directRange) return readFileRange(db, directRange.filePath, directRange.startLine, directRange.endLine, context);
-
-  const exactFile = exactRepositoryTextFile(db, symbolPattern);
-  if (exactFile) return readWholeFile(db, exactFile);
-  if (explicitFileSelector(symbolPattern)) return null;
-
-  const resolution = resolveSymbol(db, symbolPattern);
-  if (resolution.candidates.length > 0)
-    throw new Error(`Ambiguous symbol: ${symbolPattern}. Use an exact selector or codeBatch.`);
-  if (!resolution.match) return null;
-  return readSymbolRange(db, resolution.match, context);
-}
-
-/** Read up to 24 selectors with complete, per-selector resolution accounting. */
+/** The source of symbols, `file:from-to` ranges and files. */
 export function codeBatch(
   db: ScipDatabase,
   selectors: readonly string[],
   opts: { context?: number; members?: CodeFileMemberMode; localCalls?: boolean; literals?: boolean } = {},
 ): CodeBatchResult {
-  if (selectors.length === 0) throw new RangeError('code requires at least one selector.');
-  if (selectors.length > SOURCE_INSPECTION_MAX_SELECTORS) {
-    throw new RangeError(
-      `code accepts at most ${SOURCE_INSPECTION_MAX_SELECTORS} selectors per complete packet; received ${selectors.length}.`,
-    );
-  }
   const context = opts.context ?? 0;
   const members = opts.members ?? 'exported';
   const entries = selectors.map((selector) => codeBatchEntry(db, selector, context, members, opts.localCalls ?? false));
-  const results = entries.flatMap((entry) => entry.results);
+  const having = (status: CodeSelectorStatus): number => entries.filter((entry) => entry.status === status).length;
+  const usable = entries.flatMap(({ results }) => results.filter(({ freshness }) => semanticFactsUsable(freshness)));
   return {
     requested: selectors.length,
-    matched: entries.filter((entry) => entry.status === 'matched').length,
-    ambiguous: entries.filter((entry) => entry.status === 'ambiguous').length,
-    missing: entries.filter((entry) => entry.status === 'missing').length,
-    entries,
-    literalValues: opts.literals
-      ? literalValues(
-          db,
-          results.filter(({ freshness }) => semanticFactsUsable(freshness)),
-        )
-      : [],
+    matched: having('matched'),
+    ambiguous: having('ambiguous'),
+    missing: having('missing'),
+    entries: entries.map((entry) => ({
+      ...entry,
+      results: entry.results.map(({ freshness: _freshness, ...result }) => result),
+    })),
+    literalValues: opts.literals ? literalValues(db, usable) : [],
   };
 }
 
@@ -163,7 +113,7 @@ function codeBatchEntry(
   context: number,
   members: CodeFileMemberMode,
   localCalls: boolean,
-): CodeBatchEntry {
+): ReadEntry {
   const directRange = parseFileLineRange(selector);
   if (directRange) {
     const result = readFileRange(db, directRange.filePath, directRange.startLine, directRange.endLine, context);
@@ -196,7 +146,7 @@ function ambiguousSourceEntry(
   selector: string,
   resolution: ReturnType<typeof resolveSymbol>,
   context: number,
-): CodeBatchEntry {
+): ReadEntry {
   const candidates = resolvedCandidateMatches(db, resolution);
   const candidateEvidence = candidates.map(codeResolutionCandidate);
   const returnAllSources = resolution.total <= 4 && candidates.length === resolution.total;
@@ -211,19 +161,13 @@ function ambiguousSourceEntry(
           return result ? [result] : [];
         })
       : [],
-    definitions: [],
     candidates: candidateEvidence,
     omittedCandidates: Math.max(0, resolution.total - candidateEvidence.length),
     suggestions: [],
   };
 }
 
-function rangeSourceEntry(
-  db: ScipDatabase,
-  selector: string,
-  requestedRange: CodeResult,
-  context: number,
-): CodeBatchEntry {
+function rangeSourceEntry(db: ScipDatabase, selector: string, requestedRange: ReadSource, context: number): ReadEntry {
   const allDefinitions = getDefinitionsForFile(db, requestedRange.relativePath).filter(
     (definition) => !isFileModuleDefinition(definition, requestedRange.relativePath),
   );
@@ -231,41 +175,14 @@ function rangeSourceEntry(
   const referencedResults = removeCoveredResults(
     referencedDefinitions
       .map((definition) => readSymbolRange(db, definition, context))
-      .filter((result): result is CodeResult => result !== null),
+      .filter((result): result is ReadSource => result !== null),
   ).filter((result) => !sourceRangeCovers(requestedRange, result));
-  const returnedSymbols = new Set(referencedResults.map((result) => result.symbol));
-  const omittedLedger = referencedDefinitions
-    .filter(
-      (definition) =>
-        !returnedSymbols.has(definition.symbol) &&
-        !(requestedRange.startLine <= definition.startLine && requestedRange.endLine >= definition.endLine),
-    )
-    .map(codeResolutionCandidate);
-
-  return {
-    selector,
-    status: 'matched',
-    kind: 'source',
-    totalCandidates: 1,
-    results: [requestedRange, ...referencedResults],
-    definitions: [],
-    candidates: [],
-    omittedCandidates: 0,
-    suggestions: [],
-    rangeCoverage: {
-      basis: 'requested-range-and-same-file-call-closure',
-      referencedDefinitions: referencedDefinitions.length,
-      returnedDefinitions: referencedDefinitions.length - omittedLedger.length,
-      returnedBodies: referencedResults.length,
-      omittedDefinitions: omittedLedger.length,
-      omittedLedger,
-    },
-  };
+  return matchedSourceEntry(selector, requestedRange, ...referencedResults);
 }
 
 function sameFileCallClosureForRange(
   db: ScipDatabase,
-  requestedRange: CodeResult,
+  requestedRange: ReadSource,
   allDefinitions: readonly IndexedDefinition[],
 ): IndexedDefinition[] {
   if (!semanticFactsUsable(requestedRange.freshness)) return [];
@@ -282,7 +199,7 @@ function sameFileCallClosureForRange(
 }
 
 function directCallsInSourceRange(
-  requestedRange: CodeResult,
+  requestedRange: ReadSource,
   allDefinitions: readonly IndexedDefinition[],
   callees: ReadonlyMap<number, CalleeRow[]>,
   definitionsBySymbol: ReadonlyMap<string, IndexedDefinition[]>,
@@ -300,7 +217,7 @@ function directCallsInSourceRange(
   return directReferences;
 }
 
-function calleeWithinSourceRange(callee: CalleeRow, requestedRange: CodeResult): boolean {
+function calleeWithinSourceRange(callee: CalleeRow, requestedRange: ReadSource): boolean {
   return (
     callee.file === requestedRange.relativePath &&
     callee.line >= requestedRange.startLine &&
@@ -314,7 +231,7 @@ function fileSourceEntry(
   file: RepositoryTextFile,
   context: number,
   members: CodeFileMemberMode,
-): CodeBatchEntry {
+): ReadEntry {
   const relativePath = file.relativePath;
   const definitionTree = semanticFactsUsable(file.freshness) ? fileDefinitionTree(db, relativePath) : [];
   const allDefinitions = semanticFactsUsable(file.freshness)
@@ -331,37 +248,22 @@ function fileSourceEntry(
       : removeCoveredResults(
           selectedDefinitions
             .map((definition) => readSymbolRange(db, definition, context))
-            .filter((result): result is CodeResult => result !== null),
+            .filter((result): result is ReadSource => result !== null),
         );
-  const returnedDefinitions = countCoveredOutlineDefinitions(definitionTree, results);
-  const omittedLedger = omittedFileDefinitionLedger(relativePath, definitionTree, results);
-  const totalDefinitions = countOutlineNodes(definitionTree);
-
   return {
     selector,
     status: 'matched',
     kind: 'file-source',
     totalCandidates: 1,
     results,
-    definitions: [],
     candidates: [],
     omittedCandidates: 0,
     suggestions: [],
     fileCoverage: {
       members,
-      basis:
-        members === 'all'
-          ? 'complete-file-source'
-          : allDefinitions.length === 0
-            ? 'complete-file-source'
-            : explicitExports.length > 0
-              ? 'explicit-exports-and-same-file-reference-closure'
-              : 'top-level-and-same-file-reference-closure',
-      totalDefinitions,
-      returnedDefinitions,
-      returnedBodies: results.length,
-      omittedDefinitions: Math.max(0, totalDefinitions - returnedDefinitions),
-      omittedLedger,
+      totalDefinitions: countOutlineNodes(definitionTree),
+      returnedDefinitions: countCoveredOutlineDefinitions(definitionTree, results),
+      omitted: omittedFileDefinitionLedger(relativePath, definitionTree, results),
     },
   };
 }
@@ -416,14 +318,14 @@ function sameFileDefinitionClosure(
   return [...selected.values()].sort(compareDefinitions);
 }
 
-function removeCoveredResults(results: readonly CodeResult[]): CodeResult[] {
+function removeCoveredResults(results: readonly ReadSource[]): ReadSource[] {
   const ordered = [...results].sort(
     (left, right) =>
       left.relativePath.localeCompare(right.relativePath) ||
       left.startLine - right.startLine ||
       right.endLine - left.endLine,
   );
-  const selected: CodeResult[] = [];
+  const selected: ReadSource[] = [];
   for (const result of ordered) {
     if (selected.some((existing) => sourceRangeCovers(existing, result))) continue;
     selected.push(result);
@@ -431,7 +333,7 @@ function removeCoveredResults(results: readonly CodeResult[]): CodeResult[] {
   return selected;
 }
 
-function readWholeFile(db: ScipDatabase, file: RepositoryTextFile): CodeResult {
+function readWholeFile(db: ScipDatabase, file: RepositoryTextFile): ReadSource {
   const lines = file.text.split('\n');
   return {
     symbol: file.relativePath,
@@ -510,14 +412,13 @@ function compareDefinitions(left: IndexedDefinition, right: IndexedDefinition): 
   return left.startLine - right.startLine || right.endLine - left.endLine || left.symbol.localeCompare(right.symbol);
 }
 
-function matchedSourceEntry(selector: string, result: CodeResult): CodeBatchEntry {
+function matchedSourceEntry(selector: string, ...results: ReadSource[]): ReadEntry {
   return {
     selector,
     status: 'matched',
     kind: 'source',
     totalCandidates: 1,
-    results: [result],
-    definitions: [],
+    results,
     candidates: [],
     omittedCandidates: 0,
     suggestions: [],
@@ -528,17 +429,16 @@ function missingSourceEntry(
   db: ScipDatabase,
   selector: string,
   reason: NonNullable<CodeBatchEntry['reason']>,
-): CodeBatchEntry {
+): ReadEntry {
   return {
     selector,
     status: 'missing',
     kind: 'source',
     totalCandidates: 0,
     results: [],
-    definitions: [],
     candidates: [],
     omittedCandidates: 0,
-    suggestions: nearestSymbolNames(db, selector, 5),
+    suggestions: nearestNames(db, selector, 5),
     reason,
   };
 }
@@ -616,7 +516,7 @@ function parseFileLineRange(symbolPattern: string): {
   };
 }
 
-function readSymbolRange(db: ScipDatabase, match: SymbolMatch, context: number): CodeResult | null {
+function readSymbolRange(db: ScipDatabase, match: SymbolMatch, context: number): ReadSource | null {
   // Get the language from the documents table
   const doc = db.get<{ language: string | null }>(
     `SELECT language FROM documents WHERE relative_path = ?`,
@@ -655,7 +555,7 @@ function readFileRange(
   startLine: number,
   endLine: number,
   context: number,
-): CodeResult | null {
+): ReadSource | null {
   const file = readRepositoryTextFile(db, filePath);
   if (!file) return null;
   const doc = db.get<{ language: string | null }>(

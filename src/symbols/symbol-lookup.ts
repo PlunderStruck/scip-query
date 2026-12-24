@@ -11,6 +11,8 @@ import { nameInFile, parseSymbol, plainName } from './symbol-parser.js';
 const NOTHING: SymbolResolution = { match: null, candidates: [], total: 0 };
 const RESOLUTIONS = createPerDbCache<string, SymbolResolution>();
 
+const PLACE = /^(.+):(\d+)(?:-(\d+))?$/;
+
 /** Other definitions listed next to the one chosen. */
 const ALTERNATIVES = 5;
 
@@ -265,8 +267,38 @@ function isDeclaration({ symbol }: NamedSymbol): boolean {
   return suffix === 'method' && owners.every((owner) => owner.suffix === 'type');
 }
 
+/** A path with an extension, and perhaps lines, rather than the name of a symbol. */
+const FILE = /^(?=.*[/\\]|.*\.(?:[cm]?[jt]sx?|json)(?::|$))(?:.*[/\\])?([^/\\:]+)\.\w{1,5}(?::[\d-]+)?$/;
+
+/** Says that no symbol fits a pattern, and what may have been meant. */
+export function nothingFits(db: ScipDatabase, text: string): string {
+  if (fileAt(db, text)) return `'${text}' is a file, and this asks for a symbol in one.`;
+  const what = !FILE.test(text)
+    ? `Nothing is called '${text}'.`
+    : PLACE.test(text)
+      ? `Nothing in the index is at '${text}'.`
+      : `The index has no file '${text}'.`;
+  const suggestions = nearestNames(db, text);
+  return suggestions.length > 0 ? `${what} Did you mean ${suggestions.join(', ')}?` : what;
+}
+
+/** Files of the same name elsewhere, unless the file exists and only the line does not. */
+function filesLike(db: ScipDatabase, text: string, name: string, limit: number): string[] {
+  if (fileAt(db, PLACE.exec(text)?.[1] ?? text)) return [];
+  return db
+    .all<{ path: string }>(
+      `SELECT relative_path AS path FROM documents
+        WHERE '/' || relative_path LIKE '%/' || ? || '.%' ESCAPE '\\' ORDER BY length(relative_path), relative_path LIMIT ?`,
+      name.replace(/[\\%_]/g, '\\$&'),
+      limit,
+    )
+    .map(({ path }) => path);
+}
+
 /** What somebody may have meant by a pattern that fits nothing, most likely first. */
-export function nearestSymbolNames(db: ScipDatabase, text: string, limit = 5): string[] {
+export function nearestNames(db: ScipDatabase, text: string, limit = 5): string[] {
+  const [, file] = FILE.exec(text) ?? [];
+  if (file !== undefined) return filesLike(db, text, file, limit);
   const { name } = parsePattern(text);
   if (name === '') return [];
   const elsewhere = symbolsNamed(db, name);
@@ -309,8 +341,6 @@ function editsBetween(left: string, right: string, most: number): number {
 }
 
 // By place
-
-const PLACE = /^(.+):(\d+)(?:-(\d+))?$/;
 
 /** What is declared at `file:line` or around `file:line-line`. */
 function declaredAtLine(db: ScipDatabase, pattern: string): SymbolMatch[] {

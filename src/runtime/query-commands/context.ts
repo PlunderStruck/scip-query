@@ -1,23 +1,10 @@
 import * as queries from '../../queries/index.js';
 import type { ContextEdge, ContextExport, FileContext, ModuleContext, SymbolContext } from '../../queries/index.js';
 import { nameInFile } from '../../domain/scip-symbol.js';
-import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
-import {
-  agentContract,
-  doc,
-  fixedClaimFamily,
-  mixedClaimContract,
-  option,
-  parseInteger,
-  withCompactJsonOptions,
-} from '../command-kit/command-spec-builders.js';
-import {
-  definedLimitOption,
-  definedNumberOption,
-  sectionedReportCommand,
-  stringArg,
-  stringOptionValue,
-} from '../command-kit/command-execution.js';
+import { option, parsePositiveInteger } from '../command-kit/command-spec-builders.js';
+import { numberOptionValue, rowLimit, stringArg, stringOptionValue } from '../command-kit/command-execution.js';
+import { linesFromOne } from '../command-kit/json-output.js';
+import { sectionedQueryCommand } from '../command-kit/query-command-builders.js';
 import { displayLine, displayPathRange, type ReportSection } from '../render.js';
 import { symbolResolutionBefore, symbolResolutionEmptyMessage, withSymbolResolutionJson } from './symbol-resolution.js';
 
@@ -117,36 +104,24 @@ function capped<Row>(rows: readonly Row[], limit: number, format: (row: Row) => 
   return [...rows.slice(0, limit).map(format), ...(omitted > 0 ? [`  … ${omitted} more; use --full or --json`] : [])];
 }
 
-export const contextCommandDescriptor: CommandDescriptor = {
-  id: 'context',
-  command: 'context <target>',
-  description: 'What to know before changing a symbol, file or folder: its source, who uses it and what it uses',
-  options: withCompactJsonOptions([
-    option('--impact-depth <n>', 'How many steps of indirect users to follow', parseInteger, 3),
-    option('-s, --scope <path>', 'Keep only indirect users in files matching path'),
-    option('-n, --limit <n>', 'Rows per section', parseInteger, 20),
-    option('--full', 'Print every row'),
-  ]),
-  claims: mixedClaimContract(
-    ['index-generation', 'live-workspace'],
-    [
-      fixedClaimFamily('compiler-graph', 'callers', 'compiler-graph'),
-      fixedClaimFamily('change-history', 'history', 'change-history'),
+export const contextCommandDescriptor = sectionedQueryCommand<ReturnType<typeof queries.repositoryContext>>(
+  {
+    id: 'context',
+    command: 'context <target>',
+    group: 'Before and after a change',
+    description: 'What to know before changing a symbol, file or folder: its source, who uses it and what it uses',
+    options: [
+      option('--impact-depth <n>', 'How many steps of indirect users to follow', parsePositiveInteger, 3),
+      option('-s, --scope <path>', 'Only indirect users in files whose path contains this'),
+      option('-n, --limit <n>', 'Rows per section (default 20)', parsePositiveInteger),
+      option('--full', 'Print every row'),
     ],
-  ),
-  agent: agentContract(
-    'What is this, who uses it, what does it use, and what else would a change reach?',
-    ['source', 'users', 'callees', 'indirect users', 'imports', 'recent history'],
-    [['symbol', 'file', 'module']],
-    'bounded',
-  ),
-  renderShape: 'sectioned-report',
-  docs: doc('Exploration', ['scip-query context parseSymbol', 'scip-query context src/service.ts']),
-  handler: sectionedReportCommand<ReturnType<typeof queries.repositoryContext>>({
-    commandName: 'context',
+    examples: ['scip-query context parseSymbol', 'scip-query context src/service.ts', 'scip-query context src/queries'],
+  },
+  {
     query: ({ db, args, opts }) =>
       queries.repositoryContext(db, stringArg(args, 0), {
-        impactDepth: definedNumberOption(opts, 'impactDepth', 3),
+        impactDepth: numberOptionValue(opts, 'impactDepth'),
         scope: stringOptionValue(opts, 'scope'),
       }),
     emptyMessage: (result, { db, args }) => (result ? undefined : symbolResolutionEmptyMessage(db, stringArg(args, 0))),
@@ -154,11 +129,18 @@ export const contextCommandDescriptor: CommandDescriptor = {
       if (result?.kind === 'symbol') symbolResolutionBefore(db, stringArg(args, 0));
     },
     sections: (result, { opts }) => {
-      const limit = definedLimitOption(opts, 'limit', 20);
+      const limit = rowLimit(opts, 20);
       if (!result) return [];
       if (result.kind === 'symbol') return symbolSections(result, limit);
       return result.kind === 'file' ? fileSections(result, limit) : moduleSections(result, limit);
     },
-    toJson: (result, { db, args }) => withSymbolResolutionJson(db, stringArg(args, 0), result, 'context'),
-  }),
-};
+    toJson: (result, { db, args }) => {
+      const target = stringArg(args, 0);
+      if (!result || result.kind === 'symbol') return withSymbolResolutionJson(db, target, result, 'context');
+      return linesFromOne({ matched: true, context: result });
+    },
+    after: (result) => {
+      if (!result) process.exitCode = 1;
+    },
+  },
+);

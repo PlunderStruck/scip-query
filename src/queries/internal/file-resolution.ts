@@ -1,7 +1,7 @@
 import type { SymbolMatch } from '../../domain/types.js';
 import { fileAt, filesAt, filesCalled } from '../../storage/scip-documents.js';
 import type { ScipDatabase } from '../../storage/db.js';
-import { nearestSymbolNames, resolveSymbol } from '../../symbols/symbol-lookup.js';
+import { nothingFits, resolveSymbol } from '../../symbols/symbol-lookup.js';
 
 type Target = { files: readonly string[] } | { symbol: SymbolMatch };
 
@@ -25,8 +25,5 @@ export function resolveFile(db: ScipDatabase, text: string): string {
   if (target?.files.length === 1) return target.files[0]!;
   const file = target && fileAt(db, text);
   if (file) return file;
-  const names = nearestSymbolNames(db, text, 5);
-  throw new Error(
-    `No indexed file matches '${text}'.${names.length > 0 ? ` Symbols with a similar name: ${names.join(', ')}` : ''}`,
-  );
+  throw new Error(nothingFits(db, text));
 }

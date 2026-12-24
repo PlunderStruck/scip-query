@@ -8,33 +8,39 @@ import {
   type Comparison,
   type Resemblance,
 } from '../../queries/health/similar.js';
+import { resolveTarget } from '../../queries/internal/file-resolution.js';
+import type { ScipDatabase } from '../../storage/db.js';
 import type { FunctionRow } from '../../storage/function-rows.js';
+import { nothingFits, resolveSymbol } from '../../symbols/symbol-lookup.js';
 import { nameInFile } from '../../symbols/symbol-parser.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
-import {
-  agentContract,
-  doc,
-  fixedClaimFamily,
-  mixedClaimContract,
-  option,
-  parseNumber,
-  parsePositiveInteger,
-  withJsonOption,
-} from '../command-kit/command-spec-builders.js';
+import { option, parsePositiveInteger, parseShare, withJsonOptions } from '../command-kit/command-spec-builders.js';
 import {
   booleanOptionValue,
-  definedLimitOption,
   numberOptionValue,
   optionalStringArg,
   reportCommand,
+  rowLimit,
   stringOptionValue,
 } from '../command-kit/command-execution.js';
+import { linesFromOne } from '../command-kit/json-output.js';
 import { displayPathRange } from '../render.js';
 
 type SimilarResult =
   | { mode: 'project'; groups: CopyGroup[] }
   | { mode: 'target'; functions: Resemblance[] | null }
   | { mode: 'pair'; comparison: Comparison | null };
+
+function unknownFunctions(db: ScipDatabase, names: readonly string[]): string {
+  return names
+    .filter((name) => !resolveSymbol(db, name).match)
+    .map((name) =>
+      resolveTarget(db, name)
+        ? `'${name}' is a file. Two functions can be compared with each other.`
+        : nothingFits(db, name),
+    )
+    .join(' ');
+}
 
 const handleSimilar = reportCommand<SimilarResult>({
   commandName: 'similar',
@@ -51,24 +57,22 @@ const handleSimilar = reportCommand<SimilarResult>({
       ? { mode: 'target', functions: similarTo(db, target, options) }
       : { mode: 'project', groups: nearCopies(db, options) };
   },
-  emptyMessage: (result, { args }) => {
-    if (result.mode === 'pair')
-      return result.comparison ? undefined : `${args[0]} or ${args[1]} names nothing in the index.`;
+  emptyMessage: (result, { db, args }) => {
+    if (result.mode === 'pair') return result.comparison ? undefined : unknownFunctions(db, args.map(String));
     if (result.mode === 'project') return result.groups.length === 0 ? 'No near-copies found.' : undefined;
-    if (!result.functions) return `${args[0]} names nothing in the index.`;
+    if (!result.functions) return nothingFits(db, String(args[0]));
     return result.functions.length === 0 ? `${args[0]} has no functions long enough to compare.` : undefined;
   },
-  toJson: (result) => {
-    if (result.mode === 'pair') return result.comparison;
-    if (result.mode === 'target') return result.functions?.map(resemblanceForJson);
-    return result.groups.map(({ first, copies }) => ({ first: placeForJson(first), copies: copies.map(copyForJson) }));
+  toJson: (result) => linesFromOne(similarForJson(result)),
+  after: (result) => {
+    if ((result.mode === 'pair' && !result.comparison) || (result.mode === 'target' && !result.functions))
+      process.exitCode = 1;
   },
   render: (result, { opts }) => {
     const full = booleanOptionValue(opts, 'full');
     if (result.mode === 'pair') return printComparison(result.comparison!);
-    if (result.mode === 'target')
-      return printResemblances(result.functions!, full ? Infinity : definedLimitOption(opts, 'limit', 5));
-    printGroups(result.groups, full ? Infinity : definedLimitOption(opts, 'limit', 20), full);
+    if (result.mode === 'target') return printResemblances(result.functions!, rowLimit(opts, 5));
+    printGroups(result.groups, rowLimit(opts, 20), full);
   },
 });
 
@@ -144,6 +148,12 @@ function printComparison({ functions, alike, bothCall, lines }: Comparison): voi
     if (calls.length > 0) console.log(`${title}: ${calls.map(nameInFile).join(', ')}`);
 }
 
+function similarForJson(result: SimilarResult): unknown {
+  if (result.mode === 'pair') return result.comparison;
+  if (result.mode === 'target') return result.functions?.map(resemblanceForJson) ?? null;
+  return result.groups.map(({ first, copies }) => ({ first: placeForJson(first), copies: copies.map(copyForJson) }));
+}
+
 const placeForJson = ({ file, name, startLine, endLine, tokens }: FunctionRow): object => ({
   file,
   name,
@@ -169,20 +179,14 @@ const resemblanceForJson = ({ copies, sameCalls, ...place }: Resemblance): objec
 export const similarCommandDescriptor: CommandDescriptor = {
   id: 'similar',
   command: 'similar [target] [other]',
+  group: 'Clean up',
   description:
     'Near-copies in the project, what resembles one symbol or the functions of one file, or two functions side by side',
-  agent: agentContract(
-    'Does code like this already exist, and what was copied?',
-    'functions with how much of their code is the same, and functions that make the same calls',
-    ['symbol', 'symbol'],
-    'bounded',
-    'repository',
-  ),
-  options: withJsonOption([
+  options: withJsonOptions([
     option(
       '--min-similarity <n>',
       'Least share of code in common, 0-1 (default 0.8, or 0.65 with a target)',
-      parseNumber,
+      parseShare,
     ),
     option('-s, --scope <path>', 'Only files at or below this path; without a target, groups with a function there'),
     option('--include-tests', 'Also tests, fixtures and benchmarks'),
@@ -190,16 +194,10 @@ export const similarCommandDescriptor: CommandDescriptor = {
     option('-n, --limit <n>', 'Groups (default 20), or rows per function (default 5)', parsePositiveInteger),
     option('--full', 'Print every group and every function'),
   ]),
-  claims: mixedClaimContract(
-    ['index-generation', 'live-workspace'],
-    [fixedClaimFamily('similarity', '[]', 'heuristic')],
-  ),
-  heuristic: { label: 'similarity candidates' },
-  renderShape: 'custom',
-  docs: doc('Cleanup', [
+  examples: [
     'scip-query similar',
     'scip-query similar src/new-helper.ts',
     'scip-query similar createReader openReader',
-  ]),
+  ],
   handler: handleSimilar,
 };

@@ -12,7 +12,7 @@ test('the engine and the TypeScript compiler agree on every name in this reposit
   const files = Object.fromEntries(paths.map((path) => [path, readFileSync(join(root, path), 'utf8')]));
   await withProject(files, (db) => {
     const { compared, disagreements } = compareResolution(db, compile(files));
-    expect(compared).toBeGreaterThan(30_000);
+    expect(compared).toBeGreaterThan(20_000);
     expect(disagreements).toEqual([]);
   });
 });

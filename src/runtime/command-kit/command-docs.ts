@@ -1,128 +1,57 @@
-import type { CommandDescriptor, CommandEvidenceTier } from './command-descriptor-types.js';
-import type { CommandClaimContract } from '../claim-qualification.js';
-import { commandOperationRoles } from '../command-operation.js';
+import { COMMAND_GROUPS, type CommandDescriptor, type CommandOption } from './command-descriptor-types.js';
+import { JSON_FILE_OPTION, withJsonOptions } from './command-spec-builders.js';
 
-interface CommandDocEntry {
-  id: string;
-  command: string;
-  description: string;
-  category: string;
-  options: readonly string[];
-  hidden: boolean;
-  heuristic: boolean;
-  evidence: CommandEvidenceTier;
-  claims: CommandClaimContract;
-}
-
-export function commandDocEntries(descriptors: readonly CommandDescriptor[]): CommandDocEntry[] {
-  return descriptors
-    .filter((descriptor) => !descriptor.hidden)
-    .map((descriptor) => ({
-      id: descriptor.id,
-      command: descriptor.command,
-      description: descriptor.description,
-      category: descriptor.docs?.category ?? 'Uncategorized',
-      options: (descriptor.options ?? []).filter((option) => !option.hidden).map((option) => option.flags),
-      hidden: Boolean(descriptor.hidden),
-      heuristic: Boolean(descriptor.heuristic),
-      evidence: descriptorEvidenceTier(descriptor),
-      claims: descriptorClaimContract(descriptor),
-    }));
-}
-
-// scip-query: ignore-wrapper — shared evidence-tier policy consumed by both
-// this renderer and command-registry.ts's setCommandEvidenceMap seed; one
-// definition of "what tier is this command's evidence" for the whole CLI.
-export function descriptorEvidenceTier(descriptor: CommandDescriptor): CommandEvidenceTier {
-  if (descriptor.evidence) return descriptor.evidence;
-  if (MIXED_EVIDENCE_COMMANDS.has(descriptor.id)) return 'mixed';
-  return descriptor.heuristic ? 'heuristic' : 'graph-fact';
-}
-
-const MIXED_EVIDENCE_COMMANDS = new Set(['health', 'context', 'co-change']);
-
-/**
- * Normalize descriptor declarations into the one registry contract consumed
- * by runtime output and generated documentation. Legacy evidence remains the
- * additive compatibility label; it is not reused as a claim qualification.
- */
-export function descriptorClaimContract(descriptor: CommandDescriptor): CommandClaimContract {
-  if (descriptor.claims) {
-    if (descriptor.claims.origin === 'mixed' && !descriptor.claims.families?.length) {
-      throw new Error(`Mixed command ${descriptor.id} must declare at least one claim family.`);
-    }
-    return descriptor.claims;
-  }
-  const evidence = descriptorEvidenceTier(descriptor);
-  if (evidence === 'mixed') {
-    throw new Error(`Mixed command ${descriptor.id} must declare claim families.`);
-  }
-  const roles = descriptor.agent ? commandOperationRoles(descriptor.agent.operation) : [];
-  const repositoryEvidenceOnly =
-    roles.length > 0 && roles.every((role) => role === 'repository-observation' || role === 'repository-preview');
-  if (!repositoryEvidenceOnly) {
-    return {
-      origin: 'unknown',
-      observedSources: ['process'],
-      producerValidation: { status: 'not-evaluated' },
-    };
-  }
-  return {
-    origin: evidence === 'heuristic' ? 'heuristic' : 'compiler-graph',
-    observedSources: ['index-generation'],
-    producerValidation: { status: 'not-evaluated' },
-  };
-}
-
-// scip-query: ignore-extract — the generated-reference renderer is one
-// formatting pipeline; its sections have no other consumers.
+/** `docs/COMMAND_REFERENCE.md`, written from the commands themselves so that it cannot say what they do not do. */
 export function renderCommandReferenceMarkdown(descriptors: readonly CommandDescriptor[]): string {
-  const entries = commandDocEntries(descriptors);
-  const categories = unique(entries.map((entry) => entry.category));
-  const lines: string[] = [
-    '<!-- BEGIN GENERATED COMMAND REFERENCE -->',
+  const lines = [
+    '# Command reference',
     '',
-    'This syntax summary is generated from the CLI command descriptors. Keep workflow guidance hand-authored, but keep command syntax, descriptions, and option flags descriptor-owned.',
+    '<!-- Written by `npm run docs:commands`. Do not edit. -->',
     '',
-    'Commands with `--json` share three structured modes: plain `--json` emits the stable public envelope, `--json --result-only` emits only the command payload, and `--json --compact` minifies either form for a program. Agents should prefer ordinary human output. See [CLI output modes](CLI_JSON_OUTPUT.md).',
+    'Every command, as `scip-query <command> --help` shows it.',
+    '[What to ask when](AGENT_GUIDE.md) says which one answers which question, and',
+    '[JSON output](CLI_JSON_OUTPUT.md) what the JSON looks like.',
     '',
-    'Every command accepts `--output-page-size <characters>` and `--output-cursor <cursor>`. Run normally without choosing a page size: oversized human output prints a short preview and a complete temporary result file to read selectively. Pagination is opt-in; oversized JSON prints the exact command that opts into versioned JSON page envelopes.',
+    `Every command but ${names(descriptors.filter((descriptor) => descriptor.group && !printsJson(descriptor)))} also takes:`,
     '',
+    ...optionTable([...withJsonOptions(), JSON_FILE_OPTION]),
   ];
-
-  for (const category of categories) {
-    const categoryEntries = entries.filter((entry) => entry.category === category);
-    lines.push(`### ${escapeMarkdown(category)}`, '');
-    lines.push('| Command | Description | Options |');
-    lines.push('|---|---|---|');
-    for (const entry of categoryEntries) {
-      lines.push(
-        `| \`${escapeCode(entry.command)}\` | ${escapeTableCell(entry.description)} | ${formatOptions(entry.options)} |`,
-      );
-    }
-    lines.push('');
+  for (const group of COMMAND_GROUPS) {
+    lines.push(`## ${group}`, '');
+    for (const descriptor of descriptors) if (descriptor.group === group) lines.push(...commandSection(descriptor));
   }
-
-  lines.push('<!-- END GENERATED COMMAND REFERENCE -->');
   return lines.join('\n');
 }
 
-function formatOptions(options: readonly string[]): string {
-  return options.length > 0 ? options.map((option) => `\`${escapeCode(option)}\``).join('<br>') : '-';
+function commandSection({ command, description, options = [], examples = [] }: CommandDescriptor): string[] {
+  return [
+    `### \`${command}\``,
+    '',
+    `${description}.`,
+    '',
+    ...optionTable(options.filter(({ flags }) => !withJsonOptions().some((shared) => shared.flags === flags))),
+    ...(examples.length > 0 ? ['```bash', ...examples, '```', ''] : []),
+  ];
 }
 
-function unique(values: readonly string[]): string[] {
-  return [...new Set(values)];
-}
+const optionTable = (options: readonly CommandOption[]): string[] =>
+  options.length === 0
+    ? []
+    : [
+        '| Option | What it does |',
+        '| --- | --- |',
+        ...options.map(
+          ({ flags, description }) => `| \`${cell(flags)}\` | ${cell(description).replaceAll('<', '&lt;')} |`,
+        ),
+        '',
+      ];
 
-function escapeCode(value: string): string {
-  return value.replaceAll('`', '\\`');
-}
+const printsJson = ({ options = [] }: CommandDescriptor): boolean => options.some(({ flags }) => flags === '--json');
 
-function escapeMarkdown(value: string): string {
-  return value.replaceAll('\\', '\\\\').replaceAll('`', '\\`');
-}
+const names = (descriptors: readonly CommandDescriptor[]): string =>
+  descriptors
+    .map(({ id }) => `\`${id}\``)
+    .join(', ')
+    .replace(/, (?=[^,]*$)/, ' and ');
 
-function escapeTableCell(value: string): string {
-  return escapeMarkdown(value).replaceAll('|', '\\|');
-}
+const cell = (text: string): string => text.replaceAll('|', '\\|');

@@ -1,10 +1,47 @@
 import type { ScipDatabase } from '../../storage/db.js';
-import { librarySymbols, nearestSymbolNames, resolveSymbol } from '../../symbols/symbol-lookup.js';
+import { librarySymbols, nearestNames, nothingFits, resolveSymbol } from '../../symbols/symbol-lookup.js';
 import { lookupName, nameInFile } from '../../symbols/symbol-parser.js';
 import type { SymbolMatch, SymbolResolution } from '../../domain/types.js';
+import { linesFromOne } from '../command-kit/json-output.js';
 import { displayLine } from '../render.js';
 
-export { withSymbolResolutionJson } from '../../queries/navigation/code-result-json.js';
+/** A result for other programs, after the symbol that the name was taken for and the others it could have meant. */
+export function withSymbolResolutionJson(
+  db: ScipDatabase,
+  query: string,
+  payload: unknown,
+  key: string,
+): Record<string, unknown> {
+  const { match, candidates, total } = resolveSymbol(db, query);
+  if (!match) {
+    return {
+      matched: false,
+      suggestions: nearestNames(db, query, 5),
+      ...(hasRows(payload) && { [key]: linesFromOne(payload) }),
+    };
+  }
+  const place = ({ symbol, relativePath, startLine }: Pick<SymbolMatch, 'symbol' | 'relativePath' | 'startLine'>) => ({
+    symbol,
+    shortName: nameInFile(symbol),
+    relativePath,
+    startLine,
+  });
+  return {
+    matched: true,
+    resolved: linesFromOne(place(match)),
+    otherMatches: linesFromOne(candidates.map(place)),
+    totalMatches: total,
+    [key]: linesFromOne(payload),
+  };
+}
+
+/** `refs` also finds the uses of a symbol that comes from a package. */
+const hasRows = (payload: unknown): boolean => Array.isArray(payload) && payload.length > 0;
+
+/** Asking about something that does not exist is an error, unlike finding nothing about something that does. */
+export function failIfUnknown(db: ScipDatabase, query: string): void {
+  if (!resolveSymbol(db, query).match) process.exitCode = 1;
+}
 
 export function symbolResolutionBefore(db: ScipDatabase, query: string): void {
   const resolution = resolveSymbol(db, query);
@@ -31,12 +68,7 @@ export function symbolResolutionEmptyMessage(
   const [library] = librarySymbols(db, query);
   if (library)
     return `'${query}' comes from ${library.packageName}, whose source is not indexed. \`scip-query refs ${query}\` lists its uses here.`;
-  return noMatchMessage(query, nearestSymbolNames(db, query, 5));
-}
-
-export function noMatchMessage(query: string, suggestions: readonly string[]): string {
-  const base = `No definition matched '${query}'.`;
-  return suggestions.length > 0 ? `${base} Suggestions: ${suggestions.join(', ')}` : base;
+  return nothingFits(db, query);
 }
 
 function symbolResolutionNoticeRows(query: string, { match, candidates, total }: SymbolResolution): string[] {

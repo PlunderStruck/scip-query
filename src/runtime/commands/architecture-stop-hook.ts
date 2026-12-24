@@ -1,105 +1,67 @@
-import { execFileSync } from 'node:child_process';
-import type { ScipDatabase } from '../../storage/db.js';
-import { indexedDocumentPaths } from '../../storage/scip-documents.js';
+import { readFileSync } from 'node:fs';
+import { isEngineSource } from '../../platform/engine.js';
+import { resolveGitCommit } from '../../platform/git-worktree.js';
+import { changesSince } from '../../queries/health/base-facts.js';
 import * as queries from '../../queries/index.js';
+import type { ScipDatabase } from '../../storage/db.js';
 
-interface ArchitectureStopHookOutput {
+/** What Claude Code and Codex read from a hook that runs when the agent wants to stop. */
+interface StopHookOutput {
+  /** Sends the agent back to work, with the reason. */
   decision?: 'block';
   reason?: string;
+  /** Tells the person, and lets the agent stop. */
+  systemMessage?: string;
 }
-
-interface ArchitectureStopEvaluation {
-  kind: 'allow' | 'block';
-  checkedSourceFiles: string[];
-  findings: string[];
-  reason?: string;
-}
-
-export interface ArchitectureStopDependencies {
-  changedPaths(projectRoot: string): string[];
-  indexedPaths(db: ScipDatabase): readonly string[];
-  architectureFindings(db: ScipDatabase): string[];
-}
-
-const DEFAULT_DEPENDENCIES: ArchitectureStopDependencies = {
-  changedPaths: listChangedPaths,
-  indexedPaths: indexedDocumentPaths,
-  architectureFindings: (db) => queries.architectureFindingIdentities(queries.architecture(db)),
-};
-
-const SUPPORTED_SOURCE_PATH =
-  /\.(?:[cm]?[jt]sx?|vue|java|scala|kt|kts|rs|py|rb|go|c|cc|cpp|cxx|h|hh|hpp|hxx|cs|vb|dart|php|clj|cljs|cljc)$/iu;
 
 /**
- * Enforce only declared architecture policy at the final Stop boundary.
- * The hook stays silent when no indexed source changed.
+ * Sends an agent back once when its changes break the declared architecture.
+ * One that cannot repair it may stop the next time, and a check that fails
+ * itself never holds anybody up. Both are told to the person.
  */
-export function evaluateArchitectureStop(
-  projectRoot: string,
-  db: ScipDatabase,
-  dependencies: ArchitectureStopDependencies = DEFAULT_DEPENDENCIES,
-): ArchitectureStopEvaluation {
-  const changedPaths = dependencies.changedPaths(projectRoot);
-  if (changedPaths.includes('.scipquery.json')) {
-    return {
-      kind: 'block',
-      checkedSourceFiles: [],
-      findings: [],
-      reason:
-        'Architecture policy changed in the same worktree as the implementation. Keep .scipquery.json policy changes in a separate reviewed change, then stop again.',
-    };
-  }
-
-  const indexedPaths = new Set(dependencies.indexedPaths(db));
-  const changedSourceFiles = changedPaths.filter((path) => indexedPaths.has(path) || SUPPORTED_SOURCE_PATH.test(path));
-  if (changedSourceFiles.length === 0) {
-    return { kind: 'allow', checkedSourceFiles: [], findings: [] };
-  }
-
-  const findings = dependencies.architectureFindings(db);
-  if (findings.length === 0) {
-    return { kind: 'allow', checkedSourceFiles: changedSourceFiles, findings: [] };
-  }
-
-  return {
-    kind: 'block',
-    checkedSourceFiles: changedSourceFiles,
-    findings,
-    reason:
-      `scip-query found ${findings.length} enforced architecture violation(s):\n` +
-      `${findings.map((finding) => `- ${finding}`).join('\n')}\n\n` +
-      'Inspect the boundary graph with: scip-query architecture',
-  };
-}
-
-export function renderArchitectureStopOutput(evaluation: ArchitectureStopEvaluation): ArchitectureStopHookOutput {
-  return evaluation.kind === 'block' ? { decision: 'block', reason: evaluation.reason } : {};
-}
-
-function listChangedPaths(projectRoot: string): string[] {
-  const tracked = gitLines(projectRoot, ['diff', '--name-only', '-z', '--diff-filter=ACDMRTUXB', 'HEAD', '--']);
-  const untracked = gitLines(projectRoot, ['ls-files', '-z', '--others', '--exclude-standard', '--']);
-  return [...new Set([...tracked, ...untracked])].sort();
-}
-
-function gitLines(projectRoot: string, args: string[]): string[] {
+export function architectureStop(db: ScipDatabase, input: string): StopHookOutput {
+  let problem: string | undefined;
   try {
-    return execFileSync('git', ['-C', projectRoot, ...args], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 15_000,
-      maxBuffer: 10 * 1024 * 1024,
-      killSignal: 'SIGKILL',
-    })
-      .split('\0')
-      .filter(Boolean);
+    problem = architectureProblem(db);
   } catch (error) {
-    throw new Error(`Could not inspect changed files for the architecture Stop hook: ${errorMessage(error)}`, {
-      cause: error,
-    });
+    const reason = error instanceof Error ? error.message : String(error);
+    return { systemMessage: `scip-query could not check the architecture: ${reason}` };
+  }
+  if (problem === undefined) return {};
+  return askedBefore(input) ? { systemMessage: problem } : { decision: 'block', reason: problem };
+}
+
+function architectureProblem(db: ScipDatabase): string | undefined {
+  const { projectRoot } = db.config;
+  const changed = changesSince(projectRoot, resolveGitCommit(projectRoot, 'HEAD')).all;
+  if (changed.includes('.scipquery.json') && changed.some(isEngineSource))
+    return (
+      'The rules in .scipquery.json changed together with the code they are for. ' +
+      'Keep a change of the rules apart, or ask whether it is wanted.'
+    );
+  if (!changed.some(isEngineSource)) return undefined;
+  const findings = queries.architectureFindingIdentities(queries.architecture(db));
+  if (findings.length === 0) return undefined;
+  return (
+    'The code no longer keeps to the architecture declared in .scipquery.json:\n' +
+    `${findings.map((finding) => `- ${decodeURIComponent(finding)}`).join('\n')}\n` +
+    'Run scip-query architecture for the imports behind it. Change the code, not the rules.'
+  );
+}
+
+/** Whether the agent is stopping again after a hook sent it back. */
+function askedBefore(input: string): boolean {
+  try {
+    return (JSON.parse(input) as { stop_hook_active?: unknown }).stop_hook_active === true;
+  } catch {
+    return false;
   }
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+export function readHookInput(): string {
+  try {
+    return process.stdin.isTTY ? '' : readFileSync(0, 'utf8');
+  } catch {
+    return '';
+  }
 }

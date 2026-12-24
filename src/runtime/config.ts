@@ -1,6 +1,5 @@
 import { validateArchitectureConfig } from '../domain/architecture-config.js';
 import { existsSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { SUPPORTED_LANGUAGES } from '../domain/config-types.js';
 import {
@@ -36,6 +35,7 @@ export interface ConfigDiagnostic {
 const ROOT_CONFIG_KEYS = new Set([
   '$schema',
   'schemaVersion',
+  // Written by versions before 0.27 and used by none since. Nobody has to remove it.
   'collaborationDomainId',
   'languages',
   'indexerConcurrency',
@@ -147,16 +147,6 @@ function reportContainedConfigPath(
 
 function validateProjectHeaderConfig(config: ProjectConfig, diagnostics: ConfigDiagnostic[]): void {
   validateProjectSchemaHeader(config, diagnostics);
-  if (
-    config.collaborationDomainId !== undefined &&
-    !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu.test(config.collaborationDomainId)
-  ) {
-    diagnostics.push({
-      level: 'error',
-      path: 'collaborationDomainId',
-      message: 'Must be a lowercase or uppercase UUID v4 generated for this collaboration domain.',
-    });
-  }
   validateProjectLanguages(config, diagnostics);
   validateEntryRootPatterns(config, diagnostics);
   if (
@@ -339,15 +329,8 @@ function validateSuppressionIdentity(
   if (suppression.check !== undefined && suppression.check.trim() === '') {
     diagnostics.push({ level: 'error', path: `${path}.check`, message: 'Suppression check cannot be blank.' });
   }
-  if (suppression.id) return;
-  if (!suppression.check || !suppression.file) {
-    diagnostics.push({ level: 'error', path, message: 'Suppression must include id or both check and file.' });
-  } else {
-    diagnostics.push({
-      level: 'warning',
-      path,
-      message: 'Check+file suppressions waive every matching finding in that file; prefer a stable id when available.',
-    });
+  if (!suppression.id) {
+    diagnostics.push({ level: 'error', path, message: 'A suppression needs the id of the finding it accepts.' });
   }
 }
 
@@ -402,9 +385,9 @@ function validateSuppressionDecision(
     for (const [evidenceIndex, evidence] of suppression.decision.evidence.entries()) {
       if (evidence.kind !== 'graph' && !existsSync(join(projectRoot, evidence.referent))) {
         diagnostics.push({
-          level: 'error',
+          level: 'warning',
           path: `${path}.decision.evidence[${evidenceIndex}].referent`,
-          message: `Suppression counterevidence does not exist: ${evidence.referent}`,
+          message: `The suppression rests on ${evidence.referent}, which is gone, so it no longer applies.`,
         });
       }
     }
@@ -426,52 +409,11 @@ export interface InitProjectConfigResult {
 
 export function initProjectConfigDetailed(projectRoot: string, languages: string[]): InitProjectConfigResult {
   const configPath = join(projectRoot, CONFIG_FILENAME);
-  const collaborationDomainId = randomUUID();
-  const config: ProjectConfig = {
-    collaborationDomainId,
-    languages: languages as ProjectConfig['languages'],
-  };
-  const mutation = mutateTextFileRevisionAware(configPath, (snapshot) => {
-    if (!snapshot.revision.exists) return { kind: 'write', text: serializeCurrentProjectConfig(config) };
-    const latest = parseProjectConfigSnapshot(snapshot, config);
-    if (latest.config.collaborationDomainId) return { kind: 'unchanged' };
-    return {
-      kind: 'write',
-      text: serializeCurrentProjectConfig({
-        ...latest.config,
-        collaborationDomainId,
-      }),
-    };
-  });
-  return { configPath, changed: mutation.changed };
-}
-
-/**
- * Ensure this project has one committed collaboration namespace without
- * replacing a concurrently established identity. The generated UUID is an
- * opaque merge boundary, not a repository path or remote URL.
- */
-export function ensureProjectCollaborationDomain(
-  projectRoot: string,
-  config: ProjectConfig,
-  collaborationDomainId = randomUUID(),
-): ProjectConfigChange {
-  const configPath = join(projectRoot, CONFIG_FILENAME);
-  let finalConfig = config;
-  const mutation = mutateTextFileRevisionAware(configPath, (snapshot) => {
-    const latest = parseProjectConfigSnapshot(snapshot, config);
-    if (latest.config.collaborationDomainId) {
-      finalConfig = latest.config;
-      return { kind: 'unchanged' };
-    }
-    const next: ProjectConfig = {
-      ...latest.config,
-      collaborationDomainId,
-    };
-    finalConfig = next;
-    return { kind: 'write', text: serializeCurrentProjectConfig(next) };
-  });
-  return { configPath, config: finalConfig, changed: mutation.changed };
+  const config: ProjectConfig = { languages: languages as ProjectConfig['languages'] };
+  const { changed } = mutateTextFileRevisionAware(configPath, (snapshot) =>
+    snapshot.revision.exists ? { kind: 'unchanged' } : { kind: 'write', text: serializeCurrentProjectConfig(config) },
+  );
+  return { configPath, changed };
 }
 
 /** The config after a change, which may already have been there. */

@@ -51,52 +51,32 @@ function appendProjectUninstallReport(lines: string[], report: ProjectUninstallR
   for (const target of report.left) lines.push(`  left: ${target}`);
 }
 
-export type UninstallScopeSelection = { ok: true; global: boolean; project: boolean } | { ok: false; message: string };
-
-export function selectUninstallScope(opts: {
-  global?: boolean;
-  project?: boolean;
-  dryRun?: boolean;
-}): UninstallScopeSelection {
-  const requestedGlobal = opts.global === true;
-  const requestedProject = opts.project === true;
-  if (requestedGlobal && requestedProject) {
-    return { ok: false, message: 'choose either --global or --project, not both.' };
-  }
-  if (!requestedGlobal && !requestedProject) {
-    if (opts.dryRun === true) return { ok: true, global: true, project: true };
-    return {
-      ok: false,
-      message:
-        'uninstall requires an explicit scope: use --global or --project. To preview both scopes without removing anything, run uninstall --dry-run.',
-    };
-  }
-  return { ok: true, global: requestedGlobal, project: requestedProject };
-}
-
-export function runUninstall(opts: {
+export interface UninstallOptions {
   projectRoot: string;
+  /** The skills in the home folder. */
   global?: boolean;
+  /** What setup wrote into the project. */
   project?: boolean;
   dryRun?: boolean;
   homeDir?: string;
-}): UninstallReport {
-  const selection = selectUninstallScope(opts);
-  if (!selection.ok) throw new Error(selection.message);
-  const report: UninstallReport = { dryRun: opts.dryRun === true };
-
-  if (selection.global) {
-    report.global = uninstallSkills({ dryRun: opts.dryRun, homeDir: opts.homeDir });
-  }
-
-  if (selection.project) {
-    report.project = uninstallProject(opts.projectRoot, { dryRun: opts.dryRun });
-  }
-
-  return report;
 }
 
-export function uninstallProject(projectRoot: string, opts: { dryRun?: boolean } = {}): ProjectUninstallResult {
+/** Removes one of the two. Only a dry run may look at both, and does when neither is named. */
+export function runUninstall({ projectRoot, dryRun = false, homeDir, ...named }: UninstallOptions): UninstallReport {
+  const both = !named.global && !named.project;
+  if (!dryRun && (both || (named.global && named.project)))
+    throw new Error(
+      'Say what to remove: --global for the skills, or --project for what setup wrote into this project. ' +
+        'uninstall --dry-run shows both and removes nothing.',
+    );
+  return {
+    dryRun,
+    ...((both || named.global) && { global: uninstallSkills({ dryRun, homeDir }) }),
+    ...((both || named.project) && { project: uninstallProject(projectRoot, { dryRun }) }),
+  };
+}
+
+function uninstallProject(projectRoot: string, opts: { dryRun?: boolean } = {}): ProjectUninstallResult {
   return {
     agentSetup: removeAgentSetup(projectRoot, { dryRun: opts.dryRun }),
     left: projectFilesLeftInPlace(projectRoot),

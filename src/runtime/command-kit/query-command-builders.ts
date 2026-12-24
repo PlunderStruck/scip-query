@@ -1,71 +1,44 @@
+import { render } from '../render.js';
 import type { CommandDescriptor } from './command-descriptor-types.js';
-import { withJsonOption as appendJsonOption } from './command-spec-builders.js';
-import { listCommand, sectionedReportCommand } from './command-execution.js';
+import {
+  reportCommand,
+  sectionedReportCommand,
+  type CommandContext,
+  type ReportCommandSpec,
+  type SectionedReportCommandSpec,
+} from './command-execution.js';
+import { withJsonOptions } from './command-spec-builders.js';
 
-type QueryCommandMetadata = Omit<CommandDescriptor, 'handler' | 'renderShape'>;
+type Metadata = Omit<CommandDescriptor, 'handler'>;
 
-function withMetadataJsonOption(metadata: QueryCommandMetadata): QueryCommandMetadata {
-  return { ...metadata, options: appendJsonOption(metadata.options) };
-}
-
-export function listQueryCommand<Row>({
-  query,
-  format,
-  emptyMessage,
-  heuristicLabel,
-  before,
-  toJson,
-  coverage,
-  agentResult,
-  after,
-  ...metadata
-}: QueryCommandMetadata & Parameters<typeof listCommand<Row>>[0]): CommandDescriptor {
-  const commandMetadata = withMetadataJsonOption(metadata);
+/** A command that prints one row per result. */
+export function listQueryCommand<Row>(
+  metadata: Metadata,
+  {
+    format,
+    ...spec
+  }: Omit<ReportCommandSpec<readonly Row[]>, 'commandName' | 'render'> & {
+    format: (row: Row, ctx: CommandContext) => string;
+  },
+): CommandDescriptor {
   return {
-    ...commandMetadata,
-    renderShape: 'list',
-    handler: listCommand({
-      commandName: commandMetadata.id,
-      query,
-      format,
-      emptyMessage,
-      heuristicLabel,
-      before,
-      toJson,
-      coverage,
-      agentResult,
-      after,
+    ...metadata,
+    options: withJsonOptions(metadata.options),
+    handler: reportCommand({
+      ...spec,
+      commandName: metadata.id,
+      render: (rows, ctx) => render.list(rows, (row) => format(row, ctx)),
     }),
   };
 }
 
-export function sectionedQueryCommand<Result>({
-  query,
-  emptyMessage,
-  heuristicLabel,
-  sections,
-  before,
-  toJson,
-  coverage,
-  agentResult,
-  after,
-  ...metadata
-}: QueryCommandMetadata & Parameters<typeof sectionedReportCommand<Result>>[0]): CommandDescriptor {
-  const commandMetadata = withMetadataJsonOption(metadata);
+export function sectionedQueryCommand<Result>(
+  metadata: Metadata,
+  spec: Omit<SectionedReportCommandSpec<Result>, 'commandName'>,
+): CommandDescriptor {
   return {
-    ...commandMetadata,
-    renderShape: 'sectioned-report',
-    handler: sectionedReportCommand({
-      commandName: commandMetadata.id,
-      query,
-      emptyMessage,
-      heuristicLabel,
-      before,
-      sections,
-      toJson,
-      coverage,
-      agentResult,
-      after,
-    }),
+    ...metadata,
+    options: withJsonOptions(metadata.options),
+    handler: sectionedReportCommand({ ...spec, commandName: metadata.id }),
   };
 }

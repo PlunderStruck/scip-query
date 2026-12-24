@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unpkg.com/scip-query/docs/schemas/cli-json.schema.json",
+  "title": "What a scip-query command prints with --json",
+  "type": "object",
+  "required": ["kind", "schemaVersion", "producer", "command", "args", "options", "result"],
+  "properties": {
+    "kind": { "const": "scip-query-result" },
+    "schemaVersion": { "const": 2 },
+    "producer": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": { "name": { "const": "scip-query" }, "version": { "type": "string" } }
+    },
+    "command": { "type": "string", "description": "The command, such as refs." },
+    "args": { "type": "array", "items": { "type": "string" }, "description": "The words given to it." },
+    "options": { "type": "object", "description": "The options given to it and the defaults of the others." },
+    "result": { "description": "What the command found. Lines are counted from one." }
+  }
+}

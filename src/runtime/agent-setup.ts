@@ -1,11 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { resolveIndexStoragePaths } from '../platform/cache-layout.js';
 import { readSmallArtifactText } from '../platform/bounded-file.js';
 import * as queries from '../queries/index.js';
 import { loadProjectConfig } from './config.js';
-import { GENERATED_AGENT_COMMAND_CATALOG } from './generated-agent-command-catalog.js';
 import { getIndexFreshness } from './index-freshness.js';
 import { openProjectDb } from './cli-context.js';
 import {
@@ -18,6 +17,7 @@ const MD_BLOCK_BEGIN = '<!-- scip-query:agent-setup:begin -->';
 const MD_BLOCK_END = '<!-- scip-query:agent-setup:end -->';
 const LEGACY_PRE_COMMIT_MARKER = '# scip-query:agent-setup';
 const LOCAL_HOOK_TARGETS = ['.codex/hooks.json', '.claude/settings.local.json'] as const;
+const EXCLUDE_LABEL = '.git/info/exclude';
 const EXCLUDE_BEGIN = '# scip-query:local-agent-hooks:begin';
 const EXCLUDE_END = '# scip-query:local-agent-hooks:end';
 const OWNED_COMMAND = 'hook-architecture-stop';
@@ -70,30 +70,26 @@ export function removeAgentSetup(projectRoot: string, opts: { dryRun?: boolean }
   return result;
 }
 
-function writeInstructionsBlock(projectRoot: string, result: SetupAgentResult): void {
-  const block = [
-    MD_BLOCK_BEGIN,
-    '## scip-query',
-    '',
-    'Use ordinary file tools for source search and reading. Use scip-query for code relationships, module structure, quality findings and change impact.',
-    '',
-    ...GENERATED_AGENT_COMMAND_CATALOG,
-    '- Before a substantial change, identify the existing implementation path, comparable features, shared owners and affected consumers. Document reuse and extension choices in the plan. Confirm behavior with ordinary source reads and tests.',
-    '- Use `context` for reuse/impact candidates and `evidence` for a specific relationship question. Existing file:line locations are valid roots; symbol lookup and `outline` are optional when parsed identity or nesting helps. Avoid repeating source through `code` when ordinary file tools already establish it.',
-    '- Example: `scip-query evidence --at src/service.ts:42 --edge execution --direction incoming --depth 1 --max-edges 30` finds caller evidence. Use outgoing execution for callees, dataflow for values, runtime for handoffs, or dependencies for imports. Batch related roots; choose other families only for a named question.',
-    '- Exact observations are facts within their supported scope; derived observations are computed; candidates need confirmation. Containment does not establish business ownership. Material missing, stale or unsupported evidence prevents stronger claims and claims of absence.',
-    '- After a nontrivial edit use `scip-query review --base HEAD` and `scip-query diff-impact`. Check `architecture` when module dependencies changed. Confirm findings before fixing them and preserve behavior in tests.',
-    '- Read saved results selectively with normal file tools. Use `--json --json-output <path>` for programmatic filtering. A displayed excerpt is enough only for facts it establishes; recover omitted details when they could change the decision. Do not drain pages or read whole files merely because they exist.',
-    '- Load `$scip-query` with the workflow needed: `$scip-explore`, `$scip-plan`, `$scip-architecture-review`, `$scip-integrity-audit`, or `$scip-setup`. Skip workflow ceremony for a simple lookup. Queries bring the index up to date themselves, so do not run `reindex` first.',
-    '- Commit relevant `.scipquery/suppressions/*.json` records with justified changes. Do not lower thresholds or widen architecture rules to clear a report. Do not commit local agent-tool settings.',
-    MD_BLOCK_END,
-  ].join('\n');
+/** What an agent has to know without being asked. The skills and `--help` hold the rest. */
+const AGENT_INSTRUCTIONS = `## scip-query
 
+\`scip-query\` knows how the TypeScript and JavaScript here fits together: it resolves names and types as the compiler does. Every command brings the index up to date first, so just ask. Use your usual tools to read files and to search for text.
+
+- Before you change something, \`scip-query context <target>\` shows a symbol, file or folder with everything that uses it and what it uses.
+- \`scip-query refs <symbol>\` lists every use, \`affected <symbol>\` the users of the users too, \`call-graph <symbol>\` the calls in and out. \`deps <file>\` and \`rdeps <file>\` do it for whole files.
+- To find your way, use \`scip-query system [folder]\` for the parts and their dependencies, and \`outline <file>\` for one file.
+- Before you write a helper, look for one that exists. After you wrote it, \`scip-query similar <file>\` shows whether it repeats something.
+- After a change, run \`scip-query review\` for what it did to complexity, repeated code and imports, and \`scip-query diff-impact\` for the files that use what you changed. Add \`--base <commit>\` for changes that are already committed. Run \`scip-query architecture\` when files depend on each other in a new way.
+- To clean up, use \`scip-query health\`, \`dead\` and \`cleanup-plan\`. They cannot see a use that happens only by name at run time, such as a file that a framework loads. Check that before you delete.
+- Name a symbol as \`name\`, \`Class.method\`, \`src/file.ts/name\` or \`src/file.ts:42\`. When a name fits several, the answer says which one it took and what the others are.
+- \`--json\` prints any result for a program, and \`scip-query <command> --help\` explains a command.
+- Fix a finding or accept it with \`scip-query suppress\` and the reason, and commit the record it writes. Do not raise limits or widen architecture rules to silence one.`;
+
+function writeInstructionsBlock(projectRoot: string, result: SetupAgentResult): void {
+  const block = [MD_BLOCK_BEGIN, AGENT_INSTRUCTIONS, MD_BLOCK_END].join('\n');
   upsertManagedBlock(projectRoot, 'AGENTS.md', block, result);
 
-  // `CLAUDE.md -> AGENTS.md` is already wired: the link serves the guidance
-  // block written above, and writing the shim through the link would replace
-  // that block inside AGENTS.md with a self-reference.
+  // A file that links to the other has the block already. Writing the import through the link would replace it.
   if (aliasesAgentsFile(projectRoot, 'CLAUDE.md')) {
     result.unchanged.push('CLAUDE.md');
     return;
@@ -104,12 +100,10 @@ function writeInstructionsBlock(projectRoot: string, result: SetupAgentResult): 
   });
 }
 
-/** Whether a managed guidance file is a symbolic link resolving to the project's AGENTS.md. */
+/** Whether this name leads to the project's AGENTS.md, by a link from either to the other. */
 function aliasesAgentsFile(projectRoot: string, name: string): boolean {
-  const path = join(projectRoot, name);
   try {
-    if (!lstatSync(path).isSymbolicLink()) return false;
-    return realpathSync(path) === realpathSync(join(projectRoot, 'AGENTS.md'));
+    return realpathSync(join(projectRoot, name)) === realpathSync(join(projectRoot, 'AGENTS.md'));
   } catch {
     return false;
   }
@@ -174,23 +168,34 @@ function removeManagedBlock(
 }
 
 function upsertManagedBlockText(current: string, block: string): string {
-  const markers = assertManagedMarkerShape(current);
-  if (markers === 'present') {
-    const pattern = new RegExp(`${MD_BLOCK_BEGIN}[\\s\\S]*?${MD_BLOCK_END}`);
-    return current.replace(pattern, block);
+  const newline = current.includes('\r\n') ? '\r\n' : '\n';
+  const text = block.replaceAll('\n', newline);
+  if (assertManagedMarkerShape(current) === 'present') {
+    const [before, after] = aroundManagedBlock(current);
+    return `${before}${text}${after}`;
   }
-  return current.length > 0 ? `${current.replace(/\n*$/, '\n\n')}${block}\n` : `${block}\n`;
+  const gap =
+    current === '' || current.endsWith(newline + newline)
+      ? ''
+      : current.endsWith(newline)
+        ? newline
+        : newline + newline;
+  return `${current}${gap}${text}${newline}`;
 }
 
+/** The file without the block, and otherwise as its owner wrote it. */
 function removeManagedBlockText(current: string): string {
   assertManagedMarkerShape(current);
-  const pattern = new RegExp(`${MD_BLOCK_BEGIN}[\\s\\S]*?${MD_BLOCK_END}`);
-  const next = current
-    .replace(pattern, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-  return next.length === 0 ? '' : `${next}\n`;
+  const [before, rest] = aroundManagedBlock(current);
+  const after = /(?:^|\n)$/.test(before) ? rest.replace(/^\r?\n/, '') : rest;
+  if (after.trim() === '') return before.trim() === '' ? '' : before.replace(/(\r?\n)(?:\r?\n)*$/, '$1');
+  return /(?:^|\n)\r?\n$/.test(before) ? before + after.replace(/^\r?\n/, '') : before + after;
 }
+
+const aroundManagedBlock = (text: string): [before: string, after: string] => [
+  text.slice(0, text.indexOf(MD_BLOCK_BEGIN)),
+  text.slice(text.indexOf(MD_BLOCK_END) + MD_BLOCK_END.length),
+];
 
 function assertManagedMarkerShape(current: string): 'absent' | 'present' {
   const begins = current.split(MD_BLOCK_BEGIN).length - 1;
@@ -323,6 +328,7 @@ export function removeArchitectureStopHooks(
     }
     mutateHookFile(path, relativePath, result, removeArchitectureStopHookConfig, true);
   }
+  removeLocalHookExcludes(projectRoot, result, options.dryRun);
 }
 
 export async function inspectArchitectureHookReadiness(projectRoot: string): Promise<ArchitectureHookReadiness> {
@@ -388,6 +394,7 @@ export function mergeArchitectureStopHookConfig(
 export function removeArchitectureStopHookConfig(config: AgentHookConfig): AgentHookConfig {
   const hooks = validHooks(config.hooks);
   const stopGroups = Array.isArray(hooks.Stop) ? hooks.Stop : [];
+  if (!stopGroups.some(hasOwnedHook)) return config;
   const nextStop = pruneOwnedHookGroups(stopGroups);
   const nextHooks = { ...hooks };
   if (nextStop.length > 0) nextHooks.Stop = nextStop;
@@ -403,13 +410,17 @@ function validHooks(value: AgentHookConfig['hooks']): NonNullable<AgentHookConfi
 }
 
 function pruneOwnedHookGroups(groups: HookGroup[]): HookGroup[] {
-  return groups
-    .map((group) => ({
-      ...group,
-      hooks: Array.isArray(group.hooks) ? group.hooks.filter((hook) => !isOwnedHook(hook)) : [],
-    }))
-    .filter((group) => group.hooks.length > 0);
+  return groups.flatMap((group) => {
+    if (!hasOwnedHook(group)) return [group];
+    const hooks = group.hooks.filter((hook) => !isOwnedHook(hook));
+    return hooks.length > 0 ? [{ ...group, hooks }] : [];
+  });
 }
+
+const hasOwnedHook = (group: unknown): boolean => {
+  const hooks = (group as Partial<HookGroup> | null)?.hooks;
+  return Array.isArray(hooks) && hooks.some(isOwnedHook);
+};
 
 function isOwnedHook(hook: unknown): hook is CommandHook {
   if (!hook || typeof hook !== 'object') return false;
@@ -430,7 +441,11 @@ function mutateHookFile(
       const next = transform(current);
       if (JSON.stringify(next) === JSON.stringify(current)) return { kind: 'unchanged' };
       if (removing && Object.keys(next).length === 0) return { kind: 'delete' };
-      return { kind: 'write', text: `${JSON.stringify(next, null, 2)}\n`, mode: 0o600 };
+      return {
+        kind: 'write',
+        text: `${JSON.stringify(next, null, /^[ \t]+/m.exec(snapshot.text)?.[0] ?? 2)}\n`,
+        ...(!snapshot.revision.exists && { mode: 0o600 }),
+      };
     });
     if (mutation.changed) {
       if ('written' in result) result.written.push(label);
@@ -468,26 +483,59 @@ function isGitTracked(projectRoot: string, relativePath: string): boolean {
   }
 }
 
-function ensureLocalHookExcludes(projectRoot: string, result: SetupAgentResult): void {
-  const excludePath = join(projectRoot, '.git', 'info', 'exclude');
-  if (!existsSync(dirname(excludePath))) {
-    result.skipped.push({
-      target: '.git/info/exclude',
-      reason: 'Git metadata was not found; local hook files may appear as untracked',
-    });
-    return;
-  }
+/** Where Git keeps what only this checkout ignores, and how its patterns name a file of this project. */
+function localExcludes(projectRoot: string): { path: string; patterns: string[] } | undefined {
   try {
-    mutateTextFileRevisionAware(excludePath, (snapshot) => {
-      const pattern = new RegExp(`${EXCLUDE_BEGIN}[\\s\\S]*?${EXCLUDE_END}\\n?`, 'gu');
-      const withoutOwned = snapshot.text.replace(pattern, '').replace(/\n*$/u, '');
-      const block = [EXCLUDE_BEGIN, ...LOCAL_HOOK_TARGETS.map((path) => `/${path}`), EXCLUDE_END].join('\n');
-      const next = `${withoutOwned}${withoutOwned ? '\n\n' : ''}${block}\n`;
-      return next === snapshot.text ? { kind: 'unchanged' } : { kind: 'write', text: next, mode: 0o644 };
-    });
-  } catch (error) {
-    result.skipped.push({ target: '.git/info/exclude', reason: errorMessage(error) });
+    const [path = '', prefix = ''] = execFileSync(
+      'git',
+      ['-C', projectRoot, 'rev-parse', '--git-path', 'info/exclude', '--show-prefix'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000, killSignal: 'SIGKILL' },
+    ).split('\n');
+    return { path: resolve(projectRoot, path), patterns: LOCAL_HOOK_TARGETS.map((target) => `/${prefix}${target}`) };
+  } catch {
+    return undefined;
   }
+}
+
+/** The exclude file with these patterns in the block, which several projects in one repository share. */
+function withExcludes(text: string, change: (patterns: string[]) => string[]): string {
+  const block = new RegExp(`(\\r?\\n)?${EXCLUDE_BEGIN}([\\s\\S]*?)${EXCLUDE_END}(?:\\r?\\n)?`, 'u');
+  const found = block.exec(text);
+  const now = found?.[2]?.split(/\r?\n/).filter((line) => line !== '') ?? [];
+  const next = change(now);
+  if (next.join('\n') === now.join('\n')) return text;
+  const own = text.replace(block, '');
+  if (next.length === 0) return own;
+  return `${own}${own === '' ? '' : own.endsWith('\n') ? '\n' : '\n\n'}${[EXCLUDE_BEGIN, ...next, EXCLUDE_END].join('\n')}\n`;
+}
+
+function changeLocalExcludes(
+  projectRoot: string,
+  result: SetupAgentResult | RemoveAgentSetupResult,
+  change: (now: string[], own: string[]) => string[],
+  dryRun = false,
+): boolean {
+  const excludes = localExcludes(projectRoot);
+  if (!excludes) return false;
+  if (dryRun) {
+    if (!existsSync(excludes.path)) return false;
+    const text = readSmallArtifactText(excludes.path, 'Git exclude file');
+    return withExcludes(text, (now) => change(now, excludes.patterns)) !== text;
+  }
+  const mutation = mutateManagedFile(excludes.path, EXCLUDE_LABEL, result, ({ text }) => {
+    const next = withExcludes(text, (now) => change(now, excludes.patterns));
+    return next === text ? { kind: 'unchanged' } : { kind: 'write', text: next, mode: 0o644 };
+  });
+  return mutation?.changed === true;
+}
+
+function ensureLocalHookExcludes(projectRoot: string, result: SetupAgentResult): void {
+  changeLocalExcludes(projectRoot, result, (now, own) => [...new Set([...now, ...own])]);
+}
+
+function removeLocalHookExcludes(projectRoot: string, result: RemoveAgentSetupResult, dryRun?: boolean): void {
+  const without = (now: string[], own: string[]): string[] => now.filter((line) => !own.includes(line));
+  if (changeLocalExcludes(projectRoot, result, without, dryRun)) result.removed.push(EXCLUDE_LABEL);
 }
 
 function errorMessage(error: unknown): string {

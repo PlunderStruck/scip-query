@@ -39,17 +39,11 @@ export default defineConfig(() => {
       },
     },
     {
-      entry: { 'cli-main': 'src/runtime/cli-main.ts' },
-      format: ['esm'],
-      sourcemap: true,
-      minify: true,
-      target: 'node22',
-      banner: {
-        js: '#!/usr/bin/env node',
+      entry: {
+        'cli-main': 'src/runtime/cli-main.ts',
+        'update-check': 'src/runtime/update-check.ts',
+        postinstall: 'src/runtime/postinstall.ts',
       },
-    },
-    {
-      entry: { postinstall: 'src/runtime/postinstall.ts' },
       format: ['esm'],
       sourcemap: true,
       minify: true,

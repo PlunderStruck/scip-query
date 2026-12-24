@@ -124,7 +124,7 @@
     "api:check": "npm run build && node scripts/api-surface-contract.mjs check && node node_modules/typescript/bin/tsc -p tests/fixtures/public-api-consumer/tsconfig.json",
     "api:update": "npm run build && node scripts/api-surface-contract.mjs update",
     "lint": "npm run format:check && eslint src tests scripts skills tsup.config.ts vitest.config.ts eslint.config.js && node scripts/check-skill-links.mjs",
-    "docs:commands": "vite-node scripts/render-command-reference.ts --write",
+    "docs:commands": "vite-node scripts/render-command-reference.ts",
     "prepublishOnly": "node scripts/release.mjs",
     "postinstall": "node dist/postinstall.js || true",
     "release:npm": "node scripts/release.mjs",

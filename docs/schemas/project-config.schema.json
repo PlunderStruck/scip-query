@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://unpkg.com/scip-query/docs/schemas/project-config.schema.json",
   "title": "scip-query project configuration",
-  "description": "Repository-owned indexing, watch, architecture, documentation, and detector policy. Unknown fields are retained for forward-compatible rewrites.",
+  "description": "What scip-query should know about this project. Unknown fields are kept when the file is rewritten.",
   "type": "object",
   "required": ["schemaVersion"],
   "additionalProperties": true,
@@ -16,11 +16,7 @@
       "const": 2,
       "description": "Persisted project-config format version. Unversioned and explicit version 1 records are readable legacy input."
     },
-    "collaborationDomainId": {
-      "type": "string",
-      "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-4[a-fA-F0-9]{3}-[89aAbB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$",
-      "description": "Opaque UUID v4 inherited by branches, clones, linked worktrees, and contributor forks intended to merge durable project decisions."
-    },
+    "collaborationDomainId": { "description": "No longer used.", "deprecated": true },
     "languages": {
       "type": "array",
       "uniqueItems": true,
@@ -118,6 +114,7 @@
             "kind": { "const": "automated-adjudication" },
             "reasonCode": {
               "enum": [
+                "accepted",
                 "entry-surface",
                 "generated-code",
                 "compatibility-shim",
@@ -130,7 +127,6 @@
             },
             "decidedBy": { "enum": ["agent", "human"] },
             "policyVersion": { "const": 1 },
-            "observation": { "$ref": "./observation-receipt.schema.json" },
             "evidence": {
               "type": "array",
               "minItems": 1,

@@ -1,5 +1,3 @@
-import type { ObservationReceipt } from './observation-receipt.js';
-
 // ── Auto-Install Types ────────────────────────────────────
 
 interface InstallMethod {
@@ -95,8 +93,6 @@ export interface ScipQueryConfig {
   dbPath: string;
   /** Project root directory */
   projectRoot: string;
-  /** Committed identity shared by branches, clones, and forks intended to merge into one project history. */
-  collaborationDomainId?: string;
   /** Project-specific externally-live roots for dead-code filtering */
   entryRoots?: EntryRootsConfig;
   /** Paths to .gitignore files to load for filtering */
@@ -116,12 +112,6 @@ export interface ProjectConfig {
   $schema?: string;
   /** Persisted project-config format. Omitted only by readable legacy v1 records and in-memory callers. */
   schemaVersion?: 2;
-  /**
-   * Opaque committed identity shared by branches, clones, linked worktrees,
-   * and contributor forks whose durable decisions are intended to merge.
-   * Independent derivatives deliberately replace it.
-   */
-  collaborationDomainId?: string;
   /** Override which languages to index (default: auto-detect) */
   languages?: SupportedLanguage[];
   /** Number of indexer workers to run at once (default: adaptive, max 8) */
@@ -248,6 +238,7 @@ interface DeclaredCouplingConfig {
 }
 
 export const SUPPRESSION_REASON_CODES = [
+  'accepted',
   'entry-surface',
   'generated-code',
   'compatibility-shim',
@@ -279,8 +270,6 @@ export interface SuppressionDecision {
   reasonCode: SuppressionReasonCode;
   decidedBy: 'agent' | 'human';
   policyVersion: 1;
-  /** Repository/index state observed when this adjudication record was created. */
-  observation?: ObservationReceipt;
   evidence: SuppressionCounterevidence[];
   invalidateOn: {
     targetContentChange: boolean;
@@ -289,11 +278,11 @@ export interface SuppressionDecision {
 }
 
 export interface FindingSuppression {
-  /** Stable finding id, for example SQABC123DEF456. */
+  /** The finding's id, such as `complexity:src/a.ts:parse`. */
   id?: string;
-  /** Detector name, for example "twin-drift". */
+  /** The rule the finding has to be of. */
   check?: string;
-  /** Optional file path to narrow check-level suppressions. */
+  /** A file the finding has to be in. */
   file?: string;
   /** Human reason for accepting the finding. Required by config validation. */
   reason: string;
@@ -301,7 +290,7 @@ export interface FindingSuppression {
   expiresAt?: string;
   /** ISO timestamp stamped when the suppression file was written. */
   createdAt?: string;
-  /** Structured, mechanically adjudicated exception evidence. Omission is readable legacy policy, not automatic authority. */
+  /** What the reason rests on. A record without it is read, and accepts nothing. */
   decision?: SuppressionDecision;
 }
 

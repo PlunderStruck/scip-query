@@ -61,8 +61,8 @@ export interface ArchitectureCycle {
 }
 
 export interface ArchitectureCoverage {
+  /** Only files whose path contains this were looked at, so circles and unused allowances were not. */
   scope?: string;
-  limitations?: string[];
   /** Imports that lead to no file. The policy says nothing about unused allowances of the boundaries they are in. */
   brokenImports?: { file: string; line: number; specifier: string }[];
   totalFiles: number;
@@ -120,7 +120,8 @@ export interface ArchitectureCoarseBoundary {
 }
 
 export interface ArchitectureReport {
-  dependencyRoles?: { excludedTestEdges: number; basis: 'production-imports-including-types'; cycleMeaning: string };
+  /** Dependencies of or on tests. They count only against the allowances of their own boundary. */
+  testDependencies: number;
   configured: boolean;
   boundaries: ArchitectureBoundarySummary[];
   edges: ArchitectureBoundaryEdge[];
@@ -169,28 +170,16 @@ export function analyzeArchitectureGraph(
     scope?: string;
   } = {},
 ): ArchitectureReport {
-  const scopeCoverage = opts.scope
-    ? {
-        scope: opts.scope,
-        limitations: [
-          'A file-filtered projection cannot establish repository-wide cycle freedom, size compliance or unused allowances. Rerun architecture without --scope for full policy evaluation.',
-        ],
-      }
-    : {};
+  const scopeCoverage = opts.scope ? { scope: opts.scope } : {};
   const allImports = fileGraph;
   const allFiles = allGraphFiles(fileGraph, indexedFiles);
   const production = productionArchitectureGraph(fileGraph, config);
   fileGraph = production.graph;
-  const dependencyRoles: ArchitectureReport['dependencyRoles'] = {
-    excludedTestEdges: production.excludedTestEdges,
-    basis: 'production-imports-including-types',
-    cycleMeaning:
-      'Boundary cycles concern declared groups. File cycle members, when present, concern observed imports including types and deferred imports; neither establishes a runtime initialization failure.',
-  };
+  const testDependencies = production.excludedTestEdges;
   if (!config || config.boundaries.length === 0) {
     return {
       configured: false,
-      dependencyRoles,
+      testDependencies,
       boundaries: [],
       edges: [],
       forbiddenEdges: [],
@@ -267,7 +256,7 @@ export function analyzeArchitectureGraph(
     .sort();
   return {
     configured: true,
-    dependencyRoles,
+    testDependencies,
     testEdges,
     testForbiddenEdges: testEdges.filter((edge) => edge.policyStatus === 'forbidden'),
     boundaries: config.boundaries

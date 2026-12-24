@@ -6,12 +6,7 @@ import { isEngineLanguage } from '../reindex/engine.js';
 import { tryInstallIndexer } from '../reindex/install.js';
 import { setupAgent, type SetupAgentResult } from './agent-setup.js';
 import { resolveCliProjectContext, type CliProjectContext } from './cli-context.js';
-import {
-  configureProjectLanguages,
-  ensureProjectCollaborationDomain,
-  validateProjectConfig,
-  type ConfigDiagnostic,
-} from './config.js';
+import { configureProjectLanguages, validateProjectConfig, type ConfigDiagnostic } from './config.js';
 import { describeIndexer, getProjectReadiness, type ProjectReadiness } from './project-readiness.js';
 import { reindexConfiguredProject } from './project-reindex.js';
 import { installSkills } from './setup.js';
@@ -117,7 +112,7 @@ class Setup {
     private readonly options: ProjectSetupOptions,
   ) {}
 
-  /** The project's config, with an identity and the chosen languages. A broken one is reported and left alone. */
+  /** The project's config, with the chosen languages. A broken one is reported and left alone. */
   configure(): ProjectConfig {
     const { projectRoot } = this.context;
     let { config } = this.context;
@@ -125,12 +120,11 @@ class Setup {
     let failure: string | undefined;
     if (!diagnostics.some(isError))
       try {
-        const domain = ensureProjectCollaborationDomain(projectRoot, config);
-        const languages = this.options.languages
-          ? configureProjectLanguages(projectRoot, domain.config, this.options.languages)
-          : undefined;
-        if (domain.changed || languages?.changed) this.changes.repository.push(domain.configPath);
-        config = languages?.config ?? domain.config;
+        if (this.options.languages) {
+          const chosen = configureProjectLanguages(projectRoot, config, this.options.languages);
+          if (chosen.changed) this.changes.repository.push('.scipquery.json');
+          config = chosen.config;
+        }
         diagnostics = validateProjectConfig(config, { projectRoot });
       } catch (error) {
         failure = errorMessage(error);

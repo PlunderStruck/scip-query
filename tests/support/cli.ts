@@ -19,6 +19,7 @@ export function startCli(
   project: { root: string; cache: string; home: string },
   args: readonly string[],
   env: Readonly<Record<string, string>> = {},
+  input?: string,
 ): Running {
   const child = spawn(process.execPath, [join(TEST_BUILD, 'cli.js'), ...args], {
     cwd: project.root,
@@ -31,8 +32,9 @@ export function startCli(
       NO_UPDATE_NOTIFIER: '1',
       ...env,
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe'],
   });
+  child.stdin.end(input);
   let out = '';
   let err = '';
   child.stdout.setEncoding('utf8').on('data', (text: string) => (out += text));
