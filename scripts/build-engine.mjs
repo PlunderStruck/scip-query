@@ -82,7 +82,7 @@ async function build(name, { blood: triple, zig: target, cpu, link = [] }) {
       ...(cpu && { BLOOD_CPU: cpu.blood }),
     };
     await run(join(blood, 'blood'), ['build', '--emit', 'ir', '--target', triple, '-o', modules], { cwd: source, env });
-    prepare(modules);
+    prepare(modules, triple);
   }
   const file = join(output, engineName(name));
   const built = join(scratch, name);
@@ -109,8 +109,11 @@ function modulesIn(folder) {
  * Make each module compile by itself. Messages about a trap refer to names
  * that another module defines by their distance, which the format of Intel
  * Macs cannot express, so every module gets its own copy.
+ *
+ * On Intel Macs the plain names of these functions still fill in the record
+ * of before 2007, in which a file's kind is somewhere else.
  */
-function prepare(folder) {
+function prepare(folder, triple) {
   const modules = modulesIn(folder);
   const texts = modules.map((path) => readFileSync(path, 'utf8'));
   const names = new Map();
@@ -119,7 +122,9 @@ function prepare(folder) {
       names.set(name, value);
   for (const [at, path] of modules.entries()) {
     const own = (line, name) => (names.has(name) ? `${name} = private unnamed_addr constant ${names.get(name)}` : line);
-    writeFileSync(path, texts[at].replace(/^(@\.fn_[0-9a-f]+) = external hidden constant .*$/gm, own));
+    const text = texts[at].replace(/^(@\.fn_[0-9a-f]+) = external hidden constant .*$/gm, own);
+    const isIntelMac = /^x86_64-.*(?:darwin|macos)/.test(triple);
+    writeFileSync(path, isIntelMac ? text.replace(/@([fl]?stat|fstatat)\(/g, '@"$1$INODE64"(') : text);
   }
 }
 
