@@ -437,13 +437,26 @@ fn Checker.shape_property(mut c: Checker, p: project.Program, t: u32, n: Type, n
             let e = c.index_type(p, t, NUMBER)
             if e != MISSING { let known = c.text_ids.get(name); if known != MISSING { let digits = c.letters_of(known); if digits.len() != 0 && digits[0] >= '0' && digits[0] <= '9' { return c.known_prop(e) } } }
             let calls = kid(p, n.a, n.b, .Member)
-            if calls != 0 && c.signatures(p, t, false).len() + c.signatures(p, t, true).len() != 0 { let r = c.known.function; return c.property_of_global(p, r, name) }
+            if calls != 0 {
+                if c.signatures(p, t, false).len() != 0 { return c.function_property(p, name, false) }
+                if c.signatures(p, t, true).len() != 0 { return c.function_property(p, name, true) }
+            }
             c.object_fallback(p, name)
         }
         .MappedType => { let q = c.mapped_property(p, t, n, name); if q == ABSENT { c.object_fallback(p, name) } else { q } }
         .Object => c.object_property(p, n, name, receiver),
-        _ => { let r = c.known.function; c.property_of_global(p, r, name) }
+        .ConstructorType => c.function_property(p, name, true),
+        _ => c.function_property(p, name, false),
     }
+}
+
+/// `call`, `bind` and the rest, which every function and class has.
+fn Checker.function_property(mut c: Checker, p: project.Program, name: u64, made: bool) -> u32 {
+    let own = if made { c.known.newable } else { c.known.callable }
+    let q = c.property_of_global(p, own, name)
+    if q != ABSENT { return q }
+    let r = c.known.function
+    c.property_of_global(p, r, name)
 }
 
 /// Whether every property of an object literal is written out by name.
@@ -535,11 +548,12 @@ fn Checker.value_property(mut c: Checker, p: project.Program, n: Type, name: u64
     }
     let at = symbol_of(p, r).first
     let callable = false
+    let made = false
     while at != 0 {
         let d = decl_of(p, n.a, at)
         let k = node_of(p, n.a, d.node).kind
         if k is .Class | .ClassExpression {
-            callable = true
+            made = true
             if name == PROTOTYPE { let t = c.own_instance(p, n.a, n.b); return c.known_prop(t) }
             for h in kids(p, n.a, d.node, .Heritage) {
                 if (node_of(p, n.a, h).flags & ts.GLOBAL) != 0 { continue }
@@ -551,7 +565,7 @@ fn Checker.value_property(mut c: Checker, p: project.Program, n: Type, name: u64
         if k is .Function | .Method | .MethodSignature { callable = true }
         at = d.next
     }
-    if callable { let f = c.known.function; return c.property_of_global(p, f, name) }
+    if callable || made { return c.function_property(p, name, made) }
     ABSENT
 }
 pub const PROTOTYPE: u64 = ts.hash_name(b"prototype")

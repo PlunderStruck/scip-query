@@ -328,6 +328,7 @@ fn Checker.attempt(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts
     c.calls[call.to_u64()].guess = Guess.new(s.a, open.clone())
     if open.len() != 0 {
         // What the surroundings expect is a hint used only when the arguments say nothing.
+        c.learn_receiver(p, unit, call, s, n)
         for i in 0..args.len() {
             if args[i].waits || args[i].node == 0 { continue }
             c.learn_argument(p, unit, call, sig, args, i)
@@ -354,6 +355,17 @@ fn Checker.attempt(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts
         if open.len() != 0 { c.learn_argument(p, unit, call, sig, args, i) }
     }
     v
+}
+
+/// `list.flat()`: a signature that declares its `this` learns from what stands before the dot.
+fn Checker.learn_receiver(mut c: Checker, p: project.Program, unit: u32, call: u32, s: Type, n: ts.Node) {
+    if !(s.is_ is .Shape) || !(node_of(p, unit, n.first).kind is .Access | .ElementAccess) { return }
+    let want = c.this_param(p, s)
+    if want == MISSING || !c.at(want).open { return }
+    let have = c.type_of(p, unit, node_of(p, unit, n.first).first)
+    let g = c.calls[call.to_u64()].guess.clone_of()
+    c.learn(p, mut g, have, want, false)
+    c.calls[call.to_u64()].guess = move g
 }
 
 /// Parameters named in `f<A, B>`, with defaults for the rest.

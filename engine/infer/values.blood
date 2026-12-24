@@ -479,7 +479,7 @@ fn Checker.expression_type(mut c: Checker, p: project.Program, unit: u32, id: u3
         .Satisfies => c.type_of(p, unit, n.first),
         .NonNull => { let t = c.type_of(p, unit, n.first); let f = c.force(p, t); c.present(f) }
         .ClassExpression => { let s = decl_of(p, unit, p.unit(unit).bound.of[id.to_u64()]).symbol; c.value_at(p, project.Ref { unit, symbol: s }, id, 0) }
-        .ExpressionWithTypeArguments => c.type_of(p, unit, n.first),
+        .ExpressionWithTypeArguments => { let t = c.type_of(p, unit, n.first); c.applied(p, t, unit, id, 0) }
         .MetaProperty => { let r = c.known.meta; if r == NOWHERE { ANY } else { c.named(r, 0) } }
         .JsxElement | .JsxSelfClosing | .JsxFragment => c.element_type(p),
         .Spread => { let t = c.type_of(p, unit, n.first); c.element_of(p, t) }
@@ -665,6 +665,8 @@ fn Checker.this_type(mut c: Checker, p: project.Program, unit: u32, id: u32) -> 
         match n.kind {
             .Method | .Getter | .Setter | .Constructor | .Property | .StaticBlock => {
                 let holder = up(p, unit, at)
+                let first = if n.kind is .Method { kid(p, unit, at, .Param) } else { 0 }
+                if first != 0 && node_of(p, unit, from).role is .Body && is_this(p, unit, first) { return c.written(p, unit, kid(p, unit, first, .Type), 0) }
                 if node_of(p, unit, holder).kind is .Class | .ClassExpression {
                     // A computed name or a decorator belongs to the outside.
                     if !(node_of(p, unit, from).role is .Name | .Decorator) {
@@ -699,9 +701,14 @@ fn Checker.this_given(mut c: Checker, p: project.Program, unit: u32, id: u32) ->
     let sig = c.expected_signature(p, unit, id, false)
     if sig is UNSURE | MISSING { return MISSING }
     let s = c.at(sig)
-    if !(s.is_ is .Shape) { return MISSING }
-    for q in kids(p, s.a, s.b, .Param) { if is_this(p, s.a, q) { return c.written(p, s.a, kid(p, s.a, q, .Type), s.c) } }
-    MISSING
+    if s.is_ is .Shape { c.this_param(p, s) } else { MISSING }
+}
+
+/// What a signature says about `this`, or MISSING.
+fn Checker.this_param(mut c: Checker, p: project.Program, s: Type) -> u32 {
+    let first = kid(p, s.a, s.b, .Param)
+    if first == 0 || !is_this(p, s.a, first) { return MISSING }
+    c.written(p, s.a, kid(p, s.a, first, .Type), s.c)
 }
 
 /// `this` in a function of an object literal: what the place asks for says it, or else the object itself.

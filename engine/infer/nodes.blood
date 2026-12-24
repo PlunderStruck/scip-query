@@ -291,7 +291,8 @@ fn Checker.written_now(mut c: Checker, p: project.Program, unit: u32, id: u32, n
         }
         .MappedType => c.mapped_type(p, unit, id, m),
         .TypeQuery => {
-            let t = c.typeof_path(p, unit, kid(p, unit, id, .Name))
+            let whole = c.typeof_path(p, unit, kid(p, unit, id, .Name))
+            let t = c.applied(p, whole, unit, id, m)
             if m != 0 { c.swap(p, t, m) } else { t }
         }
         .TypeOperator => {
@@ -334,6 +335,30 @@ fn Checker.arguments(mut c: Checker, p: project.Program, unit: u32, id: u32, m: 
         at = k.next
     }
     out
+}
+
+/// `f<A, B>` without a call: `f` with its type parameters filled in by the arguments written on node `id`.
+fn Checker.applied(mut c: Checker, p: project.Program, t: u32, unit: u32, id: u32, m: u32) -> u32 {
+    let given = c.arguments(p, unit, id, m)
+    if given.len() == 0 { return t }
+    let f = c.force(p, t)
+    let k = c.at(f)
+    let out: Vec<u32> = []
+    let filled = k.c
+    for made in [false, true] {
+        for sig in c.signatures(p, f, made) {
+            let s = c.at(sig)
+            let params = sig_type_params(p, s)
+            if !(s.is_ is .Shape) || params.len() < given.len() { continue }
+            let list = c.filled_params(p, s, params, given)
+            filled = c.joined(list, filled)
+            let whole = c.joined(list, s.c)
+            out.push(c.shape_for_call(p, s, whole))
+        }
+    }
+    // A class or function keeps what else is declared on it.
+    if k.is_ is .Value { return if out.len() == 0 { t } else { c.value(project.Ref { unit: k.a, symbol: k.b }, filled) } }
+    if out.len() == 0 { t } else if out.len() == 1 { out[0] } else { c.both(out) }
 }
 
 fn Checker.reference(mut c: Checker, p: project.Program, unit: u32, id: u32, m: u32) -> u32 {

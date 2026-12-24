@@ -546,6 +546,8 @@ fn Checker.learn_call(mut c: Checker, p: project.Program, mut g: Guess, s: u32, 
     let a = c.at(s)
     let b = c.at(t)
     let params = sig_params(p, b.a, b.b)
+    let own_this = c.this_param(p, a)
+    if own_this != MISSING { let w = c.this_param(p, b); if w != MISSING && c.at(w).open { c.learn(p, mut g, own_this, w, !into) } }
     for i in 0..params.len() {
         if node_of(p, b.a, params[i]).has(ts.REST) {
             let raw = c.param_written(p, b, params[i])

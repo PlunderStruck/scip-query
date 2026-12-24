@@ -165,7 +165,7 @@ pub struct Checker {
 pub struct Known {
     array: project.Ref, readonly_array: project.Ref, promise: project.Ref, promise_like: project.Ref,
     string: project.Ref, number: project.Ref, boolean: project.Ref, bigint: project.Ref, symbol: project.Ref,
-    function: project.Ref, object: project.Ref, regexp: project.Ref, map: project.Ref, set: project.Ref,
+    function: project.Ref, callable: project.Ref, newable: project.Ref, object: project.Ref, regexp: project.Ref, map: project.Ref, set: project.Ref,
     error: project.Ref, meta: project.Ref, this_type: project.Ref,
 }
 
@@ -185,7 +185,7 @@ pub fn Checker.new(p: project.Program) -> Checker {
         known: Known {
             array: global(p, b"Array"), readonly_array: global(p, b"ReadonlyArray"), promise: global(p, b"Promise"), promise_like: global(p, b"PromiseLike"),
             string: global(p, b"String"), number: global(p, b"Number"), boolean: global(p, b"Boolean"), bigint: global(p, b"BigInt"), symbol: global(p, b"Symbol"),
-            function: global(p, b"Function"), object: global(p, b"Object"), regexp: global(p, b"RegExp"), map: global(p, b"Map"), set: global(p, b"Set"),
+            function: global(p, b"Function"), callable: global(p, b"CallableFunction"), newable: global(p, b"NewableFunction"), object: global(p, b"Object"), regexp: global(p, b"RegExp"), map: global(p, b"Map"), set: global(p, b"Set"),
             error: global(p, b"Error"), meta: global(p, b"ImportMeta"), this_type: global(p, b"ThisType"),
         },
     }
