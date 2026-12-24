@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { isRecordObject, isSha256Hex } from '../domain/record-validation.js';
 import { readSmallArtifactText } from '../platform/bounded-file.js';
-import { tryAcquireProcessFileLock, type ProcessFileLock } from '../platform/process-file-lock.js';
+import { tryProcessLock } from '../platform/process-lock.js';
 import { writeJsonAtomic } from '../storage/atomic-json.js';
 import { displayLine, displayPathRange } from './render.js';
 
@@ -78,7 +78,7 @@ interface SourceEmissionInvocation {
 
 interface ActiveSourceEmissionSession {
   ledgerPath: string;
-  lock: ProcessFileLock;
+  release: () => void;
   ledger: SourceEmissionLedger;
 }
 
@@ -209,7 +209,7 @@ export function finalizeSourceEmission(deliveredCompleteOutput: boolean): void {
     // The ledger is an optimization. Failure must never suppress source or fail
     // the command whose evidence has already been delivered.
   } finally {
-    active.lock.release();
+    active.release();
     invocation.state = null;
     invocation.staged.length = 0;
     invocation.stagedEvidence.length = 0;
@@ -402,11 +402,8 @@ function activateSession(invocation: SourceEmissionInvocation): ActiveSourceEmis
       .update(invocation.sessionIdentity)
       .digest('hex');
     const ledgerPath = join(root, `${id}.json`);
-    const lockResult = tryAcquireProcessFileLock(`${ledgerPath}.lock`, {
-      kind: 'source-emission-session',
-      detail: { session: id.slice(0, 12) },
-    });
-    if (lockResult.kind !== 'acquired') {
+    const release = tryProcessLock(`${ledgerPath}.lock`);
+    if (!release) {
       invocation.state = null;
       return null;
     }
@@ -420,11 +417,11 @@ function activateSession(invocation: SourceEmissionInvocation): ActiveSourceEmis
           })
         : emptyLedger(invocation);
     } catch {
-      lockResult.lock.release();
+      release();
       invocation.state = null;
       return null;
     }
-    invocation.state = { ledgerPath, lock: lockResult.lock, ledger };
+    invocation.state = { ledgerPath, release, ledger };
     return invocation.state;
   } catch {
     invocation.state = null;

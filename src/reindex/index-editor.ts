@@ -30,7 +30,8 @@ export class IndexEditor {
     this.db = new Database(path);
     // Loses at most the newest edits in a power cut, never the file.
     this.db.pragma(`synchronous = ${published ? 'NORMAL' : 'OFF'}`);
-    if (!published) this.db.pragma('journal_mode = MEMORY');
+    if (published) this.keepLog();
+    else this.db.pragma('journal_mode = MEMORY');
     this.db.pragma('foreign_keys = OFF');
     this.db.pragma('busy_timeout = 30000');
     this.db.pragma('cache_size = -65536');
@@ -40,6 +41,20 @@ export class IndexEditor {
     this.nextDocument = this.lastId('documents') + 1;
     this.nextChunk = this.lastId('chunks') + 1;
     this.nextSymbol = this.lastId('global_symbols') + 1;
+  }
+
+  /**
+   * With a log beside the file a commit does not wait for readers. An update
+   * that was killed while it swapped the file can leave one without. Readers
+   * may prevent the change, and then the next update tries again.
+   */
+  private keepLog(): void {
+    this.db.pragma('busy_timeout = 0');
+    try {
+      this.db.pragma('journal_mode = WAL');
+    } catch {
+      // Being read.
+    }
   }
 
   /** Write a document another indexer produced, in place of what the index said of the file. */

@@ -14,25 +14,36 @@ export async function copyIndexDatabase(from: string, to: string): Promise<void>
 
 /** Put a freshly built index in place of the one at `path`, whose readers keep what they had. */
 export async function publishIndexDatabase(built: string, path: string): Promise<void> {
-  const replaced = isReplaceable(path);
-  const alone = replaced ? openAlone(path) : null;
-  if (replaced && !alone) {
+  if (!swapIndexDatabase(built, path)) {
     // Others are reading it, so its content is replaced through SQLite, which takes several times as long.
     await copyIndexDatabase(built, path);
-    closeSharedDatabase(new Database(path));
-    return;
-  }
-  const db = new Database(built);
-  db.pragma('journal_mode = WAL');
-  db.close();
-  try {
-    if (!alone) for (const leftover of ['-wal', '-shm']) rmSync(path + leftover, { force: true });
-    renameSync(built, path);
-  } finally {
-    alone?.close();
   }
   closeSharedDatabase(new Database(path));
 }
+
+/** Give the new file the name of the old one, unless somebody reads that. tests/models/index-file.tla.ts checks this. */
+function swapIndexDatabase(built: string, path: string): boolean {
+  const alone = isReplaceable(path) ? openAlone(path) : undefined;
+  if (alone === null) return false;
+  try {
+    const db = new Database(built);
+    db.pragma('journal_mode = WAL');
+    db.close();
+    if (!alone) for (const leftover of ['-wal', '-shm']) rmSync(path + leftover, { force: true });
+    // Windows replaces no file that is open, not even one its replacer opened.
+    if (process.platform === 'win32') alone?.close();
+    renameSync(built, path);
+    return true;
+  } catch (error) {
+    if (process.platform === 'win32' && alone && isInUse(error)) return false;
+    throw error;
+  } finally {
+    alone?.close();
+  }
+}
+
+const isInUse = (error: unknown): boolean =>
+  ['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '');
 
 /**
  * Lock out everyone else, or `null` when somebody has the database open. A

@@ -18,14 +18,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { InvalidArgumentError } from 'commander';
-import {
-  parseProcessIdentity,
-  readProcessIdentity,
-  sameProcessIdentity,
-  type ProcessIdentity,
-} from '../platform/process-identity.js';
 import { isProcessAlive } from '../platform/process-liveness.js';
-import { tryAcquireProcessFileLock } from '../platform/process-file-lock.js';
+import { waitForProcessLock } from '../platform/process-lock.js';
 import {
   CLIENT_SAFE_OUTPUT_BYTES,
   DEFAULT_OUTPUT_PAGE_SIZE,
@@ -67,12 +61,9 @@ const SHORT_OUTPUT_SNAPSHOT_ID = /^[A-Za-z0-9_][A-Za-z0-9_-]{11}$/u;
 const UUID_OUTPUT_CURSOR = /^4\.([A-Za-z0-9_-]{22})\.([0-9a-z]{1,10})$/u;
 const SHORT_OUTPUT_CURSOR = /^([A-Za-z0-9_][A-Za-z0-9_-]{11})(?:\.([0-9a-z]{1,10}))?$/u;
 const OUTPUT_RESERVATION_VERSION = 1;
-const OUTPUT_QUOTA_LOCK_NAME = 'quota.lock';
+const OUTPUT_QUOTA_LOCK_NAME = 'pages.lock';
 const OUTPUT_QUOTA_LOCK_WAIT_MS = 2_000;
-const OUTPUT_QUOTA_LOCK_RETRY_MS = 5;
 const OUTPUT_RESERVATION_CHUNK_BYTES = 1024 * 1024;
-const OUTPUT_QUOTA_WAIT_BUFFER = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
-let outputProcessIdentity: ProcessIdentity | null | undefined;
 
 interface LegacyOutputCursorPayload {
   version: 3;
@@ -119,7 +110,6 @@ interface OutputSnapshotReservation {
   version: typeof OUTPUT_RESERVATION_VERSION;
   snapshotId: string;
   pid: number;
-  processIdentity?: ProcessIdentity;
   reservedBytes: number;
   state: 'active' | 'complete' | 'saved';
   createdAtMs: number;
@@ -1414,7 +1404,6 @@ function writeOutputReservation(
     version: OUTPUT_RESERVATION_VERSION,
     snapshotId,
     pid: process.pid,
-    ...(currentOutputProcessIdentity() ? { processIdentity: currentOutputProcessIdentity()! } : {}),
     reservedBytes,
     state,
     createdAtMs: current?.createdAtMs ?? nowMs,
@@ -1472,13 +1461,7 @@ function validOutputReservationIdentity(reservation: Partial<OutputSnapshotReser
 }
 
 function validOutputReservationOwner(reservation: Partial<OutputSnapshotReservation>): boolean {
-  return (
-    Number.isSafeInteger(reservation.pid) &&
-    (reservation.pid ?? 0) > 0 &&
-    (reservation.processIdentity === undefined ||
-      (parseProcessIdentity(reservation.processIdentity) !== null &&
-        reservation.processIdentity.pid === reservation.pid))
-  );
+  return Number.isSafeInteger(reservation.pid) && (reservation.pid ?? 0) > 0;
 }
 
 function validOutputReservationBudget(reservation: Partial<OutputSnapshotReservation>): boolean {
@@ -1511,8 +1494,8 @@ function shouldRetainSnapshotReservation(
 ): boolean {
   const activeOwner = hasActiveSnapshotReservationOwner(reservation);
   const expired = reservation ? nowMs - reservation.updatedAtMs > OUTPUT_SNAPSHOT_TTL_MS : false;
-  if (activeOwner || (metadataExists && !expired)) return true;
-  return !metadataExists && reservation !== null && !expired && reservation.state === 'complete';
+  if (expired) return false;
+  return activeOwner || metadataExists || reservation?.state === 'complete';
 }
 
 function readSnapshotReservation(path: string): OutputSnapshotReservation | null {
@@ -1525,15 +1508,7 @@ function readSnapshotReservation(path: string): OutputSnapshotReservation | null
 }
 
 function hasActiveSnapshotReservationOwner(reservation: OutputSnapshotReservation | null): boolean {
-  return (
-    reservation?.state === 'active' &&
-    isProcessAlive(reservation.pid) &&
-    (reservation.processIdentity === undefined ||
-      (() => {
-        const actual = readProcessIdentity(reservation.pid);
-        return actual !== null && sameProcessIdentity(reservation.processIdentity!, actual);
-      })())
-  );
+  return reservation?.state === 'active' && isProcessAlive(reservation.pid);
 }
 
 function fileExists(path: string): boolean {
@@ -1547,30 +1522,13 @@ function fileExists(path: string): boolean {
 
 function withOutputQuotaLock<T>(snapshotRoot: string, action: () => T): T {
   ensureOutputSnapshotRoot(snapshotRoot);
-  const lockPath = join(snapshotRoot, OUTPUT_QUOTA_LOCK_NAME);
-  const deadlineAtMs = Date.now() + OUTPUT_QUOTA_LOCK_WAIT_MS;
-  while (true) {
-    const result = tryAcquireProcessFileLock(lockPath, {
-      kind: 'output-snapshot-quota',
-      processIdentity: currentOutputProcessIdentity(),
-    });
-    if (result.kind === 'acquired') {
-      try {
-        return action();
-      } finally {
-        result.lock.release();
-      }
-    }
-    if (Date.now() >= deadlineAtMs) {
-      throw new Error('Output snapshot quota is busy. Retry the command.');
-    }
-    Atomics.wait(OUTPUT_QUOTA_WAIT_BUFFER, 0, 0, OUTPUT_QUOTA_LOCK_RETRY_MS);
+  const release = waitForProcessLock(join(snapshotRoot, OUTPUT_QUOTA_LOCK_NAME), OUTPUT_QUOTA_LOCK_WAIT_MS);
+  if (!release) throw new Error('Output snapshot quota is busy. Retry the command.');
+  try {
+    return action();
+  } finally {
+    release();
   }
-}
-
-function currentOutputProcessIdentity(): ProcessIdentity | null {
-  if (outputProcessIdentity === undefined) outputProcessIdentity = readProcessIdentity(process.pid);
-  return outputProcessIdentity;
 }
 
 function removeOutputSnapshot(snapshotId: string, snapshotRoot: string): void {

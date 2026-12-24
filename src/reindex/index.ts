@@ -94,11 +94,10 @@ export async function reindex(request: ReindexOptions): Promise<ReindexResult> {
   // Indexers run in the project's folder, where a relative path would mean something else.
   const options = { ...request, outputDb: resolve(request.outputDb) };
   const cacheDir = dirname(options.outputDb);
-  const release = await acquireIndexLock(join(cacheDir, 'index.lock'), {
+  const release = await acquireIndexLock(join(cacheDir, LOCK_FILE), {
     waitMs: options.lockWaitMs,
     signal: options.signal,
-    onWait: (owner) =>
-      options.onStatus?.(`Waiting for process ${owner ?? '(unknown)'}, which is updating the index...`),
+    onWait: () => options.onStatus?.('Another process is updating the index. Waiting for it...'),
   });
   if (!release) throw new IndexBusyError(`Another process is still updating the index in ${cacheDir}.`);
   let scratch: string | undefined;
@@ -130,6 +129,7 @@ export async function reindex(request: ReindexOptions): Promise<ReindexResult> {
   }
 }
 
+const LOCK_FILE = 'update.lock';
 const SCRATCH_PREFIX = 'reindex-';
 
 /** Artifacts of versions that kept several copies of the index, and folders of runs that were killed. */
@@ -142,6 +142,7 @@ const OBSOLETE = [
   'fingerprint-stat-cache.json',
   'git-worktree-context.json',
   'health-report-cache.json',
+  'index.lock',
   'index.scip',
   'language-indexes',
   'meta.json',

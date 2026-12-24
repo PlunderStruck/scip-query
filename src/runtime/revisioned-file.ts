@@ -1,14 +1,13 @@
 import { createHash } from 'node:crypto';
 import { closeSync, fstatSync, lstatSync, openSync, readlinkSync, realpathSync, rmSync } from 'node:fs';
 import type { Stats } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { monotonicNowMs } from '../domain/time.js';
-import { tryAcquireProcessFileLock, type ProcessFileLock } from '../platform/process-file-lock.js';
+import { dirname, join, resolve } from 'node:path';
+import { userCacheDir } from '../platform/cache-layout.js';
+import { waitForProcessLock } from '../platform/process-lock.js';
 import { readTextFileDescriptorWithinLimit, SOURCE_ARTIFACT_MAX_BYTES } from '../platform/bounded-file.js';
 import { createFileAtomicExclusive, replaceFileAtomic, syncDirectoryDurable } from '../storage/atomic-file.js';
 
 const DEFAULT_LOCK_TIMEOUT_MS = 2_000;
-const DEFAULT_LOCK_RETRY_MS = 10;
 const DEFAULT_MUTATION_RETRIES = 3;
 
 export interface FileIdentity {
@@ -40,8 +39,6 @@ export type RevisionedTextMutation =
 export interface RevisionedFileMutationOptions {
   maxRetries?: number;
   lockTimeoutMs?: number;
-  /** @internal process-local elapsed clock used by deterministic timeout tests. */
-  monotonicNow?: () => number;
   /** @internal deterministic concurrency/fault-injection boundary. */
   onBeforeCommit?: (context: {
     attempt: number;
@@ -103,11 +100,7 @@ export function mutateTextFileRevisionAware(
   options: RevisionedFileMutationOptions = {},
 ): RevisionedFileMutationResult {
   const path = resolveSymbolicLinkTarget(requestedPath);
-  const lock = acquireMutationLock(
-    path,
-    options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS,
-    options.monotonicNow ?? monotonicNowMs,
-  );
+  const release = acquireMutationLock(path, options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS);
   try {
     const maxRetries = Math.max(0, Math.floor(options.maxRetries ?? DEFAULT_MUTATION_RETRIES));
     for (let attempt = 0; ; attempt += 1) {
@@ -131,7 +124,7 @@ export function mutateTextFileRevisionAware(
       };
     }
   } finally {
-    lock.release();
+    release();
   }
 }
 
@@ -191,20 +184,13 @@ export function readStableTextSnapshot(path: string): RevisionedTextSnapshot {
   throw new Error(`Could not read a stable revision of ${path}; the file is changing continuously.`);
 }
 
-function acquireMutationLock(path: string, timeoutMs: number, now: () => number): ProcessFileLock {
-  const lockPath = `${path}.scip-query-write.lock`;
-  const deadline = now() + Math.max(0, timeoutMs);
-  for (;;) {
-    const result = tryAcquireProcessFileLock(lockPath, {
-      kind: 'revisioned-file-mutation',
-      detail: { target: path },
-    });
-    if (result.kind === 'acquired') return result.lock;
-    if (now() >= deadline) {
-      throw new Error(`Timed out after ${timeoutMs}ms waiting to update ${path}; the file was left untouched.`);
-    }
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, DEFAULT_LOCK_RETRY_MS);
-  }
+/** The lock lives in the cache, because its file stays and does not belong beside a project's or an agent's own. */
+function acquireMutationLock(path: string, timeoutMs: number): () => void {
+  const name = createHash('sha256').update(path).digest('hex').slice(0, 16);
+  const release = waitForProcessLock(join(userCacheDir(), 'locks', `${name}.lock`), timeoutMs);
+  if (!release)
+    throw new Error(`Timed out after ${timeoutMs}ms waiting to update ${path}; the file was left untouched.`);
+  return release;
 }
 
 function commitMutation(

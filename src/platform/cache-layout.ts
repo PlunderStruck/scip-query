@@ -40,6 +40,7 @@ const KNOWN_ENTRIES = new Set([
   'language-indexes',
   'meta.json',
   'shared-cache.json',
+  'update.lock',
   'watch-activity.json',
   'watch-refresh-requests',
   'watch-state.json',
@@ -67,8 +68,12 @@ export function resolveCacheDirPath(projectRoot: string, config?: ProjectConfig)
   if (override) return resolve(override);
   if (config?.dbPath) return resolveConfiguredCacheDir(root, config.dbPath);
   const projectHash = createHash('sha256').update(root).digest('hex').slice(0, 12);
-  return join(process.env['XDG_CACHE_HOME'] || join(homedir(), '.cache'), 'scip-query', 'projects', projectHash);
+  return join(userCacheDir(), 'projects', projectHash);
 }
+
+/** What belongs to no project. */
+export const userCacheDir = (): string =>
+  join(process.env['XDG_CACHE_HOME'] || join(homedir(), '.cache'), 'scip-query');
 
 /** Make everything in a cache folder readable by its owner only. */
 export function hardenOwnedCacheTreeIfOwned(projectRoot: string, cacheDir: string): boolean {
