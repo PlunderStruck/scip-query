@@ -1,9 +1,9 @@
 namespace project
 
 /// Something to find on disk.
-struct Question { folder: str, text: str, config: u32, how: Find, asked_for: bool = false }
+struct Question { folder: str, text: str, config: u32, how: Find, asked_for: bool = false, common: bool = false, exact: bool = false }
 /// The link that waits for the answer, if any.
-struct Wanted { unit: u32, slot: u32, text: str, how: Find }
+struct Wanted { unit: u32, slot: u32, text: str, how: Find, common: bool = false, exact: bool = false }
 const NO_SLOT: u32 = 0xFFFFFFFF
 
 /// Find where every module path of the units from `first` on leads, loading files and packages as they turn up.
@@ -59,6 +59,7 @@ pub fn Program.read_more(mut p: Program) -> bool needs { std.sys.Fs, std.tasks.T
 
 fn Program.connect(mut p: Program, first: Vec<u32>, first_roots: Vec<Question>, libraries: bool) needs { std.sys.Fs, std.tasks.Tasks } {
     let lib = p.lib_folder()
+    if p.compiler.0 == 0 { p.compiler = compiler_version(lib) }
     let ids = first.clone()
     let roots = first_roots.clone()
     while ids.len() != 0 || roots.len() != 0 {
@@ -72,10 +73,10 @@ fn Program.connect(mut p: Program, first: Vec<u32>, first_roots: Vec<Question>, 
             for w in found[i].elsewhere {
                 let u = p.units[w.unit.to_u64()]
                 let folder = match w.how { .File | .Lib => "", _ => p.modules_near(u) }
-                let key = "$folder\n${w.text}\n${w.how}"
+                let key = "$folder\n${w.text}\n${w.how}${if w.common { "c" } else { "" }}${if w.exact { "e" } else { "" }}"
                 let at = unique.len().to_u32()
                 if places.get_cloned(key) is .Some(known) { at = known }
-                else { places.insert(key, at); unique.push(Question { folder: move folder, text: w.text.clone(), config: u.config, how: w.how }) }
+                else { places.insert(key, at); unique.push(Question { folder: move folder, text: w.text.clone(), config: u.config, how: w.how, common: w.common, exact: w.exact }) }
                 if w.slot != NO_SLOT { slots.push((w.unit, w.slot, at)) }
             }
         }
@@ -120,10 +121,11 @@ fn Program.settle_globals(mut p: Program) {
 fn Program.answer(p: Program, q: Question, lib: str) -> str needs { std.sys.Fs } {
     match q.how {
         .File => q.text.clone(),
-        .Package => p.package_file(q.folder, q.text, q.config),
+        .Package => p.package_file(q.folder, q.text, q.config, Asker { common: q.common, exact: q.exact }),
         .Types => {
-            let typed = p.package_file(q.folder, "@types/${q.text}", q.config)
-            if typed.len() != 0 { typed } else { p.package_file(q.folder, q.text, q.config) }
+            let by = Asker { common: false, exact: false }
+            let typed = p.package_file(q.folder, "@types/${q.text}", q.config, by)
+            if typed.len() != 0 { typed } else { p.package_file(q.folder, q.text, q.config, by) }
         }
         .Lib => {
             if lib.len() == 0 { return "" }
@@ -144,6 +146,8 @@ fn Program.near_links(p: Program, id: u32) -> Near needs { std.sys.Fs } {
     let near = Near { links: [], elsewhere: [] }
     let c = p.configs[u.config.to_u64()]
     let folder = folder_of(u.path)
+    let asked = false
+    let common = false
     for i in 0..u.bound.specifiers.len() {
         let spec = u.bound.specifiers[i]
         let raw = ts.text(u.src, u.tree.nodes[spec.node.to_u64()])
@@ -173,7 +177,20 @@ fn Program.near_links(p: Program, id: u32) -> Near needs { std.sys.Fs } {
         }
         if mapped { continue }
         if p.wild(text) is .Some(m) { near.links[i] = m; continue }
-        near.elsewhere.push(Wanted { unit: id, slot: i.to_u32(), text, how: .Package })
+        // Asked of the disk once per file, and only by those that use packages.
+        if !asked { asked = true; common = !p.ignores_exports(c) && p.loads_common(u, c) }
+        let by = asker(u, c, spec.node, common)
+        if text.starts_with("#") {
+            let (file, package) = p.own_import(u, c, text, by)
+            if file.len() != 0 {
+                if p.paths.get_cloned(file) is .Some(unit) { near.links[i] = Module { unit, table: 0 } }
+                else { near.elsewhere.push(Wanted { unit: id, slot: i.to_u32(), text: file, how: .File }) }
+                continue
+            }
+            if package.len() == 0 { continue }
+            text = package
+        }
+        near.elsewhere.push(Wanted { unit: id, slot: i.to_u32(), text, how: .Package, common: by.common, exact: by.exact })
     }
     for r in references(u.src) {
         if r.0 is .File {
@@ -319,123 +336,6 @@ fn Program.modules_near(p: Program, u: Unit) -> str {
         if full.len() > folder.len() && full.starts_with(folder) && full.byte(folder.len()) == '/' { return folder.clone() }
     }
     folder_of(full)
-}
-
-/// The declaration file of a package import, searched from `folder` up.
-fn Program.package_file(p: Program, folder: str, text: str, config: u32) -> str needs { std.sys.Fs } {
-    let c = p.configs[config.to_u64()]
-    let cut = text.len()
-    let scoped = text.starts_with("@")
-    let slashes: u64 = 0
-    for i in 0..text.len() {
-        if text.byte(i) == '/' { slashes += 1; if slashes == (if scoped { 2 } else { 1 }) { cut = i; break } }
-    }
-    let name_view: view str = text[0..cut]
-    let name = name_view.to_owned()
-    let rest_view: view str = if cut < text.len() { text[cut + 1..] } else { text[text.len()..] }
-    let rest = rest_view.to_owned()
-    let typed = "@types/${if scoped { name.replace("@", "").replace("/", "__") } else { name.clone() }}"
-    let at = folder.clone()
-    loop {
-        if !at.ends_with("/node_modules") {
-            let base = join(at, join("node_modules", name))
-            if is_file(join(base, "package.json")) {
-                let found = p.in_package(c, base, rest)
-                if found.len() != 0 && !is_script(found) { return found }
-            }
-            let types = join(at, join("node_modules", typed))
-            if is_file(join(types, "package.json")) {
-                let found = p.in_package(c, types, rest)
-                if found.len() != 0 { return found }
-            }
-        }
-        if at.len() <= 1 { return "" }
-        at = folder_of(at)
-        if at.len() == 0 { at = "/" }
-    }
-}
-
-fn Program.in_package(p: Program, c: Config, base: str, rest: str) -> str needs { std.sys.Fs } {
-    let data: Vec<u8> = std.sys.Fs.read(join(base, "package.json")) ?? []
-    let top = std.json.Cursor.new(data)
-    if (top.get_field("exports") ?? .None) is .Some(exports) {
-        let target = exported_file(exports, if rest.len() == 0 { "." } else { "./$rest" }, c)
-        if target.len() != 0 {
-            let path = normalize(join(base, target))
-            for file in sources_of(path) { if is_file(file) { return p.settled(file) } }
-            if is_file(path) { return p.settled(path) }
-        }
-        return ""
-    }
-    if rest.len() == 0 { return p.main_file(c, base) }
-    p.on_disk(c, join(base, rest))
-}
-
-/// What a package's `types` or `main` names.
-fn Program.main_file(p: Program, c: Config, base: str) -> str needs { std.sys.Fs } {
-    let data: Vec<u8> = std.sys.Fs.read(join(base, "package.json")) ?? []
-    let top = std.json.Cursor.new(data)
-    let keys: Vec<str> = ["types", "typings", "main"]
-    for key in keys {
-        if (top.opt_str(key) ?? .None) is .Some(named) {
-            let path = normalize(join(base, named))
-            if is_source(path) && is_file(path) && !is_script(path) { return p.settled(path) }
-            for file in sources_of(path) { if is_file(file) { return p.settled(file) } }
-            for ending in ENDINGS { if is_file("$path$ending") { return p.settled("$path$ending") } }
-            for ending in ENDINGS { if is_file("$path/index$ending") { return p.settled("$path/index$ending") } }
-        }
-    }
-    for ending in ENDINGS { if is_file("$base/index$ending") { return p.settled("$base/index$ending") } }
-    ""
-}
-
-/// The target `exports` gives for `key`, taking the first condition that applies.
-fn exported_file(exports: std.json.Cursor, key: str, c: Config) -> str {
-    if !((exports.kind() ?? .Null) is .Object) || !has_paths(exports) { return if key == "." { chosen(exports, c, "") } else { "" } }
-    let best: u64 = 0
-    let result = ""
-    let fields = exports
-    while (fields.next_field() ?? .None) is .Some(field) {
-        let pattern = std.text.from_utf8_lossy(field.key_raw)
-        if pattern == key { return chosen(field.value, c, "") }
-        let m = Mapping.new(pattern, [])
-        if m.wild && m.before.len() >= best {
-            if m.captured(key) is .Some(star) { best = m.before.len(); result = chosen(field.value, c, star) }
-        }
-    }
-    result
-}
-
-fn has_paths(exports: std.json.Cursor) -> bool {
-    let fields = exports
-    if (fields.next_field() ?? .None) is .Some(field) { return field.key_raw.len() != 0 && field.key_raw[0] == '.' }
-    false
-}
-
-fn chosen(value: std.json.Cursor, c: Config, star: str) -> str {
-    match value.kind() ?? .Null {
-        .Str => return (value.as_str() ?? "").replace("*", star),
-        .Array => {
-            let items = value
-            while (items.next_elem() ?? .None) is .Some(item) {
-                let found = chosen(item, c, star)
-                if found.len() != 0 { return found }
-            }
-        }
-        .Object => {
-            let fields = value
-            while (fields.next_field() ?? .None) is .Some(field) {
-                let name = std.text.from_utf8_lossy(field.key_raw)
-                let applies = name == "types" || name == "import" || name == "default" || c.conditions.contains(name) || (c.node_style && name == "node")
-                if applies {
-                    let found = chosen(field.value, c, star)
-                    if found.len() != 0 { return found }
-                }
-            }
-        }
-        _ => {}
-    }
-    ""
 }
 
 fn load_library(root: str, job: Job) -> Unit needs { std.sys.Fs } {

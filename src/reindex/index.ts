@@ -360,11 +360,13 @@ class IndexRun {
     try {
       const redo =
         engine === 'files'
-          ? await documentsToRedo(index, record, scan, astray, (files) => readFaces({ root, scratch, signal }, files))
+          ? await documentsToRedo(root, index, record, scan, astray, (files) =>
+              readFaces({ root, scratch, signal }, files),
+            )
           : null;
       if (redo) {
         const unlisted = record.unlisted.filter((path) => scan.files.has(path));
-        const outcome = await this.runEngine(languages, [...paths, ...unlisted], database, {
+        const outcome = await this.runEngine(languages, [...paths.filter(isEngineSource), ...unlisted], database, {
           known: engineDocuments(index, redo),
           part: { files: redo, speakers: record.speakers },
         });

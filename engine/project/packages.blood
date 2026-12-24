@@ -49,6 +49,13 @@ pub fn rfind_slash(path: str) -> Option<u64> {
     .None
 }
 
+/// The name in what `manifest_prefix` gives.
+fn package_of_prefix(prefix: str) -> str {
+    let at: u64 = 0
+    for word in prefix.split(" ") { if at == 2 { return word.clone() }; at += 1 }
+    ""
+}
+
 /// Empty without a manifest that has a name. One that only says `{ "type": "module" }` belongs to the package around it.
 priv fn manifest_prefix(folder: str) -> str needs { std.sys.Fs } {
     let data: Vec<u8> = std.sys.Fs.read(join(folder, "package.json")) ?? []

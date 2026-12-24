@@ -1,4 +1,5 @@
-import { posix } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import type Database from 'better-sqlite3';
 import { isEngineSource } from '../platform/engine.js';
 import type { IndexRecord } from '../storage/index-record.js';
@@ -24,6 +25,7 @@ type ReadFaces = (paths: readonly string[]) => Promise<number[]>;
  * Most edits stay inside function bodies, which nobody outside can see.
  */
 export async function documentsToRedo(
+  root: string,
   index: Database.Database,
   { speakers, unlisted }: IndexRecord,
   scan: SourceScan,
@@ -44,7 +46,11 @@ export async function documentsToRedo(
   const heardByAll = new Set(speakers.map(({ path }) => path));
   if ([...turned, ...removed].some((path) => heardByAll.has(path))) return null;
 
-  const named = [...astray, ...documentsNaming(index, [...added, ...removed])];
+  const named = [
+    ...astray,
+    ...documentsNaming(index, [...added, ...removed]),
+    ...documentsAsking(index, packagesAround(root, added, scan.listed)),
+  ];
   const reached = documentsReaching(index, [...turned, ...removed, ...named], most);
   if (!reached) return null;
   const redo = new Set([...edited, ...reached]);
@@ -68,6 +74,43 @@ function documentsNaming(index: Database.Database, files: readonly string[]): Se
     .iterate(JSON.stringify([...names])) as IterableIterator<[string, string]>;
   for (const [document, specifier] of rows) if (names.has(stem(specifier))) found.add(document);
   return found;
+}
+
+/**
+ * Names of the project's packages that these files are in, followed by `#` for the paths a package gives
+ * names of its own. Any file may be what such a name stands for.
+ */
+function packagesAround(root: string, files: readonly string[], listed: ReadonlySet<string>): string[] {
+  const manifests = new Set<string>();
+  for (const file of files)
+    for (let folder = posix.dirname(file); ; folder = posix.dirname(folder)) {
+      const manifest = posix.join(folder, 'package.json');
+      if (listed.has(manifest)) manifests.add(manifest);
+      if (folder === '.') break;
+    }
+  return manifests.size ? [...[...manifests].flatMap((path) => packageName(join(root, path)) ?? []), '#'] : [];
+}
+
+function packageName(manifest: string): string | null {
+  try {
+    const { name } = JSON.parse(readFileSync(manifest, 'utf8')) as { name?: unknown };
+    return typeof name === 'string' && name ? name : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Documents that import one of these packages, or something in it. */
+function documentsAsking(index: Database.Database, names: readonly string[]): string[] {
+  if (!names.length) return [];
+  return index
+    .prepare(
+      `SELECT DISTINCT d.relative_path FROM imports i JOIN documents d ON d.id = i.document_id
+        WHERE i.form != ${PATH_STRING} AND EXISTS (SELECT 1 FROM json_each(?)
+          WHERE i.specifier = value OR (instr(i.specifier, value) = 1 AND (value = '#' OR substr(i.specifier, length(value) + 1, 1) = '/')))`,
+    )
+    .pluck()
+    .all(JSON.stringify(names)) as string[];
 }
 
 /** How a path can end that leads to the file: in its name, or for `a/index.ts` also in `a`, `.` or `..`. */

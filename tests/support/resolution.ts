@@ -45,6 +45,8 @@ export function compareResolution(
       if (!own.has(declaration.getSourceFile())) return [];
       // `{ [key: string]: … }` allows a name without declaring one.
       if (ts.isTypeLiteralNode(declaration) || ts.isIndexSignatureDeclaration(declaration)) return [];
+      // `declare module 'package' { … }` adds to a module that is declared elsewhere.
+      if (ts.isModuleDeclaration(declaration) && symbol?.declarations?.some(ts.isSourceFile)) return [];
       return ts.isSourceFile(declaration)
         ? pathIn(declaration)
         : placeOf(ts.getNameOfDeclaration(declaration) ?? declaration);

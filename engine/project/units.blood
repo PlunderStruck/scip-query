@@ -95,6 +95,10 @@ pub struct Program {
     reads: Vec<std.sync.Atomic<u32>>
     /// Unit of each path.
     paths: Map<str, u32>
+    /// How many of the units the project lists. They come first.
+    listed: u64
+    /// Folder of each package of the project by its name, or nothing when several go by it.
+    packages: Map<str, Option<str>>
     configs: Vec<Config>
     /// Folders with a `node_modules`, absolute, deepest first.
     module_roots: Vec<str>
@@ -111,6 +115,8 @@ pub struct Program {
     adding: Vec<Ref>
     /// Where the compiler's library files are when the project has no compiler of its own.
     fallback_libs: str
+    /// Its major and minor version, or zeros while nobody asked.
+    compiler: (u32, u32)
     /// Names several files declare together, and the group each is in.
     groups: Vec<Vec<Ref>>
     shared: Map<Ref, u32>
@@ -144,7 +150,10 @@ pub fn Program.open(root: str, files: Vec<str>, libs: str, seen_as: View) -> Pro
     let nearest: Map<str, u32> = Map.with_capacity(looked.len())
     let configs: Vec<Config> = [Config.empty("")]
     let module_roots: Vec<str> = []
+    let packages: Map<str, Option<str>> = Map.new()
     for f in looked {
+        let name = package_of_prefix(f.manifest)
+        if name.len() != 0 { packages.insert(name.clone(), if packages.contains(name) { .None } else { .Some(f.path.clone()) }) }
         let parent = folder_of(f.path)
         let prefix = f.manifest.clone()
         if prefix.len() == 0 {
@@ -174,8 +183,8 @@ pub fn Program.open(root: str, files: Vec<str>, libs: str, seen_as: View) -> Pro
     for j in jobs { reads.push(std.sync.Atomic.new(if j.unread { UNREAD } else { READ })) }
     for u in units { if u.missing { paths.remove(u.path) } }
     let p = Program {
-        root: root.clone(), units: move units, reads: move reads, paths: move paths, configs: move configs, module_roots: move module_roots,
-        globals: Map.new(), declared_modules: Map.new(), wild_modules: [], additions: Map.new(), repeated: [], adding: [], fallback_libs: libs.clone(), groups: [], shared: Map.new(), speakers: [], lazy: false,
+        root: root.clone(), listed: units.len(), packages: move packages, units: move units, reads: move reads, paths: move paths, configs: move configs, module_roots: move module_roots,
+        globals: Map.new(), declared_modules: Map.new(), wild_modules: [], additions: Map.new(), repeated: [], adding: [], fallback_libs: libs.clone(), compiler: (0, 0), groups: [], shared: Map.new(), speakers: [], lazy: false,
     }
     p.collect_globals(0)
     p

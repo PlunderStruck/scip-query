@@ -20,8 +20,20 @@ pub struct Config {
     allow_js: bool = false
     /// Every file is a module, even without imports.
     force_modules: bool = false
-    /// Exports of packages choose between `import` and `require`.
+    /// Packages are found as node finds them, with `import` and `require` leading to different files.
     node_style: bool = false
+    /// Packages are found as before they had `exports`.
+    old_style: bool = false
+    /// Files become CommonJS.
+    common: bool = false
+    /// `import()` stays as it is written.
+    preserves: bool = false
+    /// It names a way to find modules.
+    says_how: bool = false
+    /// Folders that hold what the files are compiled to, and the one their paths start from when it says so.
+    output: str = ""
+    declarations: str = ""
+    top: Option<str> = .None
     chooses: bool = false
     /// The files this was read from, relative to the root when they are below it.
     sources: Vec<str> = []
@@ -88,9 +100,21 @@ fn Config.apply(mut c: Config, root: str, older: str, path: str, owner: str, dep
         if (options.opt_str("target") ?? .None) is .Some(target) { c.target = target }
         if texts(options, "types") is .Some(list) { c.every_type = list.contains("*"); c.types = list }
         if (options.opt_bool("allowJs") ?? .None) is .Some(allowed) { c.allow_js = allowed }
-        let resolution = std.text.ascii_lower_str((options.opt_str("moduleResolution") ?? .None) ?? "")
-        if resolution.len() != 0 { c.node_style = resolution.starts_with("node") && resolution != "node" && resolution != "node10" }
-        else if (options.opt_str("module") ?? .None) is .Some(kind) { c.node_style = std.text.ascii_lower_str(kind).starts_with("node") }
+        if (options.opt_str("module") ?? .None) is .Some(kind) {
+            let kind = std.text.ascii_lower_str(kind)
+            c.common = kind == "commonjs"
+            c.preserves = kind == "preserve"
+            if !c.says_how { c.node_style = kind.starts_with("node") }
+        }
+        if (options.opt_str("moduleResolution") ?? .None) is .Some(way) {
+            let way = std.text.ascii_lower_str(way)
+            c.says_how = true
+            c.old_style = way == "node" || way == "node10"
+            c.node_style = way.starts_with("node") && !c.old_style
+        }
+        if (options.opt_str("outDir") ?? .None) is .Some(folder) { c.output = placed([folder], local, from, root)[0].clone() }
+        if (options.opt_str("declarationDir") ?? .None) is .Some(folder) { c.declarations = placed([folder], local, from, root)[0].clone() }
+        if (options.opt_str("rootDir") ?? .None) is .Some(folder) { c.top = .Some(placed([folder], local, from, root)[0].clone()) }
         if (options.opt_str("moduleDetection") ?? .None) is .Some(kind) { c.force_modules = kind == "force" }
     }
 }

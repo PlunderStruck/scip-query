@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { type Edit, edited, edits } from '../support/edits.js';
@@ -30,28 +30,62 @@ const BYSTANDERS: Files = {
 const within = (folder: string, files: Files): Files =>
   Object.fromEntries(Object.entries(files).map(([path, text]) => [path.replace(/^src\//, `src/${folder}/`), text]));
 
+/** What files in `src/typed` call each other: by where they are, or by a name their package gives them. */
+const NAMING = { relative: '', package: 'typed-kit/', own: '#here/' } as const;
+const KIT: Files = {
+  'src/typed/package.json':
+    '{ "name": "typed-kit", "main": "./dist/use0.js", "imports": { "#here/*": "./*", "#first": "./types0.ts" } }',
+  'src/typed/asks.ts': "import * as first from '#first';\n\nexport const asks = () => first;\n",
+  'src/far/guest.ts': "import * as kit from 'typed-kit';\n\nexport const guest = () => kit;\n",
+};
+
+function named(files: Files, naming: keyof typeof NAMING): Files {
+  if (naming === 'relative') return files;
+  return Object.fromEntries(
+    Object.entries(files).map(([path, text]) => [
+      path,
+      text.replaceAll(/(['"])(\.\.?\/[^'"\n]*)\1/g, (whole, quote: string, target: string) => {
+        const place = posix.join(posix.dirname(path), target);
+        return place.startsWith('src/typed/')
+          ? `${quote}${NAMING[naming]}${place.slice('src/typed/'.length)}${quote}`
+          : whole;
+      }),
+    ]),
+  );
+}
+
 test('refreshing after any edits gives the index a new one would be', async () => {
   const rounds = fc.array(fc.array(edits, { minLength: 1, maxLength: 3 }), { minLength: 1, maxLength: 5, size: 'max' });
+  const namings = fc.constantFrom<keyof typeof NAMING>('relative', 'package', 'own');
   await fc.assert(
-    fc.asyncProperty(typedPrograms, programs, typedPrograms, rounds, async (typed, plain, spare, plan) => {
-      const project = new TestProject({ ...within('typed', typed.files), ...plain.files, ...BYSTANDERS });
-      project.git('init', '-q');
-      const sources = { original: project.files(), spare: within('typed', spare.files) };
-      const fresh = join(project.root, '../fresh/index.db');
-      const history: Edit[][] = [];
-      try {
-        await project.index();
-        for (const round of plan) {
-          history.push(round);
-          const before = project.files();
-          project.become(round.reduce<Files>((files, edit) => edited(files, edit, sources), before));
+    fc.asyncProperty(
+      typedPrograms,
+      programs,
+      typedPrograms,
+      rounds,
+      namings,
+      async (typed, plain, spare, plan, naming) => {
+        const start = { ...within('typed', typed.files), ...plain.files, ...BYSTANDERS, ...KIT };
+        const project = new TestProject(named(start, naming));
+        project.git('init', '-q');
+        let files: Files = { ...project.files(), ...start };
+        const sources = { original: files, spare: within('typed', spare.files) };
+        const fresh = join(project.root, '../fresh/index.db');
+        const history: Edit[][] = [];
+        try {
           await project.index();
-          await project.index({ force: true, database: fresh });
-          expect(contentsOf(project.database), JSON.stringify(history)).toEqual(contentsOf(fresh));
+          for (const round of plan) {
+            history.push(round);
+            files = round.reduce<Files>((now, edit) => edited(now, edit, sources), files);
+            project.become(named(files, naming));
+            await project.index();
+            await project.index({ force: true, database: fresh });
+            expect(contentsOf(project.database), JSON.stringify(history)).toEqual(contentsOf(fresh));
+          }
+        } finally {
+          project.delete();
         }
-      } finally {
-        project.delete();
-      }
-    }),
+      },
+    ),
   );
 });
