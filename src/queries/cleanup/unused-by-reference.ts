@@ -1,4 +1,5 @@
 /** Unused functions and values in languages whose index comes from another indexer, which shows references but not imports. */
+import { entryRoots, type EntryRoots } from '../../analysis/entry-roots.js';
 import { projectFiles } from '../../platform/project-listing.js';
 import { isPublicPythonName } from '../../analysis/python-package-surface.js';
 import { isRustPublicLibrarySymbol } from '../../analysis/rust-package-surface.js';
@@ -23,10 +24,11 @@ const DYNAMIC = /\.(?:pyi?|rb|php|clj[cs]?)$/;
 const MAY_NAME_CODE = /\.(?:rs|py|toml|cfg|[cm]?[jt]sx?|vue|svelte)$|(?:^|\/)Procfile$/;
 
 export function unusedByReference(db: ScipDatabase): UnusedDeclaration[] {
+  const configured = entryRoots(db.config);
   const unreferenced = definitionsWhere(
     db,
     `d.hash IS NULL AND NOT EXISTS (SELECT 1 FROM mentions m WHERE m.symbol_id = gs.id AND (m.role & 3) = 0)`,
-  ).filter((definition) => isCandidate(db, definition));
+  ).filter((definition) => isCandidate(db, definition, configured));
   if (unreferenced.length === 0) return [];
   const named = namesInStrings(db, new Set(unreferenced.map(({ leaf }) => leaf)));
   const repeated = repeatedNames(
@@ -47,9 +49,10 @@ export function unusedByReference(db: ScipDatabase): UnusedDeclaration[] {
     }));
 }
 
-function isCandidate(db: ScipDatabase, definition: IndexedDefinition): boolean {
+function isCandidate(db: ScipDatabase, definition: IndexedDefinition, configured: EntryRoots): boolean {
   const { relativePath: file, symbol, leaf, startLine, startChar = 0 } = definition;
   if (!(isFunctionLikeSymbol(symbol) || symbol.endsWith('.')) || sourceRole(file, db.config.architecture)) return false;
+  if (configured.hasFile(file) || configured.hasSymbol(symbol)) return false;
   // Run by the system, by `new`, or by an operator.
   if (leaf === 'main' || leaf === '<constructor>' || /^__.+__$/.test(leaf)) return false;
   if (hasSuppressionCommentCategory(db, file, startLine, 'dead')) return false;

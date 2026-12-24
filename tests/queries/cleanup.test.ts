@@ -1,8 +1,11 @@
+import fc from 'fast-check';
 import { expect, test } from 'vitest';
+import type { ScipQueryConfig } from '../../src/domain/types.js';
 import { cleanupPlan } from '../../src/queries/cleanup/cleanup-plan.js';
 import { dead } from '../../src/queries/cleanup/dead.js';
 import { removalEdits } from '../../src/runtime/cleanup/removal-edits.js';
-import { checkPrograms, type IndexedProgram } from '../support/check-programs.js';
+import { resolveSymbol } from '../../src/symbols/symbol-lookup.js';
+import { checkProgramsWith, type IndexedProgram } from '../support/check-programs.js';
 import { complaints } from '../support/compiler.js';
 import type { Unit } from '../support/program.js';
 
@@ -12,15 +15,48 @@ function reach<T>(from: Iterable<T>, next: (one: T) => Iterable<T>): Set<T> {
   return found;
 }
 
-/** Units that may run when a program starts from the calls of its main file. */
-function running({ files, units, calls, imports }: IndexedProgram): Set<Unit> {
+/** Something a project may say is used from outside, by numbers to be taken modulo the count. */
+const roots = fc.option(fc.record({ how: fc.constantFrom('symbol', 'file', 'folder'), which: fc.nat(200) }), {
+  freq: 3,
+});
+
+interface Root {
+  config: Pick<ScipQueryConfig, 'entryRoots'>;
+  /** Files loaded from outside, and of those the ones whose exports may be used. */
+  loads: readonly string[];
+  opens: readonly string[];
+  /** Used from outside itself. */
+  unit?: Unit;
+}
+
+function rootOf({ db, files, units }: IndexedProgram, choice: { how: string; which: number } | null): Root {
+  if (!choice) return { config: {}, loads: [], opens: [] };
+  const paths = Object.keys(files).sort();
+  const file = paths[choice.which % paths.length]!;
+  if (choice.how === 'file') return { config: { entryRoots: { files: [file] } }, loads: [file], opens: [file] };
+  if (choice.how === 'folder') {
+    const prefix = file.slice(0, file.lastIndexOf('/') + 1);
+    const inside = paths.filter((path) => path.startsWith(prefix));
+    return { config: { entryRoots: { pathPrefixes: [prefix] } }, loads: inside, opens: inside };
+  }
+  const unit = units[choice.which % units.length]!;
+  const { symbol } = resolveSymbol(db, unit.selector).match!;
+  const pattern = `^${symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
+  return { config: { entryRoots: { symbolPatterns: [pattern] } }, loads: [unit.file], opens: [], unit };
+}
+
+/** Units that may run when a program starts from the calls of its main file, or from outside. */
+function running({ files, units, calls, imports }: IndexedProgram, { loads, opens, unit: named }: Root): Set<Unit> {
   const leadingTo = new Set(imports.map(({ target }) => target));
   const isEntry = (file: string): boolean =>
     !leadingTo.has(file) &&
     !units.some((unit) => unit.file === file && (unit.exported || unit.isDefault)) &&
     !imports.some((one) => one.file === file && one.form.startsWith('reexport'));
-  const loadedFiles = reach(Object.keys(files).filter(isEntry), (file) =>
+  const loadedFiles = reach([...Object.keys(files).filter(isEntry), ...loads], (file) =>
     imports.filter((one) => one.file === file).map(({ target }) => target),
+  );
+  const open = reach(opens, (file) =>
+    imports.filter((one) => one.file === file && one.form === 'reexport-all').map(({ target }) => target),
   );
   // Something like `lazy(() => import('./page'))` takes the default export without naming it.
   const lazy = new Set(
@@ -30,17 +66,22 @@ function running({ files, units, calls, imports }: IndexedProgram): Set<Unit> {
     [
       ...calls.filter(({ from }) => from === null).map(({ to }) => to),
       ...units.filter(({ file, isDefault }) => isDefault && lazy.has(file)),
+      ...units.filter(({ file, exported, isDefault }) => (exported || isDefault) && open.has(file)),
+      ...imports.flatMap(({ file, form, unit }) => (form === 'reexport' && unit && open.has(file) ? [unit] : [])),
+      ...(named ? [named] : []),
     ],
     (unit) => calls.filter(({ from }) => from === unit).map(({ to }) => to),
   );
 }
 
 test('cleanup-plan removes exactly what never runs, and the rest still compiles', async () => {
-  await checkPrograms((program) => {
-    const { db, project, units, files } = program;
-    const live = running(program);
+  await checkProgramsWith(roots, (program, choice) => {
+    const { project, units, files } = program;
+    const root = rootOf(program, choice);
+    const live = running(program, root);
     // Settings that name a file do not run it.
     project.write({ '.scipquery.json': JSON.stringify({ named: Object.keys(files) }) });
+    const db = project.open(root.config);
     const plan = cleanupPlan(db);
     const goneFiles = new Set(plan.files.map(({ file }) => file));
     const gone = units.filter(
@@ -58,14 +99,20 @@ test('cleanup-plan removes exactly what never runs, and the rest still compiles'
     for (const [file, text] of removalEdits(db, plan))
       if (text === null) delete after[file];
       else after[file] = text;
-    expect(complaints(after, { noUnusedLocals: true, checkJs: true })).toEqual([]);
+    db.close();
+    // The compiler knows of no use from outside a file.
+    const noUnusedLocals = root.unit?.exported !== false;
+    expect(complaints(after, { noUnusedLocals, checkJs: true })).toEqual([]);
   });
 });
 
 test('dead reports nothing that runs, and everything nobody calls', async () => {
-  await checkPrograms((program) => {
-    const live = running(program);
-    const { files, declarations } = dead(program.db);
+  await checkProgramsWith(roots, (program, choice) => {
+    const root = rootOf(program, choice);
+    const live = running(program, root);
+    const db = program.project.open(root.config);
+    const { files, declarations } = dead(db);
+    db.close();
     const deadFiles = new Set(files.map(({ file }) => file));
     const reported = new Set([
       ...program.units.filter(({ file }) => deadFiles.has(file)),

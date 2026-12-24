@@ -5,6 +5,7 @@
  * own body is not enough.
  */
 import { entryPoints, type EntryReason } from '../../analysis/entry-points.js';
+import { entryRoots, type EntryRoots } from '../../analysis/entry-roots.js';
 import { sourceRole } from '../../analysis/source-roles.js';
 import { getSourceLines, hasSuppressionCommentCategory } from '../../source/source-text.js';
 import type { ScipDatabase } from '../../storage/db.js';
@@ -122,6 +123,8 @@ export class ProjectUse {
   readonly #open: ReadonlySet<string>;
   /** Files of which someone may take the default export without naming it, with those who do. */
   readonly #loaders: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Declarations the project names as used from outside, and the classes of such methods. */
+  readonly #roots: ReadonlySet<string>;
 
   constructor(private readonly db: ScipDatabase) {
     const documents = db.all<{ id: number; file: string; symbol: string }>(
@@ -157,10 +160,13 @@ export class ProjectUse {
         this.#variants.set(member, others);
       }
 
-    const reasons: Map<string, EntryReason | 'script' | 'generated'> = entryPoints(db, files);
+    const reasons: Map<string, EntryReason | 'script' | 'generated' | 'declares-root'> = entryPoints(db, files);
     for (const [file, role] of roles) if (role && !reasons.has(file)) reasons.set(file, role);
     const lonely = this.judged.filter((file) => !reasons.has(file) && !this.#importers.has(file));
     for (const file of this.#scripts(lonely)) reasons.set(file, 'script');
+    const roots = this.#configuredDeclarations(entryRoots(db.config));
+    this.#roots = new Set(roots.map(({ symbol }) => symbol));
+    for (const { file } of roots) if (!reasons.has(file)) reasons.set(file, 'declares-root');
 
     const entries = [...reasons.keys()];
     this.#entries = new Set(entries);
@@ -170,7 +176,8 @@ export class ProjectUse {
     );
     this.reached = reach(graph, entries);
 
-    const open = new Set(entries.filter((file) => reasons.get(file) !== 'test' && reasons.get(file) !== 'script'));
+    const closed = new Set(['test', 'script', 'declares-root']);
+    const open = new Set(entries.filter((file) => !closed.has(reasons.get(file)!)));
     for (const file of this.#passedAround()) open.add(file);
     for (const { from, to } of named) if (reasons.get(from) === 'tool') open.add(to);
     this.#open = this.#withReexported(open);
@@ -275,8 +282,31 @@ export class ProjectUse {
     return this.#isUsedUnseen(one) || this.#isIntended(one);
   }
 
-  #isIntended({ file, startLine }: Candidate): boolean {
-    return hasSuppressionCommentCategory(this.db, file, startLine, 'dead');
+  #isIntended({ file, startLine, symbol }: Candidate): boolean {
+    return this.#roots.has(symbol) || hasSuppressionCommentCategory(this.db, file, startLine, 'dead');
+  }
+
+  #configuredDeclarations({ namesSymbols, hasSymbol }: EntryRoots): { file: string; symbol: string }[] {
+    if (!namesSymbols) return [];
+    return this.db
+      .all<{ file: string; symbol: string }>(
+        `SELECT d.relative_path AS file, g.symbol
+           FROM defn_enclosing_ranges r
+           JOIN documents d ON d.id = r.document_id
+           JOIN global_symbols g ON g.id = r.symbol_id
+          WHERE d.hash IS NOT NULL AND r.symbol_id != d.symbol_id`,
+      )
+      .filter(({ symbol }) => hasSymbol(symbol))
+      .flatMap(({ file, symbol }) => {
+        const home = this.#fileSymbols.get(file)!;
+        const [, owner] = METHOD.exec(symbol.slice(home.length)) ?? [];
+        return owner === undefined
+          ? [{ file, symbol }]
+          : [
+              { file, symbol },
+              { file, symbol: home + owner },
+            ];
+      });
   }
 
   /** Declarations of files in use that no code in use needs. */

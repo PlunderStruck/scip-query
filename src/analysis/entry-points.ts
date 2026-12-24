@@ -7,6 +7,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { projectFiles } from '../platform/project-listing.js';
 import type { ScipDatabase } from '../storage/db.js';
+import { entryRoots } from './entry-roots.js';
 import { SourcePaths } from './source-paths.js';
 
 /**
@@ -108,7 +109,8 @@ const SUPABASE_FUNCTION = new RegExp(`(?:^|/)supabase/functions/[^/]+/index${COD
 
 /** Why each file that something loads is loaded. `files` are the TypeScript and JavaScript files of the project. */
 export function entryPoints(db: ScipDatabase, files: readonly string[]): Map<string, EntryReason> {
-  const { projectRoot: root, entryRoots } = db.config;
+  const { projectRoot: root } = db.config;
+  const configured = entryRoots(db.config);
   const all = projectFiles(root);
   const paths = new SourcePaths(files);
   const packages = all.filter((file) => /(?:^|\/)package\.json$/.test(file)).flatMap((file) => readPackage(root, file));
@@ -119,10 +121,7 @@ export function entryPoints(db: ScipDatabase, files: readonly string[]): Map<str
 
   add(
     'configured',
-    files.filter(
-      (file) =>
-        entryRoots?.files?.includes(file) || entryRoots?.pathPrefixes?.some((prefix) => file.startsWith(prefix)),
-    ),
+    files.filter((file) => configured.hasFile(file)),
   );
   add(
     'test',
