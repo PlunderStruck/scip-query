@@ -25,7 +25,7 @@ export class IndexEditor {
   /** `published` indexes have readers. A new one, fresh from the engine, only has its writer. */
   constructor(
     path: string,
-    private readonly published: boolean,
+    readonly published: boolean,
   ) {
     this.db = new Database(path);
     // Loses at most the newest edits in a power cut, never the file.

@@ -3,6 +3,7 @@ import { classifyFile } from '../domain/file-kind.js';
 import type { SymbolMatch } from '../domain/types.js';
 import type { ScipDatabase } from '../storage/db.js';
 import { dispatchDeclarations } from './dispatch-declarations.js';
+import { placeOfSymbol } from './place-contents.js';
 import { isWithin, placesOf, type Place } from './places.js';
 import { StepList, type Steps } from './steps.js';
 import { UNNAMED_MEMBER } from './symbol-parser.js';
@@ -15,13 +16,25 @@ interface Use extends SymbolReference {
   certain: boolean;
 }
 
+interface Users {
+  uses: Use[];
+  /** Members of interfaces and base classes that so many call that they are steps of their own. */
+  through: SymbolMatch[];
+}
+
+/** With more calls than this of a member of an interface, listing them for each class behind it says little of any of them. */
+const FEW = 20;
+
 /**
  * Who calls, hands on or reads places. `whole` also counts uses of everything declared in a place that is no function,
  * such as the methods of a class.
  */
 export function stepsAbove(db: ScipDatabase, places: readonly Place[], { whole = false } = {}): Map<string, Steps> {
   const uses = usesOf(db, new Map(places.map((place) => [place.id, symbolsOf(db, place, whole)])));
-  const above = new Above(db, [...uses.values()].flat());
+  const above = new Above(
+    db,
+    [...uses.values()].flatMap((one) => one.uses),
+  );
   return new Map(places.map((place) => [place.id, above.of(place, uses.get(place.id)!)]));
 }
 
@@ -32,20 +45,38 @@ function symbolsOf(db: ScipDatabase, place: Place, whole: boolean): SymbolMatch[
   return [...(place.symbol ? [place.symbol] : []), ...inside.map(({ symbol }) => symbol!)];
 }
 
-function usesOf(db: ScipDatabase, symbols: ReadonlyMap<string, readonly SymbolMatch[]>): Map<string, Use[]> {
+function usesOf(db: ScipDatabase, symbols: ReadonlyMap<string, readonly SymbolMatch[]>): Map<string, Users> {
   const all = once([...symbols.values()].flat());
   const references = symbolReferences(db, all);
   const declarations = dispatchDeclarations(db, all);
-  const throughOthers = symbolReferences(db, once([...declarations.values()].flat()));
-  const using = (symbol: SymbolMatch): Use[] => [
-    ...references.get(symbol.symbolId)!.map((use) => ({ ...use, symbol, certain: true })),
-    ...declarations
-      .get(symbol.symbolId)!
-      .flatMap(({ symbolId }) => throughOthers.get(symbolId)!)
-      .filter(({ form }) => isInvocation(form))
-      .map((use) => ({ ...use, symbol, certain: false })),
-  ];
-  return new Map([...symbols].map(([id, own]) => [id, own.flatMap(using)]));
+  const bases = once([...declarations.values()].flat());
+  const calls = new Map(
+    [...symbolReferences(db, bases)].map(([id, uses]) => [id, uses.filter(({ form }) => isInvocation(form))]),
+  );
+  const open = bases.filter(({ symbolId }) => calls.get(symbolId)!.length > FEW);
+  const aboveOpen = dispatchDeclarations(db, open);
+  const isOpen = new Set(open.map(({ symbolId }) => symbolId));
+  const usersOf = (symbol: SymbolMatch): Users => {
+    const own = references.get(symbol.symbolId)!.map((use) => ({ ...use, symbol, certain: true }));
+    const above = declarations.get(symbol.symbolId)!;
+    const through = above.filter(({ symbolId }) => isOpen.has(symbolId));
+    // What leads to one of them leads on from there.
+    const further = new Set(through.flatMap(({ symbolId }) => aboveOpen.get(symbolId)!.map((one) => one.symbolId)));
+    const others = above.filter(({ symbolId }) => !isOpen.has(symbolId) && !further.has(symbolId));
+    return {
+      uses: [
+        ...own,
+        ...others.flatMap(({ symbolId }) => calls.get(symbolId)!.map((use) => ({ ...use, symbol, certain: false }))),
+      ],
+      through: through.filter(({ symbolId }) => !further.has(symbolId)),
+    };
+  };
+  return new Map(
+    [...symbols].map(([id, own]) => {
+      const users = own.map(usersOf);
+      return [id, { uses: users.flatMap(({ uses }) => uses), through: users.flatMap(({ through }) => through) }];
+    }),
+  );
 }
 
 const once = (symbols: readonly SymbolMatch[]): SymbolMatch[] => [
@@ -72,13 +103,13 @@ class Above {
     );
   }
 
-  of(target: Place, uses: readonly Use[]): Steps {
+  of(target: Place, { uses, through }: Users): Steps {
     const steps = new StepList();
     let tests = 0;
-    if (target.kind === 'handed' && target.around) {
-      const { place, within } = this.#known(target.around);
-      const site = { file: target.file, line: target.startLine };
-      if (place.kind !== 'file') steps.add({ to: place, relationship: 'part', site, within });
+    this.#addAround(steps, target);
+    for (const base of through) {
+      const site = { file: base.relativePath, line: base.startLine };
+      steps.add({ to: placeOfSymbol(this.db, base), relationship: 'possible-call', site });
     }
     for (const use of uses) {
       const user = this.#userOf(use, target);
@@ -91,6 +122,13 @@ class Above {
       steps.add({ to: user.place, relationship, site: { file: use.file, line: use.line }, within: user.within });
     }
     return { steps: steps.all, packages: [], values: [], tests };
+  }
+
+  /** What is handed to a call leads on from where that call is. */
+  #addAround(steps: StepList, { kind, around, file, startLine }: Place): void {
+    if (kind !== 'handed' || !around) return;
+    const { place, within } = this.#known(around);
+    if (place.kind !== 'file') steps.add({ to: place, relationship: 'part', site: { file, line: startLine }, within });
   }
 
   #placeAt({ documentId, file, line, character }: Use): Place {

@@ -38,7 +38,7 @@ import { acquireIndexLock } from './index-lock.js';
 import { copyIndexDatabase, publishIndexDatabase } from './index-store.js';
 import { type ExternalLanguage, indexerGroups } from './indexers.js';
 import { scipDocuments } from './scip-documents.js';
-import { changedSince, readFileStates, scanSources, type SourceScan } from './source-scan.js';
+import { isAsSeen, readFileStates, scanSources, type SeenFile, type SourceScan, statFiles } from './source-scan.js';
 
 export { detectLanguages } from './detect.js';
 export { getIndexerConfig, INDEXER_CONFIGS } from './indexers.js';
@@ -185,7 +185,7 @@ interface Pass {
 class IndexRun {
   private readonly root: string;
   private readonly settings: IndexSettings;
-  private readonly startedAt = new Date().toISOString();
+  private readonly startedAt = Date.now();
 
   constructor(
     private readonly options: ReindexOptions,
@@ -244,10 +244,12 @@ class IndexRun {
     const languages = resolveLanguages(this.root, this.settings, paths);
     this.status(`Indexing ${languages.join(', ')}...`);
     const path = join(this.scratch, 'index.db');
+    const matcher = indexInputMatcher(this.settings.languages ?? SUPPORTED_LANGUAGES);
+    // Looked at before anybody reads them, so that whatever changes from then on is noticed.
+    const seen = statFiles(this.root, [...paths].filter(matcher));
     const external = this.runExternal(indexerGroups(languages, this.root));
     const engine = this.runEngine(languages, paths, path);
-    const matcher = indexInputMatcher(this.settings.languages ?? SUPPORTED_LANGUAGES);
-    const scan = await scanSources(this.root, new Map(), matcher, paths);
+    const scan = await scanSources(this.root, new Map(), matcher, paths, seen);
     const { summary, languages: own } = await engine;
     const outcomes = await external;
     const editor = new IndexEditor(path, false);
@@ -257,7 +259,7 @@ class IndexRun {
           for (const document of this.documentsIn(scan, output.file, covered[0]!)) editor.replace(document);
       const indexed = [...own, ...outcomes.flatMap((outcome) => languagesOf(outcome))];
       this.assertComplete(indexed);
-      const unsettled = this.recordFiles(editor.db, scan, scan.files.values(), inputsOf(summary).engineInputs);
+      const unsettled = this.recordFiles(editor.db, scan, scan.files.keys(), inputsOf(summary).engineInputs);
       const indexedFiles = summary.documents + editor.replaced.indexed;
       writeIndexRecord(editor.db, this.record(scan, indexed, inputsOf(summary), indexedFiles, 0));
       editor.finish();
@@ -271,7 +273,7 @@ class IndexRun {
 
   /** Replace only the documents that are out of date, in one transaction. */
   private async refresh(published: PublishedIndex, backlog: IndexBacklog): Promise<Pass> {
-    const { record, files } = published;
+    const { record } = published;
     const { outputDb } = this.options;
     const { scan } = backlog;
     if (backlog.current)
@@ -285,43 +287,20 @@ class IndexRun {
     const whole = engine?.summary.whole === true;
     const editor = new IndexEditor(whole ? fresh : outputDb, !whole);
     try {
-      const languages = new Map(record.languages.map((language) => [language.language, language]));
-      for (const language of engine?.languages ?? []) languages.set(language.language, language);
       if (whole) editor.adopt(outputDb, 'others');
       else if (engine) {
         editor.adopt(fresh, 'engine');
         for (const path of engine.summary.gone) editor.remove(path);
       }
-      for (const outcome of external) {
-        const { output } = outcome;
-        if ('file' in output)
-          this.replaceLanguages(editor, outcome.languages, this.documentsIn(scan, output.file, outcome.languages[0]!));
-        for (const language of languagesOf(outcome)) {
-          const kept =
-            language.failure !== undefined && editor.documentPaths().some(indexInputMatcher([language.language]));
-          languages.set(language.language, kept ? { ...language, outdated: true } : language);
-        }
-      }
-      for (const language of backlog.dropped) {
-        languages.delete(language);
-        this.replaceLanguages(editor, [language], []);
-      }
+      const languages = new Map(
+        [...record.languages, ...(engine?.languages ?? [])].map((language) => [language.language, language]),
+      );
+      this.updateExternal(editor, languages, external, backlog);
       for (const path of scan.removed) editor.remove(path);
-
-      const isPostponed = indexInputMatcher(backlog.postponed.flat());
-      const settled = (path: string) => !isPostponed(path);
-      for (const path of scan.removed.filter(settled)) editor.forgetFile(path);
-      const inputs = engine && !engine.part ? inputsOf(engine.summary) : inputsOf(record);
-      // Nothing reads these any more, such as a JSON file whose import is gone.
-      const unread = new Set(record.engineInputs);
-      for (const path of inputs.engineInputs) unread.delete(path);
-      for (const path of unread) editor.forgetFile(path);
-      const isRead = (path: string) => !unread.has(path);
-      const moved = [...scan.edited.filter(settled), ...scan.touched]
-        .filter(isRead)
-        .map((path) => scan.files.get(path)!);
-      const known = whole ? [...files.values()].filter(({ path }) => scan.files.has(path) && isRead(path)) : [];
-      const unsettled = this.recordFiles(editor.db, scan, [...known, ...moved], inputs.engineInputs, files);
+      const inputs = engine && !engine.redone ? inputsOf(engine.summary) : inputsOf(record);
+      const all = external.length > 0 || (engine !== null && !engine.redone);
+      const read = all ? [...scan.files.keys()] : [...scan.edited, ...scan.touched, ...(engine?.redone ?? [])];
+      const unsettled = this.updateFiles(editor, published, backlog, inputs.engineInputs, read);
       const { indexed, removed } = editor.replaced;
       const indexedFiles = whole ? engine.summary.documents : indexed;
       const changed = whole || indexed > 0 || removed > 0;
@@ -347,13 +326,59 @@ class IndexRun {
     }
   }
 
+  /** What the other indexers found, and no more of the languages that are gone. */
+  private updateExternal(
+    editor: IndexEditor,
+    languages: Map<SupportedLanguage, IndexedLanguage>,
+    external: readonly ExternalIndexerOutcome[],
+    { scan, dropped }: IndexBacklog,
+  ): void {
+    for (const outcome of external) {
+      const { output, languages: covered } = outcome;
+      if ('file' in output) this.replaceLanguages(editor, covered, this.documentsIn(scan, output.file, covered[0]!));
+      for (const language of languagesOf(outcome)) {
+        const kept =
+          language.failure !== undefined && editor.documentPaths().some(indexInputMatcher([language.language]));
+        languages.set(language.language, kept ? { ...language, outdated: true } : language);
+      }
+    }
+    for (const language of dropped) {
+      languages.delete(language);
+      this.replaceLanguages(editor, [language], []);
+    }
+  }
+
+  /** Remember the files `read` this time. Returns how many changed again meanwhile. */
+  private updateFiles(
+    editor: IndexEditor,
+    { record, files }: PublishedIndex,
+    { scan, postponed }: IndexBacklog,
+    engineInputs: readonly string[],
+    read: readonly string[],
+  ): number {
+    // The index still describes these as they were.
+    const isPostponed = indexInputMatcher(postponed.flat());
+    if (!editor.published)
+      writeIndexedFiles(
+        editor.db,
+        [...files.values()].filter(({ path }) => isPostponed(path)),
+      );
+    for (const path of scan.removed) if (!isPostponed(path)) editor.forgetFile(path);
+    // Nothing reads these any more, such as a JSON file whose import is gone.
+    const unread = new Set(record.engineInputs);
+    for (const path of engineInputs) unread.delete(path);
+    for (const path of unread) editor.forgetFile(path);
+    const covered = read.filter((path) => !unread.has(path) && !isPostponed(path));
+    return this.recordFiles(editor.db, scan, covered, engineInputs);
+  }
+
   /** Index again what changed, or everything when changes to files reach further than their own rows. */
   private async refreshEngine(
     { record }: PublishedIndex,
     { engine, languages, scan, astray }: IndexBacklog,
     paths: readonly string[],
     database: string,
-  ): Promise<EngineOutcome & { part: boolean }> {
+  ): Promise<EngineOutcome & { redone?: string[] }> {
     const { root, scratch } = this;
     const { signal, outputDb } = this.options;
     const index = new Database(outputDb, { readonly: true });
@@ -375,9 +400,9 @@ class IndexRun {
           !outcome.summary.unlisted.length &&
           partStandsAlone(index, database, redo, scan.removed, record)
         )
-          return { ...outcome, part: true };
+          return { ...outcome, redone: redo };
       }
-      return { ...(await this.runEngine(languages, paths, database, { known: engineDocuments(index) })), part: false };
+      return await this.runEngine(languages, paths, database, { known: engineDocuments(index) });
     } finally {
       index.close();
     }
@@ -433,24 +458,29 @@ class IndexRun {
     for (const path of gone) editor.remove(path);
   }
 
-  /** Remember the files as they were when indexed. Returns how many changed again meanwhile. */
+  /** Remember the files that were read as they were then. Returns how many changed again meanwhile. */
   private recordFiles(
     db: Database.Database,
-    scan: SourceScan,
-    files: Iterable<IndexedFile>,
+    { files }: SourceScan,
+    read: Iterable<string>,
     engineInputs: readonly string[],
-    known: ReadonlyMap<string, IndexedFile> = new Map(),
   ): number {
-    const recorded = new Map([...files].map((file) => [file.path, file]));
-    const met = engineInputs.filter((path) => !known.has(path) && !scan.files.has(path));
-    for (const file of readFileStates(this.root, met)) recorded.set(file.path, file);
-    const unsettled = changedSince(
-      this.root,
-      [...recorded.values()].filter(({ modified }) => modified > 0),
-    );
-    for (const { path } of unsettled) recorded.set(path, { path, hash: null, size: 0, modified: 0, changed: 0 });
+    const recorded = new Map<string, IndexedFile>();
+    let unsettled = 0;
+    const record = ({ fresh, ...file }: SeenFile, holds: boolean): void => {
+      if (!holds) unsettled += 1;
+      // Without a text the file counts as edited next time, and without times its text is compared.
+      recorded.set(file.path, { ...file, ...(fresh && { modified: 0, changed: 0 }), ...(!holds && { hash: null }) });
+    };
+    for (const path of read) {
+      const file = files.get(path);
+      if (file) record(file, isAsSeen(this.root, file));
+    }
+    // What the engine came across itself is seen only now, after it was read.
+    const met = engineInputs.filter((path) => !files.has(path));
+    for (const file of readFileStates(this.root, met)) record(file, Math.floor(file.changed) <= this.startedAt);
     writeIndexedFiles(db, recorded.values());
-    return unsettled.length;
+    return unsettled;
   }
 
   /** What another indexer wrote about the project's own files. Some also index build output and installed packages. */
@@ -494,7 +524,7 @@ class IndexRun {
       packageFolders: packageFolders(this.root, scan.files.keys()),
       lastRefresh: {
         trigger: this.options.trigger ?? { kind: 'unknown' },
-        startedAt: this.startedAt,
+        startedAt: new Date(this.startedAt).toISOString(),
         durationMs: performance.now() - this.started,
         indexedFiles,
         removedFiles,

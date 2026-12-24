@@ -94,7 +94,7 @@ class Below {
 
   #call({ symbol, line }: DocumentUse, match: SymbolMatch, to: Place, from: Place, { steps }: Found): void {
     const site = { file: from.file, line };
-    const others = this.#running(match, from);
+    const others = [...this.#running(match, from, FEW + 1)];
     const some = others.length <= FEW;
     if (to.isFunction || others.length === 0 || !some) {
       const open = others.length > 0 || Boolean(this.#behind.get(match.symbolId)?.length);
@@ -114,10 +114,16 @@ class Below {
     else if (!symbol.includes('#') && !symbol.endsWith('/')) values.set(symbol, to.name);
   }
 
-  #running(match: SymbolMatch, from: Place): Place[] {
-    return (this.#behind.get(match.symbolId) ?? [])
-      .map((one) => placeOfSymbol(this.db, one))
-      .filter((place) => place.isFunction && (isTest(from.file) || !isTest(place.file)));
+  /** What may run for a member, up to a number of places. */
+  *#running(match: SymbolMatch, from: Place, most = Infinity): Generator<Place> {
+    let found = 0;
+    for (const one of this.#behind.get(match.symbolId) ?? []) {
+      if (found === most) return;
+      const place = placeOfSymbol(this.db, one);
+      if (!place.isFunction || (isTest(place.file) && !isTest(from.file))) continue;
+      found += 1;
+      yield place;
+    }
   }
 }
 

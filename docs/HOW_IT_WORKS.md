@@ -35,6 +35,8 @@ When what a file exports changes, the files that can notice are indexed again to
 
 A few changes can reach everything: a `tsconfig.json`, a `package.json`, an installed package, a declaration for all files (`declare global`). Then the whole project is indexed again.
 
+A file that somebody writes while it is being indexed is indexed again. The size and times of every file are compared before and after, so this notices also a file that changed and changed back.
+
 The index after an update is equal to a new one. A [property test](PROPERTY_TESTING.md) checks this for thousands of random sequences of edits.
 
 ### Several commands at once
@@ -53,14 +55,14 @@ The question is whether each name leads to the declaration that the TypeScript c
 
 | Project                                                                    | Names compared | Missed | Other declaration | Compiler finds none |
 | -------------------------------------------------------------------------- | -------------: | -----: | ----------------: | ------------------: |
-| [Vue](https://github.com/vuejs/core) `cb2be66`                             |        121,437 |    139 |                 3 |                  20 |
-| [VS Code](https://github.com/microsoft/vscode) `50f2ece3`, every 20th file |        285,600 |    125 |                18 |                 143 |
+| [Vue](https://github.com/vuejs/core) `cb2be66`                             |        121,408 |    125 |                 2 |                  21 |
+| [VS Code](https://github.com/microsoft/vscode) `50f2ece3`, every 20th file |        285,825 |    122 |                19 |                   9 |
 
 In both projects, more than 99.8% of the names agree.
 
 - **Missed** names stand on values whose type takes much inference, such as what a heavily generic library function returns.
 - **Other declaration**: mostly two types with the same content, where the compiler and the engine pick a different one.
-- **Compiler finds none**: mostly names on values of type `any`, where the engine still sees what the value is.
+- **Compiler finds none**: names on values of type `any` or `unknown`, where the engine still sees what the value is.
 
 Beyond that, no tool that reads code sees what only happens at run time: a method called by a computed name, a file that a framework finds by its name, a handler named in a configuration file.
 

@@ -75,11 +75,14 @@ function read(db: Database.Database): IndexContents {
         ...facts,
         target: maybeNamed(target),
       })),
-      overrides: take(overrides, id).map(({ base_id: base, member_id: member, line }) => ({
-        base: base === 0 ? null : named(base),
-        member: member === 0 ? null : named(member),
-        line,
-      })),
+      // Kept in the order of the numbers.
+      overrides: take(overrides, id)
+        .map(({ base_id: base, member_id: member, line }) => ({
+          base: base === 0 ? null : named(base),
+          member: member === 0 ? null : named(member),
+          line,
+        }))
+        .sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)),
     };
   }
   for (const [table, left] of Object.entries({ mentions, chunks, bodies, functions, keyed, imports, overrides })) {

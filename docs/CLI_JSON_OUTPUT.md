@@ -58,7 +58,7 @@ scip-query refs RetryPolicy --json --result-only | jq -r '.references[] | "\(.re
 - **Lines count from one**, as in an editor. The [TypeScript API](API.md) counts from zero.
 - **Paths** are relative to the project and use `/` on every system.
 - **`symbol`** is the full name of a declaration in the SCIP format. It stays the same until somebody renames or moves the declaration. It is `null` for code that has no name of its own, such as the code at the top level of a file or a handler written into `router.post('/pay', …)`. `name` and `shortName` are for people.
-- **It is the whole answer.** The text of a command stops after the most important rows unless you add `--full`, and JSON does not. In a tree of `trace`, each function has its steps in one place only. Everywhere else `omitted` says how many there are, and `why` is `elsewhere`.
+- **It is the whole answer.** The text of a command stops after the most important rows unless you add `--full`, and JSON does not. The exception is `trace`, which could go through half a project: it takes the same steps as in the text, and all of them with `--full`. Where steps are left out, `omitted` says how many, and `why` whether they stand `elsewhere` in the tree, belong to a helper that everybody uses (`shared`), or found no more `room`.
 - Standard output holds the JSON and nothing else. Notes and errors go to standard error.
 
 `schemaVersion` goes up when a field of the wrapper changes its meaning or goes away. New fields can appear at any time, so ignore what you do not know.

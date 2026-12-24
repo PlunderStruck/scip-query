@@ -103,6 +103,29 @@ export function fileOccurrences(db: ScipDatabase, relativePath: string): ScipOcc
   return occurrences;
 }
 
+/** Uses of project-wide symbols by id in the parts of a document that overlap some lines, and what is around those. */
+export function occurrencesNear(
+  db: ScipDatabase,
+  documentId: number,
+  ranges: readonly { startLine: number; endLine: number }[],
+): (OccurrenceSpan & { symbol: number })[] {
+  const chunks = db.all<{ id: number; start: number; end: number }>(
+    'SELECT id, start_line AS start, end_line AS end FROM chunks WHERE document_id = ? ORDER BY chunk_index',
+    documentId,
+  );
+  const near = chunks.filter(({ start, end }) =>
+    ranges.some(({ startLine, endLine }) => startLine <= end && endLine >= start),
+  );
+  const isGlobal = (symbol: number | string): boolean => typeof symbol === 'number';
+  const blobs = chunkBlobs(
+    db,
+    near.map(({ id }) => id),
+  );
+  return [...blobs].flatMap(({ blob }) => decodeOccurrences(blob, isGlobal) ?? []) as (OccurrenceSpan & {
+    symbol: number;
+  })[];
+}
+
 /**
  * Decoded occurrences per chunk. A chunk maps to null when the index holds no
  * readable occurrences for it, so a caller can tell "none" from "unknown".

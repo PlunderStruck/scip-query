@@ -7,7 +7,7 @@ import type { ScipDatabase } from '../../storage/db.js';
 import { fileGraph } from '../../symbols/file-dep-graph.js';
 import { resolveFile } from '../../symbols/target.js';
 import { fileMap, type FileMap } from './file-map.js';
-import { Reaching } from './reaching.js';
+import { filesBehind } from './reaching.js';
 import type { MapOffer } from './offers.js';
 import { folderParts, MOST_PARTS, partsOf, type MapLink, type MapPart } from './parts.js';
 
@@ -123,15 +123,18 @@ function startsAmong(db: ScipDatabase, files: ReadonlySet<string>): MapStart[] {
   const imported = new Set<string>();
   for (const [file, targets] of graph)
     if (roleOf(db, file) === null) for (const target of targets) imported.add(target);
-  const reaching = new Reaching(graph);
-  return [...entryPoints(db, code)]
-    .filter(
-      ([file, reason]) =>
-        files.has(file) &&
-        !NO_STARTS.has(reason) &&
-        (reason === 'package' || reason === 'configured' || !imported.has(file)),
-    )
-    .map(([file, reason]) => ({ file, behind: reaching.from(file), reason: reason as MapStart['reason'] }))
+  const starts = [...entryPoints(db, code)].filter(
+    ([file, reason]) =>
+      files.has(file) &&
+      !NO_STARTS.has(reason) &&
+      (reason === 'package' || reason === 'configured' || !imported.has(file)),
+  );
+  const behind = filesBehind(
+    graph,
+    starts.map(([file]) => file),
+  );
+  return starts
+    .map(([file, reason], at) => ({ file, behind: behind[at]!, reason: reason as MapStart['reason'] }))
     .sort((left, right) => right.behind - left.behind || (left.file < right.file ? -1 : 1));
 }
 

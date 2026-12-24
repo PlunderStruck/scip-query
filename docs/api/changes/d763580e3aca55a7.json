@@ -1,0 +1,19 @@
+{
+  "acceptedAt": "2026-12-24T22:11:28.005Z",
+  "automaticClassification": "uncertain",
+  "baselineDigest": "d763580e3aca55a724efd377b5300acc349fd9f6d5c22e237bb89c400c4c4919",
+  "changes": [
+    {
+      "classification": "uncertain",
+      "kind": "entry-declaration-changed",
+      "message": "Referenced declarations changed for ./reindex; review their variance and runtime meaning.",
+      "target": "./reindex"
+    }
+  ],
+  "classification": "compatible-correction",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "ed3b44760cca3daefd96f5eab69be7d735c84b344aca77b872964aecfa5ff4e8",
+  "reason": "The files of a scan say whether they were written a moment before, so that a file changed while it was being indexed is indexed again.",
+  "schemaVersion": 1
+}

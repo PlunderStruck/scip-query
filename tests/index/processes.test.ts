@@ -92,12 +92,53 @@ test('any number of processes may ask and index at the same time, and all of the
             processes.map(async ({ args, after }) => {
               await wait(after);
               const answer = await runCli(project, args);
-              expect(answer).toMatchObject({ code: 0 });
+              expect(answer, `${args.join(' ')}: ${answer.out}${answer.err}`).toMatchObject({ code: 0 });
               if (args[0] === 'refs') expect(callsIn(answer)).toEqual(callersOf(callers));
             }),
           );
           await sameAsNew(project);
         }
+      } finally {
+        await project.delete();
+      }
+    }),
+  );
+});
+
+test('a project somebody is editing gives an answer all the same, and the right one once they stop', async () => {
+  const COMMANDS = [
+    ['refs', 'sound'],
+    ['map'],
+    ['map', 'src/caller1.ts'],
+    ['trace', 'sound'],
+    ['code', 'sound'],
+    ['health'],
+    ['dead'],
+    ['similar'],
+    ['doctor', '--rebuild'],
+  ];
+  // Longer and shorter files, so that places known a moment ago are no longer there.
+  const texts = fc.array(fc.tuple(fc.nat(6), fc.nat(40)), { minLength: 5, maxLength: 40, size: 'max' });
+  const plans = fc.record({ texts, asked: fc.array(fc.constantFrom(...COMMANDS), { minLength: 1, maxLength: 5 }) });
+  await fc.assert(
+    fc.asyncProperty(plans, async ({ texts, asked }) => {
+      const project = new TestProject(withCallers([1, 2, 3, 4, 5, 6]));
+      try {
+        let asking = true;
+        const answers = Promise.all(asked.map((args) => runCli(project, args))).finally(() => (asking = false));
+        while (asking)
+          for (const [caller, lines] of texts) {
+            const padding = '// …\n'.repeat(lines);
+            const text = `import { sound } from './sound.js';\n${padding}export const said${caller} = sound();\n`;
+            project.write({ [`src/caller${caller}.ts`]: text });
+            await wait(1);
+          }
+        for (const { code, out, err } of await answers) {
+          expect({ code, err }).toEqual({ code: 0, err: expect.not.stringMatching(/error/i) as string });
+          expect(out).not.toMatch(/undefined|NaN/);
+        }
+        await project.index();
+        await sameAsNew(project);
       } finally {
         await project.delete();
       }

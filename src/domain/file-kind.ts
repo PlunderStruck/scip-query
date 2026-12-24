@@ -7,9 +7,18 @@ import { normalizePathSeparators as normalizePath } from './path-normalization.j
  */
 type FileKind = 'entry' | 'barrel' | 'worker' | 'test' | 'source';
 
+const KNOWN = new Map<string, FileKind>();
+
 /** Classify a source path by its structural role without consulting project state. */
 export function classifyFile(file: string): FileKind {
-  const normalized = normalizePath(file);
+  const known = KNOWN.get(file);
+  if (known) return known;
+  const kind = kindOf(normalizePath(file));
+  KNOWN.set(file, kind);
+  return kind;
+}
+
+function kindOf(normalized: string): FileKind {
   if (matchesTestPattern(normalized)) return 'test';
   if (isWorkerPath(normalized)) return 'worker';
   if (isStructuralEntryPath(normalized)) return 'entry';

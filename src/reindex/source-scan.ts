@@ -5,11 +5,22 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 import { listProjectFiles } from '../platform/project-listing.js';
 import type { IndexedFile } from '../storage/index-record.js';
 
+interface FileStat {
+  size: number;
+  modified: number;
+  changed: number;
+  /** Written so shortly before that it could change again without its times moving. */
+  fresh: boolean;
+}
+
+/** A file as it was when somebody looked at it. */
+export type SeenFile = IndexedFile & FileStat;
+
 export interface SourceScan {
   /** Every file of the project, whether or not it is an input. */
   listed: ReadonlySet<string>;
   /** Every input as it is now. */
-  files: Map<string, IndexedFile>;
+  files: Map<string, SeenFile>;
   /** Inputs that are new or whose text differs from what the index was built from. */
   edited: string[];
   /** Inputs the index was built from that are gone. */
@@ -20,9 +31,8 @@ export interface SourceScan {
 
 type Comparison = Omit<SourceScan, 'listed'>;
 
-/** Files examined before giving the listing process a turn to deliver output. */
+/** Files examined before giving other work a turn, such as taking in the listing. */
 const TURN_FILES = 500;
-/** A file written this shortly before it was examined could change again without its times moving. */
 const TIMESTAMP_GRAIN_MS = 50;
 
 /**
@@ -31,83 +41,83 @@ const TIMESTAMP_GRAIN_MS = 50;
  * and one `stat` per file.
  *
  * `isInput` picks files by name. Files already recorded are compared whether or
- * not it picks them, which covers inputs git ignores.
+ * not it picks them, which covers inputs git ignores. `seen` tells what
+ * `statFiles` found earlier.
  */
 export async function scanSources(
   root: string,
   recorded: ReadonlyMap<string, IndexedFile>,
   isInput: (path: string) => boolean,
   listing: Iterable<string> | Promise<Iterable<string>> = listProjectFiles(root),
+  seen?: ReadonlyMap<string, FileStat | null>,
 ): Promise<SourceScan> {
-  const scan: Comparison = { files: new Map(), edited: [], removed: [], touched: [] };
   // Most files are known already, so they can be examined while git lists the project.
-  let examined = 0;
-  for (const [path, before] of recorded) {
-    examine(root, path, before, scan);
-    if (++examined % TURN_FILES === 0) await nextTurn();
-  }
+  const scan = nothingFound();
+  await inTurns(recorded, ([path, before]) => examine(root, path, before, scan));
   const listed = new Set(await listing);
-  for (const path of listed) {
-    if (recorded.has(path) || !isInput(path)) continue;
-    examine(root, path, undefined, scan);
-    if (++examined % TURN_FILES === 0) await nextTurn();
-  }
+  await inTurns(listed, (path) => {
+    if (!recorded.has(path) && isInput(path)) examine(root, path, undefined, scan, seen?.get(path));
+  });
   return { listed, ...scan };
 }
 
+/** What there is of these files, to be asked before others read them while a scan does. */
+export const statFiles = (root: string, paths: readonly string[]): Map<string, FileStat | null> =>
+  new Map(paths.map((path) => [path, stat(join(root, path))]));
+
 /** Files as they are now, leaving out those that cannot be read. */
-export function readFileStates(root: string, paths: Iterable<string>): IndexedFile[] {
-  const found: Comparison = { files: new Map(), edited: [], removed: [], touched: [] };
+export function readFileStates(root: string, paths: Iterable<string>): SeenFile[] {
+  const found = nothingFound();
   for (const path of paths) examine(root, path, undefined, found);
   return [...found.files.values()];
 }
 
-/** Files that no longer match an earlier scan. */
-export function changedSince(root: string, files: Iterable<IndexedFile>): IndexedFile[] {
-  return [...files].filter((file) => {
-    const now = stat(join(root, file.path));
-    return !now || !sameStat(file, now);
-  });
+/** Whether nobody wrote the file since it was seen, not even to put back the same text. */
+export function isAsSeen(root: string, file: SeenFile): boolean {
+  const now = stat(join(root, file.path));
+  return now !== null && sameStat(file, now);
 }
 
-function examine(root: string, path: string, before: IndexedFile | undefined, scan: Comparison): void {
-  const file = join(root, path);
-  const now = stat(file);
-  if (!now) {
+const nothingFound = (): Comparison => ({ files: new Map(), edited: [], removed: [], touched: [] });
+
+async function inTurns<One>(all: Iterable<One>, handle: (one: One) => void): Promise<void> {
+  let handled = 0;
+  for (const one of all) {
+    handle(one);
+    if (++handled % TURN_FILES === 0) await nextTurn();
+  }
+}
+
+function examine(
+  root: string,
+  path: string,
+  before: IndexedFile | undefined,
+  scan: Comparison,
+  now = stat(join(root, path)),
+): void {
+  if (now && before?.hash && sameStat(before, now)) {
+    scan.files.set(path, { ...before, fresh: false });
+    return;
+  }
+  const hash = now && contentHash(join(root, path));
+  if (!hash) {
     if (before) scan.removed.push(path);
     return;
   }
-  if (before?.hash && sameStat(before, now)) {
-    scan.files.set(path, before);
-    return;
-  }
-  const hash = contentHash(file);
-  if (hash === null) {
-    if (before) scan.removed.push(path);
-    return;
-  }
-  scan.files.set(path, { path, hash, ...settled(now) });
+  scan.files.set(path, { path, hash, ...now });
   if (before?.hash !== hash) scan.edited.push(path);
   else scan.touched.push(path);
 }
 
-interface FileStat {
-  size: number;
-  modified: number;
-  changed: number;
-}
-
 function stat(file: string): FileStat | null {
   const found = statSync(file, { throwIfNoEntry: false });
-  return found?.isFile() ? { size: found.size, modified: found.mtimeMs, changed: found.ctimeMs } : null;
+  if (!found?.isFile()) return null;
+  const { size, mtimeMs: modified, ctimeMs: changed } = found;
+  return { size, modified, changed, fresh: Date.now() - Math.max(modified, changed) < TIMESTAMP_GRAIN_MS };
 }
 
-const sameStat = (left: FileStat, right: FileStat): boolean =>
+const sameStat = (left: IndexedFile, right: IndexedFile | FileStat): boolean =>
   left.size === right.size && left.modified === right.modified && left.changed === right.changed;
-
-/** Times that never match, for a file too fresh to trust them; its text is read again next time. */
-const settled = (now: FileStat): FileStat =>
-  Date.now() - Math.max(now.modified, now.changed) < TIMESTAMP_GRAIN_MS ? { ...now, modified: 0, changed: 0 } : now;
 
 function contentHash(file: string): string | null {
   try {

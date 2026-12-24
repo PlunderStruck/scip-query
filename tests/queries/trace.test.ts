@@ -3,6 +3,8 @@ import { expect, test } from 'vitest';
 import { trace, traceBetween, type TraceNode } from '../../src/queries/navigation/trace.js';
 import { checkPrograms, checkProgramsWith, type IndexedProgram } from '../support/check-programs.js';
 import { MAIN, type Unit } from '../support/program.js';
+import { withProject } from '../support/project.js';
+import { RUNS } from '../support/runs.js';
 
 /** A call between two places, at the first line that has it: `from > to at line`. */
 type Edge = string;
@@ -194,3 +196,57 @@ test('trace between two places finds every shortest way, or the nearest place th
       }
   });
 });
+
+test('whoever calls through an interface leads to every class behind it, also when they are too many to list for each', async () => {
+  const shapes = fc.record({
+    /** Classes that implement it, the methods of which call nothing. */
+    classes: fc.integer({ min: 1, max: 5 }),
+    /** Functions that call it on a value of the interface, and on one of the first class. */
+    open: fc.integer({ min: 0, max: 45 }),
+    sure: fc.integer({ min: 0, max: 3 }),
+    /** Interfaces below each other that declare it. */
+    bases: fc.integer({ min: 1, max: 3 }),
+  });
+  await fc.assert(
+    fc.asyncProperty(shapes, async ({ classes, open, sure, bases }) => {
+      const numbered = (amount: number, text: (at: number) => string): string =>
+        Array.from({ length: amount }, (_, at) => text(at)).join('\n');
+      const files = {
+        'src/sink.ts': `${numbered(
+          bases,
+          (at) => `export interface Sink${at}${at > 0 ? ` extends Sink${at - 1}` : ''} {\n  write(): void;\n}`,
+        )}\n${numbered(classes, (at) => `export class File${at} implements Sink${bases - 1} {\n  write(): void {}\n}`)}\n`,
+        'src/users.ts': `import type { File0, Sink${bases - 1} } from './sink.js';\n${numbered(
+          open,
+          (at) => `export function open${at}(sink: Sink${bases - 1}): void {\n  sink.write();\n}`,
+        )}\n${numbered(sure, (at) => `export function sure${at}(file: File0): void {\n  file.write();\n}`)}\n`,
+      };
+      await withProject(files, async (db) => {
+        for (let at = 0; at < classes; at++) {
+          const rows = flat(trace(db, `File${at}.write`)!.callers);
+          const callers = rows.filter(({ name }) => /^(?:open|sure)/.test(name));
+          expect(callers.map(({ name, relationship }) => `${name} ${relationship}`).sort()).toEqual(
+            [
+              ...Array.from({ length: open }, (_, one) => `open${one}()`),
+              ...Array.from({ length: at === 0 ? sure : 0 }, (_, one) => `sure${one}()`),
+            ]
+              .map((name) => `${name} ${name.startsWith('sure') || open > MANY ? 'call' : 'possible-call'}`)
+              .sort(),
+          );
+          const through = rows.filter((row) => !callers.includes(row));
+          expect(through.map(({ name, relationship }) => [name, relationship])).toEqual(
+            open > MANY ? [[`Sink${bases - 1}.write()`, 'possible-call']] : [],
+          );
+          for (const { name } of callers.slice(0, 3))
+            expect(traceBetween(db, name.replace('()', ''), `File${at}.write`)!.relation).toBe('leads');
+        }
+      });
+    }),
+    { numRuns: RUNS },
+  );
+});
+
+/** Calls of an interface that are listed for each class. With more, the interface is a step of its own. */
+const MANY = 20;
+
+const flat = (nodes: readonly TraceNode[]): TraceNode[] => nodes.flatMap((node) => [node, ...flat(node.next)]);

@@ -84,19 +84,19 @@ There are [13 commands](docs/COMMAND_REFERENCE.md). [What to ask when](docs/AGEN
 
 ## Fast enough to use on every edit
 
-| Project                                         |  Files |     Lines | Whole index | `context` | `refs` after an edit |
-| ----------------------------------------------- | -----: | --------: | ----------: | --------: | -------------------: |
-| [Express](https://github.com/expressjs/express) |    142 |    22,046 |      0.12 s |    0.06 s |               0.11 s |
-| [Vue](https://github.com/vuejs/core)            |    534 |   178,987 |      0.55 s |    0.08 s |               0.16 s |
-| [VS Code](https://github.com/microsoft/vscode)  | 16,343 | 5,953,179 |       6.2 s |    0.26 s |                0.4 s |
+| Project                                         |  Files |     Lines | Whole index |  `map` | `trace` | `refs` after an edit |
+| ----------------------------------------------- | -----: | --------: | ----------: | -----: | ------: | -------------------: |
+| [Express](https://github.com/expressjs/express) |    142 |    22,046 |      0.15 s | 0.06 s |  0.07 s |               0.15 s |
+| [Vue](https://github.com/vuejs/core)            |    534 |   178,987 |       0.6 s | 0.10 s |  0.11 s |               0.16 s |
+| [VS Code](https://github.com/microsoft/vscode)  | 16,343 | 5,953,179 |       7.8 s |  1.0 s |   1.0 s |                0.5 s |
 
-These are times for the whole command, on 16 threads of a Linux server. The commands that look at every function of a project take longer in VS Code: `health` 0.7 s, `dead` 2.0 s, `review` 2.2 s.
+These are times for the whole command, on 16 threads of a Linux server. A `trace` of the method that the most classes in VS Code have takes 3 seconds. The commands that look at every function of a project take longer there as well: `health` 1.0 s, `review` 1.6 s, `similar` 2.1 s, `dead` 6 s.
 
 ## Short enough to read
 
 An agent pays for every word it reads. So the answers name a folder once and the files below it, put the most important rows first, and stop before they get long. What they leave out, they count, and `--full` prints it. No answer is longer than about 2,500 tokens, in a project of any size, unless you ask for source or for more.
 
-Searching Vue for the word `track` gives 117 lines and 3,000 tokens. `scip-query refs Dep.track` gives the 7 lines that use that method, in 60 tokens.
+Searching Vue for the word `track` gives 117 lines and 3,000 tokens. `scip-query refs Dep.track` gives the 7 lines that use that method, each with its code and the function around it, in 130 tokens.
 
 ## Accurate enough to act on
 

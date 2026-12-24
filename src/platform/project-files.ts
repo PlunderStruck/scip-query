@@ -94,7 +94,20 @@ export function resolveProjectFile(
   return resolvedFile;
 }
 
+/** Times to read a file that somebody is writing at the same moment. */
+const READ_ATTEMPTS = 20;
+
 export function readProjectFile(projectRoot: string, candidatePath: string, opts: ProjectFileReadOptions = {}): Buffer {
+  for (let attempt = 1; ; attempt += 1)
+    try {
+      return readUnlessChanged(projectRoot, candidatePath, opts);
+    } catch (error) {
+      const changed = error instanceof UnsafeProjectPathError && error.reason === 'changed-during-read';
+      if (!changed || attempt === READ_ATTEMPTS) throw error;
+    }
+}
+
+function readUnlessChanged(projectRoot: string, candidatePath: string, opts: ProjectFileReadOptions): Buffer {
   const resolvedFile = resolveProjectFile(projectRoot, candidatePath, opts);
   const maxBytes = opts.maxBytes ?? DEFAULT_PROJECT_SOURCE_LIMIT_BYTES;
 

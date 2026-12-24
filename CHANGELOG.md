@@ -13,8 +13,8 @@ This version replaces most of the tool. It has 13 commands instead of 81, one fo
 
 ### Indexing
 
-- TypeScript and JavaScript are indexed by an engine of our own, written in [Blood](https://blood-lang.org), instead of `scip-typescript`. A full index of a project with 17,000 files took 11 minutes and takes 4 seconds.
-- After an edit, only the files that can notice it are indexed again. That usually takes a tenth of a second.
+- TypeScript and JavaScript are indexed by an engine of our own, written in [Blood](https://blood-lang.org), instead of `scip-typescript`. A full index of a project with 17,000 files took 11 minutes and takes less than 5 seconds.
+- After an edit, only the files that can notice it are indexed again. That usually takes a few tenths of a second, also in large projects.
 - Nothing has to run in the background anymore. Each command first compares the files with the index and brings it up to date.
 - The engine comes ready to run for Linux (glibc and musl), macOS and Windows, on x64 and ARM. Installing compiles nothing, and the package has far fewer dependencies.
 - Imports are resolved by the rules of the installed compiler version, with `exports`, `imports`, `typesVersions`, `moduleSuffixes`, self references and assets. An import of a package of the same repository leads to its source, built or not, installed or not.
@@ -22,6 +22,7 @@ This version replaces most of the tool. It has 13 commands instead of 81, one fo
 - Constructor functions, methods on a prototype, and members that an object or function gets by assignment are declarations with uses of their own.
 - In JavaScript, types written in JSDoc comments count as they do for the compiler: `@type`, `@param`, `@returns`, `@this`, `@template`, `@typedef`, `@callback`, `@overload`, `@extends`, `@import` and casts.
 - Broken, cut off and extremely nested files no longer stop the indexing.
+- A file that somebody writes while it is being indexed or read is taken as it is afterwards, also when it changed and changed back.
 - A process that is killed at any moment leaves the old index whole. Several processes can index and ask at once. On Windows, a new index now takes its place while others still read the old one.
 
 ### Answers
@@ -59,7 +60,7 @@ This version replaces most of the tool. It has 13 commands instead of 81, one fo
 
 ### Speed
 
-SPEED
+Times of whole commands in a project with 17,000 files, before and after: a full index 11 minutes and 4.6 s, `dead` 45 s and 3.5 s, `health` 44 s and 1.1 s, `similar` 113 s and 1.5 s, `architecture` 27 s and 0.6 s, and `affected`, now `trace`, 93 s and 0.5 s. `context`, which could hang, is `map` and `trace` now. `map` takes 0.9 s.
 
 ### What you may have to change
 

@@ -2,9 +2,9 @@
 import type { SymbolMatch } from '../domain/types.js';
 import type { ScipDatabase } from '../storage/db.js';
 import { createPerDbCache } from '../storage/per-db-cache.js';
+import { occurrencesNear } from '../storage/scip-occurrences.js';
 import { declarationRanges, INSIDE_SIGNATURE } from './declaration-owner.js';
 import { isAccessor, nameInFile, UNNAMED_MEMBER } from './symbol-parser.js';
-import { documentUses } from './symbol-references.js';
 
 interface Position {
   line: number;
@@ -175,21 +175,33 @@ function keyedCalls(db: ScipDatabase, documentId: number, file: string, whole: P
 
 /** `app.use('/api', router)` names something that runs, and `translate('greeting', name)` a mere value. */
 function thoseNamingCode(db: ScipDatabase, documentId: number, calls: readonly KeyedCall[]): KeyedCall[] {
-  const named = documentUses(db, documentId).filter(({ form, symbol }) => form === 'reference' && !isAccessor(symbol));
+  const named = occurrencesNear(db, documentId, calls)
+    .filter(({ form = 'reference', definition }) => form === 'reference' && !definition)
+    .map(({ symbol, startLine: line, startChar: character }) => ({ symbol, line, character }));
   const inside = calls.map((call) => named.filter((use) => holds(call, use)).map(({ symbol }) => symbol));
-  const code = new Set(
-    db
-      .all<{ symbol: string }>(
-        `SELECT g.symbol FROM json_each(?) one JOIN global_symbols g ON g.symbol = one.value
-          WHERE g.documentation LIKE ? OR EXISTS (
-            SELECT 1 FROM defn_enclosing_ranges r WHERE r.symbol_id = g.id AND (r.runs = 2 OR EXISTS (
-              SELECT 1 FROM functions f WHERE f.document_id = r.document_id AND f.symbol_id = g.id)))`,
-        JSON.stringify([...new Set(inside.flat())]),
-        '```ts\nclass %',
-      )
-      .map(({ symbol }) => symbol),
-  );
-  return calls.filter((_, index) => inside[index]!.some((symbol) => symbol.endsWith('().') || code.has(symbol)));
+  const isCode = codeAmong(db, new Set(inside.flat()));
+  return calls.filter((_, index) => inside[index]!.some(isCode));
+}
+
+const CODE = createPerDbCache<number, boolean>();
+
+/** Whether naming a symbol names something that can run: a function, a class, or a value that calls something to be made. */
+function codeAmong(db: ScipDatabase, symbols: ReadonlySet<number>): (symbolId: number) => boolean {
+  const unknown = [...symbols].filter((id) => !CODE.has(db, id));
+  const rows =
+    unknown.length === 0
+      ? []
+      : db.all<{ id: number; symbol: string; runs: 0 | 1 }>(
+          `SELECT g.id, g.symbol, (g.documentation LIKE ? OR EXISTS (
+              SELECT 1 FROM defn_enclosing_ranges r WHERE r.symbol_id = g.id AND (r.runs = 2 OR EXISTS (
+                SELECT 1 FROM functions f WHERE f.document_id = r.document_id AND f.symbol_id = g.id)))) AS runs
+             FROM json_each(?) one JOIN global_symbols g ON g.id = one.value`,
+          '```ts\nclass %',
+          JSON.stringify(unknown),
+        );
+  for (const { id, symbol, runs } of rows)
+    CODE.get(db, id, () => !isAccessor(symbol) && (symbol.endsWith('().') || runs === 1));
+  return (id) => CODE.has(db, id) && CODE.get(db, id, () => false);
 }
 
 /** `router.post('/pay')` */
