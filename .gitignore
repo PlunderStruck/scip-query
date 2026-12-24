@@ -14,10 +14,7 @@ target/
 crates/*/target/
 # Blood build cache of the indexing engine
 engine/.blood/
-# npm run build:scip-windows output — release assets uploaded to GitHub
-# Releases before publish, never committed or bundled into the npm package.
+# Engine binaries and the toolchain that builds them: npm run build:engine
 vendor/
-packages/scip-windows/*.exe
-packages/scip-windows/LICENSE.scip
 /.scipquery/releases/
 /HEY.md

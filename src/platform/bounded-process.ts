@@ -123,12 +123,7 @@ export function runBoundedProcess(opts: BoundedProcessOptions): Promise<BoundedP
 
   return new Promise((resolve, reject) => {
     const startedAt = performance.now();
-    // Watch reindex workers already lead a process group. Nested indexers must
-    // stay in that group so cancel/stop can reap scip-typescript without
-    // leaving PPID-1 children. CLI runs still detach so -pid cannot hit us.
-    const inheritOwnedProcessGroup =
-      hostPlatform() !== 'win32' && process.env['SCIP_REINDEX_PROCESS_GROUP_LEADER'] === '1';
-    const ownsProcessGroup = hostPlatform() !== 'win32' && !inheritOwnedProcessGroup;
+    const ownsProcessGroup = hostPlatform() !== 'win32';
     let child: ChildProcessWithoutNullStreams;
     try {
       // scip-query: process-lifetime-reviewed -- this central runner owns the

@@ -1,7 +1,7 @@
 {
   "name": "scip-query",
   "version": "0.26.0",
-  "description": "Evidence and verification for AI coding agents: map code, reuse concepts, finish migrations, and gate diffs.",
+  "description": "Compiler-accurate code intelligence for TypeScript and JavaScript, fast enough for an AI agent to use on every edit.",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -12,17 +12,13 @@
     "CHANGELOG.md",
     "dist/**/*.js",
     "dist/**/*.d.ts",
-    "docs/assets/**/*",
     "docs/schemas/**/*",
     "docs/*.md",
-    "scripts/build-scip-windows.mjs",
-    "scripts/evidence-product-contract.mjs",
-    "scripts/scip-windows-provenance.mjs",
-    "scripts/verify-scip-windows.mjs",
+    "scripts/record-review-coverage.mjs",
     "skills/**/*.md",
     "skills/**/agents/*.yaml",
     "skills/**/scripts/*.mjs",
-    "scripts/record-review-coverage.mjs"
+    "vendor/engine/*"
   ],
   "sideEffects": false,
   "exports": {
@@ -42,21 +38,9 @@
       "import": "./dist/queries/architecture.js",
       "types": "./dist/queries/architecture.d.ts"
     },
-    "./queries/bottlenecks": {
-      "import": "./dist/queries/bottlenecks.js",
-      "types": "./dist/queries/bottlenecks.d.ts"
-    },
-    "./queries/by-kind": {
-      "import": "./dist/queries/by-kind.js",
-      "types": "./dist/queries/by-kind.d.ts"
-    },
     "./queries/call-graph": {
       "import": "./dist/queries/call-graph.js",
       "types": "./dist/queries/call-graph.d.ts"
-    },
-    "./queries/change-surface": {
-      "import": "./dist/queries/change-surface.js",
-      "types": "./dist/queries/change-surface.d.ts"
     },
     "./queries/cleanup-plan": {
       "import": "./dist/queries/cleanup-plan.js",
@@ -70,37 +54,13 @@
       "import": "./dist/queries/code.js",
       "types": "./dist/queries/code.d.ts"
     },
-    "./queries/complexity": {
-      "import": "./dist/queries/complexity.js",
-      "types": "./dist/queries/complexity.d.ts"
-    },
-    "./queries/coupling": {
-      "import": "./dist/queries/coupling.js",
-      "types": "./dist/queries/coupling.d.ts"
-    },
     "./queries/cycles": {
       "import": "./dist/queries/cycles.js",
       "types": "./dist/queries/cycles.d.ts"
     },
-    "./queries/dependence-slice": {
-      "import": "./dist/queries/dependence-slice.js",
-      "types": "./dist/queries/dependence-slice.d.ts"
-    },
-    "./queries/dependency-depth": {
-      "import": "./dist/queries/dependency-depth.js",
-      "types": "./dist/queries/dependency-depth.d.ts"
-    },
     "./queries/dead": {
       "import": "./dist/queries/dead.js",
       "types": "./dist/queries/dead.d.ts"
-    },
-    "./queries/decorative-checkers": {
-      "import": "./dist/queries/decorative-checkers.js",
-      "types": "./dist/queries/decorative-checkers.d.ts"
-    },
-    "./queries/entry-map": {
-      "import": "./dist/queries/entry-map.js",
-      "types": "./dist/queries/entry-map.d.ts"
     },
     "./queries/deps": {
       "import": "./dist/queries/deps.js",
@@ -110,89 +70,21 @@
       "import": "./dist/queries/diff-impact.js",
       "types": "./dist/queries/diff-impact.d.ts"
     },
-    "./queries/doc-drift": {
-      "import": "./dist/queries/doc-drift.js",
-      "types": "./dist/queries/doc-drift.d.ts"
-    },
-    "./queries/duplicate-bodies": {
-      "import": "./dist/queries/duplicate-bodies.js",
-      "types": "./dist/queries/duplicate-bodies.d.ts"
-    },
-    "./queries/drift": {
-      "import": "./dist/queries/drift.js",
-      "types": "./dist/queries/drift.d.ts"
-    },
-    "./queries/evidence": {
-      "import": "./dist/queries/evidence.js",
-      "types": "./dist/queries/evidence.d.ts"
-    },
-    "./queries/fan": {
-      "import": "./dist/queries/fan.js",
-      "types": "./dist/queries/fan.d.ts"
-    },
-    "./queries/files": {
-      "import": "./dist/queries/files.js",
-      "types": "./dist/queries/files.d.ts"
-    },
     "./queries/health": {
       "import": "./dist/queries/health.js",
       "types": "./dist/queries/health.d.ts"
-    },
-    "./queries/hierarchy": {
-      "import": "./dist/queries/hierarchy.js",
-      "types": "./dist/queries/hierarchy.d.ts"
-    },
-    "./queries/hotspots": {
-      "import": "./dist/queries/hotspots.js",
-      "types": "./dist/queries/hotspots.d.ts"
-    },
-    "./queries/imports": {
-      "import": "./dist/queries/imports.js",
-      "types": "./dist/queries/imports.d.ts"
-    },
-    "./queries/incomplete-migration": {
-      "import": "./dist/queries/incomplete-migration.js",
-      "types": "./dist/queries/incomplete-migration.d.ts"
     },
     "./queries/index": {
       "import": "./dist/queries/index.js",
       "types": "./dist/queries/index.d.ts"
     },
-    "./queries/locality-candidates": {
-      "import": "./dist/queries/locality-candidates.js",
-      "types": "./dist/queries/locality-candidates.d.ts"
-    },
-    "./queries/members": {
-      "import": "./dist/queries/members.js",
-      "types": "./dist/queries/members.d.ts"
-    },
-    "./queries/methods": {
-      "import": "./dist/queries/methods.js",
-      "types": "./dist/queries/methods.d.ts"
-    },
-    "./queries/not-implemented": {
-      "import": "./dist/queries/not-implemented.js",
-      "types": "./dist/queries/not-implemented.d.ts"
-    },
     "./queries/outline": {
       "import": "./dist/queries/outline.js",
       "types": "./dist/queries/outline.d.ts"
     },
-    "./queries/passthrough-candidates": {
-      "import": "./dist/queries/passthrough-candidates.js",
-      "types": "./dist/queries/passthrough-candidates.d.ts"
-    },
     "./queries/context": {
       "import": "./dist/queries/context.js",
       "types": "./dist/queries/context.d.ts"
-    },
-    "./queries/recent-duplicates": {
-      "import": "./dist/queries/recent-duplicates.js",
-      "types": "./dist/queries/recent-duplicates.d.ts"
-    },
-    "./queries/redundant-reexports": {
-      "import": "./dist/queries/redundant-reexports.js",
-      "types": "./dist/queries/redundant-reexports.d.ts"
     },
     "./queries/refs": {
       "import": "./dist/queries/refs.js",
@@ -202,81 +94,9 @@
       "import": "./dist/queries/similar.js",
       "types": "./dist/queries/similar.d.ts"
     },
-    "./queries/similar-files": {
-      "import": "./dist/queries/similar-files.js",
-      "types": "./dist/queries/similar-files.d.ts"
-    },
-    "./queries/react-component-duplicates": {
-      "import": "./dist/queries/react-component-duplicates.js",
-      "types": "./dist/queries/react-component-duplicates.d.ts"
-    },
-    "./queries/react-hook-candidates": {
-      "import": "./dist/queries/react-hook-candidates.js",
-      "types": "./dist/queries/react-hook-candidates.d.ts"
-    },
-    "./queries/react-large-component-pressure": {
-      "import": "./dist/queries/react-large-component-pressure.js",
-      "types": "./dist/queries/react-large-component-pressure.d.ts"
-    },
-    "./queries/vue-component-duplicates": {
-      "import": "./dist/queries/vue-component-duplicates.js",
-      "types": "./dist/queries/vue-component-duplicates.d.ts"
-    },
-    "./queries/vue-composable-candidates": {
-      "import": "./dist/queries/vue-composable-candidates.js",
-      "types": "./dist/queries/vue-composable-candidates.d.ts"
-    },
-    "./queries/vue-large-view-pressure": {
-      "import": "./dist/queries/vue-large-view-pressure.js",
-      "types": "./dist/queries/vue-large-view-pressure.d.ts"
-    },
-    "./queries/similar-signatures": {
-      "import": "./dist/queries/similar-signatures.js",
-      "types": "./dist/queries/similar-signatures.d.ts"
-    },
-    "./queries/slice-cohesion": {
-      "import": "./dist/queries/slice-cohesion.js",
-      "types": "./dist/queries/slice-cohesion.d.ts"
-    },
-    "./queries/source-inspection": {
-      "import": "./dist/queries/source-inspection.js",
-      "types": "./dist/queries/source-inspection.d.ts"
-    },
-    "./queries/source-search": {
-      "import": "./dist/queries/source-search.js",
-      "types": "./dist/queries/source-search.d.ts"
-    },
-    "./queries/stats": {
-      "import": "./dist/queries/stats.js",
-      "types": "./dist/queries/stats.d.ts"
-    },
-    "./queries/surface": {
-      "import": "./dist/queries/surface.js",
-      "types": "./dist/queries/surface.d.ts"
-    },
-    "./queries/symbols": {
-      "import": "./dist/queries/symbols.js",
-      "types": "./dist/queries/symbols.d.ts"
-    },
     "./queries/system": {
       "import": "./dist/queries/system.js",
       "types": "./dist/queries/system.d.ts"
-    },
-    "./queries/test-quality": {
-      "import": "./dist/queries/test-quality.js",
-      "types": "./dist/queries/test-quality.d.ts"
-    },
-    "./queries/twin-drift": {
-      "import": "./dist/queries/twin-drift.js",
-      "types": "./dist/queries/twin-drift.d.ts"
-    },
-    "./queries/unused-params": {
-      "import": "./dist/queries/unused-params.js",
-      "types": "./dist/queries/unused-params.d.ts"
-    },
-    "./queries/unused-imports": {
-      "import": "./dist/queries/unused-imports.js",
-      "types": "./dist/queries/unused-imports.d.ts"
     },
     "./reindex": {
       "import": "./dist/reindex.js",
@@ -297,41 +117,22 @@
     "format": "prettier --write \"{src,tests,scripts}/**/*.{ts,tsx,js,mjs,json}\" \"skills/**/scripts/*.{js,mjs}\" \"*.{ts,js,json}\"",
     "format:check": "prettier --check \"{src,tests,scripts}/**/*.{ts,tsx,js,mjs,json}\" \"skills/**/scripts/*.{js,mjs}\" \"*.{ts,js,json}\"",
     "test": "vitest run --maxWorkers=2",
-    "soak:cache-lifecycle": "npm run build && vite-node scripts/cache-lifecycle-soak.ts",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit && tsc -p tests/fixtures/invocation-coverage-contract/tsconfig.json && tsc -p tests/fixtures/protocol-state-contract/tsconfig.json && npm run test:properties:types",
+    "typecheck": "node node_modules/typescript/bin/tsc --noEmit && node node_modules/typescript/bin/tsc -p tests/tsconfig.json",
     "audit:prod": "node scripts/audit-production-dependencies.mjs",
     "api:report": "node scripts/api-surface-contract.mjs report",
-    "api:check": "npm run build && node scripts/api-surface-contract.mjs check && tsc -p tests/fixtures/public-api-consumer/tsconfig.json",
+    "api:check": "npm run build && node scripts/api-surface-contract.mjs check && node node_modules/typescript/bin/tsc -p tests/fixtures/public-api-consumer/tsconfig.json",
     "api:update": "npm run build && node scripts/api-surface-contract.mjs update",
-    "lint": "npm run format:check && eslint src tests tsup.config.ts scripts/api-surface-contract.mjs scripts/audit-production-dependencies.mjs scripts/benchmark-cold-reindex.ts scripts/benchmark-graph-literal.ts scripts/benchmark-query-service.ts scripts/benchmark-reindex-accounting.ts scripts/benchmark-source-search.ts scripts/build-scip-windows.mjs scripts/cache-lifecycle-soak.ts scripts/record-review-coverage.mjs scripts/change-benchmark-core.mjs scripts/codex-change-trial.mjs benchmarks/change/checks.mjs benchmarks/change/reference-patches.mjs scripts/codex-exploration-sandbox.mjs scripts/codex-exploration-trial-core.mjs scripts/codex-exploration-trial.mjs scripts/compare-exploration-trials.mjs scripts/exploration-benchmark-core.mjs scripts/exploration-benchmark.mjs scripts/npm-release-state.ts scripts/npm-release.ts scripts/publish-scip-windows.ts scripts/release-npm-guard.ts scripts/release-npm.ts scripts/scip-windows-package-identity.ts scripts/scip-windows-provenance.mjs scripts/scip-windows-release.ts scripts/score-detector-labels.ts scripts/verify-identity-collision-cli.mjs scripts/verify-scip-windows.mjs scripts/verify-scip-windows-registry.ts skills/scip-explore/scripts/capture-evidence.mjs scripts/test-properties.mjs && npm run api:check && node scripts/check-skill-links.mjs",
-    "build:scip-windows": "node scripts/build-scip-windows.mjs",
-    "verify:scip-windows": "node scripts/verify-scip-windows.mjs",
-    "verify:identity-collision-cli": "node scripts/verify-identity-collision-cli.mjs",
-    "verify:scip-windows-registry": "vite-node scripts/verify-scip-windows-registry.ts",
-    "bench:evidence-products": "node scripts/evidence-product-contract.mjs",
+    "lint": "npm run format:check && eslint src tests scripts skills tsup.config.ts vitest.config.ts eslint.config.js && node scripts/check-skill-links.mjs",
+    "docs:commands": "vite-node scripts/render-command-reference.ts --write",
+    "prepublishOnly": "node scripts/release.mjs",
+    "postinstall": "node dist/postinstall.js || true",
+    "release:npm": "node scripts/release.mjs",
+    "build:engine": "node scripts/build-engine.mjs",
     "bench:exploration": "node scripts/exploration-benchmark.mjs",
     "bench:exploration:codex": "node scripts/codex-exploration-trial.mjs",
     "bench:exploration:compare": "node scripts/compare-exploration-trials.mjs",
-    "bench:cold-reindex": "vite-node scripts/benchmark-cold-reindex.ts",
-    "bench:edit-latency": "vite-node scripts/benchmark-edit-latency.ts",
-    "bench:graph-literal": "vite-node scripts/benchmark-graph-literal.ts",
-    "bench:query-service": "npm run build && vite-node scripts/benchmark-query-service.ts",
-    "bench:reindex-accounting": "vite-node scripts/benchmark-reindex-accounting.ts",
-    "bench:source-search": "vite-node scripts/benchmark-source-search.ts",
-    "bench:native-symbol-leaf": "node scripts/bench-native-symbol-leaf.mjs",
-    "bench:agent-output": "npm run build -- --silent && vite-node scripts/benchmark-agent-output.ts",
-    "calibrate": "node scripts/accuracy-calibration.mjs",
-    "docs:commands": "vite-node scripts/render-command-reference.ts --write",
-    "prepublishOnly": "vite-node scripts/release-npm-guard.ts",
-    "postinstall": "node dist/postinstall.js || true",
-    "publish:scip-windows": "vite-node scripts/publish-scip-windows.ts",
-    "release:npm": "vite-node scripts/release-npm.ts",
-    "release:npm:dry-run": "vite-node scripts/release-npm.ts --dry-run",
-    "bench:change": "node scripts/codex-change-trial.mjs",
-    "test:properties": "node scripts/test-properties.mjs",
-    "test:properties:thorough": "node scripts/test-properties.mjs --thorough",
-    "test:properties:types": "tsc -p tests/properties/tsconfig.json"
+    "bench:change": "node scripts/codex-change-trial.mjs"
   },
   "keywords": [
     "scip",
@@ -357,33 +158,12 @@
   "dependencies": {
     "@bufbuild/protobuf": "^2.11.0",
     "@c4312/scip": "^0.1.0",
-    "@ts-morph/common": "^0.29.0",
-    "@vue/compiler-dom": "^3.5.40",
-    "@vue/compiler-sfc": "^3.5.40",
     "better-sqlite3": "^13.0.2",
-    "chokidar": "^4.0.3",
     "commander": "^13.1.0",
-    "ignore": "^7.0.3",
-    "ts-morph": "^28.0.0"
+    "typescript": "^5.9.3"
   },
-  "//optionalDependencies": "Native parsers and bundled SCIP indexers go in optionalDependencies so a failed install (missing build tools, restricted registry, incompatible platform) downgrades scip-query gracefully — the affected language falls back to regex parsing or asks the user to install its indexer manually — instead of blocking npm install.",
   "optionalDependencies": {
-    "@sourcegraph/scip-typescript": "0.4.0",
-    "scip-python-plus": "0.7.5",
-    "scip-query-scip-windows": "0.13.1",
-    "tree-sitter": "0.21.1",
-    "tree-sitter-c": "0.23.2",
-    "tree-sitter-c-sharp": "0.23.1",
-    "tree-sitter-cpp": "0.23.4",
-    "tree-sitter-java": "0.23.5",
-    "tree-sitter-javascript": "0.23.1",
-    "tree-sitter-kotlin": "0.3.8",
-    "tree-sitter-php": "0.23.12",
-    "tree-sitter-python": "0.23.4",
-    "tree-sitter-ruby": "0.23.1",
-    "tree-sitter-rust": "0.23.1",
-    "tree-sitter-scala": "0.24.0",
-    "tree-sitter-typescript": "0.23.2"
+    "scip-python-plus": "0.7.5"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -394,26 +174,12 @@
     "globals": "^17.5.0",
     "prettier": "^3.8.4",
     "tsup": "^8.3.0",
-    "typescript": "^5.7.0",
     "typescript-eslint": "^8.58.1",
     "vitest": "^3.2.7"
   },
   "allowScripts": {
     "better-sqlite3": false,
     "esbuild@0.27.7": true,
-    "fsevents@2.3.3": true,
-    "tree-sitter@0.21.1": true,
-    "tree-sitter-c@0.23.2": true,
-    "tree-sitter-c-sharp@0.23.1": true,
-    "tree-sitter-cpp@0.23.4": true,
-    "tree-sitter-java@0.23.5": true,
-    "tree-sitter-javascript@0.23.1": true,
-    "tree-sitter-kotlin@0.3.8": true,
-    "tree-sitter-php@0.23.12": true,
-    "tree-sitter-python@0.23.4": true,
-    "tree-sitter-ruby@0.23.1": true,
-    "tree-sitter-rust@0.23.1": true,
-    "tree-sitter-scala@0.24.0": true,
-    "tree-sitter-typescript@0.23.2": true
+    "fsevents@2.3.3": true
   }
 }

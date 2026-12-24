@@ -56,9 +56,23 @@ export function runEngineOnFiles(
 export const pathPerLine = (paths: Iterable<string>): string =>
   [...paths].filter((path) => !path.includes('\n')).join('\n');
 
+const PLATFORMS = ['linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64', 'win32-x64'];
+
 function engineFile(): string {
-  return process.env['SCIP_QUERY_ENGINE'] ?? join(engineFolder(), `scip-engine-${process.platform}-${process.arch}`);
+  const chosen = process.env['SCIP_QUERY_ENGINE'];
+  if (chosen) return chosen;
+  // Windows runs programs for x64 on ARM too.
+  const platform = process.platform === 'win32' ? 'win32-x64' : `${process.platform}-${process.arch}`;
+  if (!PLATFORMS.includes(platform))
+    throw new Error(`scip-query cannot index on ${platform}. It runs on ${PLATFORMS.join(', ')}.`);
+  const variant = process.platform === 'win32' ? '.exe' : usesGlibc() ? '' : '-musl';
+  return join(engineFolder(), `scip-engine-${platform}${variant}`);
 }
+
+/** The build for glibc is faster. The other one needs nothing from the system, so it runs on every Linux. */
+const usesGlibc = (): boolean =>
+  process.platform !== 'linux' ||
+  existsSync(process.arch === 'arm64' ? '/lib/ld-linux-aarch64.so.1' : '/lib64/ld-linux-x86-64.so.2');
 
 let folder: string | undefined;
 
