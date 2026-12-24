@@ -1,4 +1,0 @@
-interface:
-  display_name: "SCIP Explore"
-  short_description: "Trace live code behavior and consumers."
-  default_prompt: "Use $scip-explore to establish the live implementation and the facts needed for this task."

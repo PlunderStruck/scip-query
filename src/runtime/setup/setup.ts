@@ -4,14 +4,8 @@ import { homedir, platform } from 'node:os';
 import { packageFolder } from '../../platform/package.js';
 
 const IS_WINDOWS = platform() === 'win32';
-export const BUILTIN_SKILLS = [
-  'scip-query',
-  'scip-explore',
-  'scip-plan',
-  'scip-architecture-review',
-  'scip-integrity-audit',
-  'scip-setup',
-] as const;
+export const BUILTIN_SKILLS = ['scip-query'] as const;
+
 // ── Skills Installation ────────────────────────────────────
 
 interface InstallSkillsResult {
@@ -208,6 +202,6 @@ function toolNameForTarget(targetDir: string): string {
  */
 export function postinstall(): void {
   console.log(
-    "scip-query installed (Node.js 24 LTS recommended; minimum Node.js 22) -- run 'scip-query setup' in a repo to install skills and build the index.",
+    "scip-query installed (Node.js 24 LTS recommended; minimum Node.js 22) -- run 'scip-query setup' in a repo to tell your agents about it and build the index.",
   );
 }

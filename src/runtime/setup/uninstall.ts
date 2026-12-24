@@ -53,7 +53,7 @@ function appendProjectUninstallReport(lines: string[], report: ProjectUninstallR
 
 interface UninstallOptions {
   projectRoot: string;
-  /** The skills in the home folder. */
+  /** The skill in the home folder. */
   global?: boolean;
   /** What setup wrote into the project. */
   project?: boolean;
@@ -66,7 +66,7 @@ export function runUninstall({ projectRoot, dryRun = false, homeDir, ...named }:
   const both = !named.global && !named.project;
   if (!dryRun && (both || (named.global && named.project)))
     throw new Error(
-      'Say what to remove: --global for the skills, or --project for what setup wrote into this project. ' +
+      'Say what to remove: --global for the skill, or --project for what setup wrote into this project. ' +
         'uninstall --dry-run shows both and removes nothing.',
     );
   return {

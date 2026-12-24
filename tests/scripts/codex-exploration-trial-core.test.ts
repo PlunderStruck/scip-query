@@ -135,12 +135,12 @@ describe('Codex exploration trial core', () => {
         '/bin/zsh -lc "ruby -e \'STDOUT.write(File.read("/repo/skills/scip-query/SKILL.md"))\'"',
       ),
     ).toEqual({ surface: 'other', kind: 'other' });
-    expect(classifyExplorationCommand("sed -n '1,120p' skills/scip-explore/references/external-evidence.md")).toEqual({
+    expect(classifyExplorationCommand("sed -n '1,120p' skills/scip-query/references/external-evidence.md")).toEqual({
       surface: 'other',
       kind: 'other',
     });
     expect(
-      classifyExplorationCommand("sed -n '1,120p' skills/scip-explore/references/external-evidence.md src/index.ts"),
+      classifyExplorationCommand("sed -n '1,120p' skills/scip-query/references/external-evidence.md src/index.ts"),
     ).toEqual({ surface: 'native-read', kind: 'query' });
     expect(classifyExplorationCommand('rg -n handler src')).toEqual({ surface: 'native-search', kind: 'query' });
     expect(classifyExplorationCommand('ps -ax -o pid=,command=')).toEqual({

@@ -58,7 +58,7 @@ export function setupChoices(readiness: ProjectReadiness, hasGuidance: boolean):
       label: `${hasGuidance ? 'Update' : 'Create'} agent guidance in AGENTS.md and CLAUDE.md`,
       selected: hasGuidance,
     },
-    { id: 'skills', scope: 'user', label: 'Install agent skills', selected: true },
+    { id: 'skills', scope: 'user', label: 'Install the skill for agents', selected: true },
     ...(missing.length
       ? [
           {
@@ -139,10 +139,10 @@ class Setup {
   }
 
   skills(): void {
-    if (this.options.skills === false) return this.skip('skills', 'Agent skills', 'Not wanted.');
+    if (this.options.skills === false) return this.skip('skills', 'Agent skill', 'Not wanted.');
     const { installed, alreadyLinked, pruned, skipped } = installSkills({ quiet: true });
     this.changes.user.push(...installed);
-    this.step('skills', 'Agent skills', {
+    this.step('skills', 'Agent skill', {
       status: skipped.length ? 'warn' : 'ok',
       message: `${installed.length} installed, ${alreadyLinked.length} already there.`,
       details: [...pruned.map((entry) => `Removed ${entry}`), ...skipped.map((entry) => `Skipped ${entry}`)],

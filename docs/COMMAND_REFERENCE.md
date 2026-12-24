@@ -292,13 +292,13 @@ scip-query architecture
 
 ### `setup`
 
-Everything at once: skills for agents, project instructions, an index, and what is still missing.
+Everything at once: a skill for agents, project instructions, an index, and what is still missing.
 
 | Option              | What it does                                                          |
 | ------------------- | --------------------------------------------------------------------- |
 | `--guided`          | Ask what to do, which it also does in a terminal without --yes        |
 | `--yes`             | Do what is recommended without asking                                 |
-| `--no-skills`       | Leave the skills out, which belong to the user and not to the project |
+| `--no-skills`       | Leave the skill out, which belongs to the user and not to the project |
 | `--install-missing` | Also install missing indexers, at reviewed versions                   |
 
 ```bash
@@ -363,15 +363,15 @@ Write how to use scip-query into AGENTS.md and CLAUDE.md.
 
 ### `install-skills`
 
-Install the skills for Claude Code, Codex and other agents.
+Install the skill for Claude Code, Codex and other agents.
 
 ### `uninstall`
 
-Remove the skills, or what setup wrote into this project.
+Remove the skill, or what setup wrote into this project.
 
 | Option      | What it does                                      |
 | ----------- | ------------------------------------------------- |
-| `--global`  | Remove the skills                                 |
+| `--global`  | Remove the skill                                  |
 | `--project` | Remove what it wrote into AGENTS.md and CLAUDE.md |
 | `--dry-run` | Only say what would be removed                    |
 | `--verbose` | Also list the skills of others that stay          |

@@ -1,4 +1,0 @@
-interface:
-  display_name: "SCIP Integrity Audit"
-  short_description: "Check whether features fulfill their promises."
-  default_prompt: "Use $scip-integrity-audit to trace promised behavior through live consumers and test for partial implementations or misleading results."

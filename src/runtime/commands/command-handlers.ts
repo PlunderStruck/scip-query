@@ -184,14 +184,14 @@ function renderReadiness({ languages, indexers, checkers, gitAvailable }: Projec
 export function handleInstallSkills(): void {
   const { installed, alreadyLinked, pruned, skipped } = installSkills();
   if (installed.length + alreadyLinked.length + skipped.length === 0)
-    throw new Error('Found no agent to install skills for: the home folder has no .claude, .codex or .agents.');
+    throw new Error('Found no agent to install the skill for: the home folder has no .claude, .codex or .agents.');
   const counts = [
     `${installed.length} installed`,
     `${alreadyLinked.length} there already`,
     ...(pruned.length > 0 ? [`${pruned.length} old removed`] : []),
     ...(skipped.length > 0 ? [`${skipped.length} left alone`] : []),
   ];
-  console.log(`\n${counts.join(', ')}. Agents see new skills when they start.`);
+  console.log(`\n${counts.join(', ')}. Agents see a new skill when they start.`);
 }
 
 export function handleInit(): void {

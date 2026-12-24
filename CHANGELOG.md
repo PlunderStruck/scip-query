@@ -75,7 +75,7 @@ Times of whole commands in a project with 17,000 files, before and after: `dead`
 
 **Configuration.** `watch`, `semantic`, `locality`, `coverageContracts` and `docs` do nothing anymore. `config-validate` names them. `SCIP_QUERY_PROFILE` and `SCIP_QUERY_SESSION` are gone. The baseline file and the couplings of `architecture` are gone: `declaredCouplings` belongs to `co-change`.
 
-**Agents.** `setup-agent` writes a new, shorter block into `AGENTS.md`. Run it once after the update. The hook that checks the architecture when an agent stops is only installed where the project keeps its rules already, and stays silent when the index is not up to date.
+**Agents.** There is one skill, `scip-query`. It holds what was worth keeping of the others, which mostly described how to think and not how to use the tool. Run `install-skills` once: it also removes the links to the old ones. `setup-agent` writes a new, shorter block into `AGENTS.md`. Run it once after the update. The hook that checks the architecture when an agent stops is only installed where the project keeps its rules already, and stays silent when the index is not up to date.
 
 **The TypeScript API.** It has one function for each command. `ProjectIndex`, `symbols`, `graphEvidence`, `testQuality`, `stats`, `dependenceSlice`, `createGitignoreFilter`, `checkArchitectureBaseline`, `ScipDatabase.db` and the types for receipts, claims, bindings and sessions are gone. [TypeScript API](docs/API.md) shows how to use the rest.
 

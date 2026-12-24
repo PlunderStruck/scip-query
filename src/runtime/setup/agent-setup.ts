@@ -71,7 +71,7 @@ export function removeAgentSetup(projectRoot: string, opts: { dryRun?: boolean }
   return result;
 }
 
-/** What an agent has to know without being asked. The skills and `--help` hold the rest. */
+/** What an agent has to know without being asked. The skill and `--help` hold the rest. */
 const AGENT_INSTRUCTIONS = `## scip-query
 
 \`scip-query\` knows how the TypeScript and JavaScript here fits together: it resolves names and types as the compiler does. Every command brings the index up to date first, so just ask. Use your usual tools to read files and to search for text.

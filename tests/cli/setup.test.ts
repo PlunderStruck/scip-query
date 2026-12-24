@@ -257,7 +257,7 @@ test('install-skills and uninstall touch no skill of anybody else', async () => 
               mkdirSync(join(skills, name));
               writeFileSync(join(skills, name, 'SKILL.md'), 'mine');
             } else if (occupant === 'ours') {
-              if (BUILTIN_SKILLS.some((skill) => skill === name)) symlinkSync(join(SKILLS, name), join(skills, name));
+              symlinkSync(join(SKILLS, name), join(skills, name));
             } else if (occupant !== 'nothing') symlinkSync(targets[occupant], join(skills, name));
           }
         }

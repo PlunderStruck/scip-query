@@ -6,7 +6,7 @@
 - [Command reference](COMMAND_REFERENCE.md): every command with its options
 - [Findings](FINDINGS.md): what `health` and `review` report, coverage, and how to accept a finding
 - [Configuration](CONFIGURATION.md): `.scipquery.json`, architecture rules, environment variables
-- [Skills](SKILLS.md): the workflows that `setup` installs for agents
+- [Set up, repair and remove](SETUP.md): what `setup` writes for agents, and what to do when something is wrong
 - [JSON output](CLI_JSON_OUTPUT.md): for programs that read the answers
 - [TypeScript API](API.md): the same answers without a command line
 
