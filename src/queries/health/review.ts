@@ -13,6 +13,7 @@ import {
 import { loadCycles, type DependencyCycle } from '../graph/cycles.js';
 import { closestCopies, LEAST_COPIED_TOKENS, NEAR_COPY } from './copies.js';
 import { changesSince, factsAt } from './base-facts.js';
+import { functionCoverage, type CoverageUse } from './coverage.js';
 import { byImportance, type Finding } from './finding.js';
 import {
   architectureFindings,
@@ -27,7 +28,7 @@ import {
   sameCallsFinding,
   unfinishedFindings,
 } from './findings.js';
-import { engineDocuments, testedFunctions } from './health.js';
+import { engineDocuments } from './health.js';
 import { functionsWithSameCalls } from './shared-calls.js';
 import { declarationOf } from './similar.js';
 import { SourceScope, type SourceSelection } from '../../analysis/source-roles.js';
@@ -36,6 +37,7 @@ import { judgeSuppressions, type SuppressionDecision } from './suppressions.js';
 export interface ReviewOptions extends SourceSelection {
   /** The commit to compare the working tree with. `HEAD` unless given. */
   base?: string;
+  /** The `coverage-final.json` of a test run. */
   coverage?: string;
 }
 
@@ -67,6 +69,8 @@ export interface ReviewReport {
   suppressions: SuppressionDecision[];
   /** Unchanged files that import a changed one. */
   importers: string[];
+  /** Present when a coverage report was given. */
+  coverage?: CoverageUse;
 }
 
 /** What a change did to the functions, imports and declared architecture of a project. */
@@ -92,6 +96,7 @@ export function review(db: ScipDatabase, { base = 'HEAD', coverage, ...selection
     sites.length === 0 || sites.some(({ file }) => isChanged.has(file));
   const compared = (former: readonly Finding[], now: readonly Finding[]): ReviewFinding[] =>
     comparedFindings(former, now).filter((finding) => finding.change !== 'same' || touchesChange(finding));
+  const tested = coverage ? functionCoverage(db, files, coverage) : undefined;
   const findings = [
     ...complexityChanges(db, functions),
     ...unfinishedChanges(functions),
@@ -105,7 +110,7 @@ export function review(db: ScipDatabase, { base = 'HEAD', coverage, ...selection
       architectureFindings(before.files, before.imports, architecture),
       architectureFindings(present, everyImport, architecture),
     ),
-    ...riskFindings(coverage ? testedFunctions(db, files, coverage) : []).map((finding) => ({
+    ...riskFindings(tested?.rows ?? []).map((finding) => ({
       ...finding,
       change: 'same' as const,
     })),
@@ -129,6 +134,7 @@ export function review(db: ScipDatabase, { base = 'HEAD', coverage, ...selection
         ),
       ),
     ].sort(),
+    ...(tested ? { coverage: tested.use } : {}),
   };
 }
 

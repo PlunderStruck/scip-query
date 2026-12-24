@@ -161,16 +161,16 @@ export function brokenImportFindings(imports: readonly FileImport[]): Finding[] 
     });
 }
 
-export function riskFindings(functions: Iterable<readonly [FunctionRow, FunctionCoverage]>): Finding[] {
-  return [...functions].flatMap(([row, coverage]) =>
-    coverage.status === 'available' && coverage.crap >= CRAP_LIMIT
+export function riskFindings(functions: readonly (readonly [FunctionRow, FunctionCoverage])[]): Finding[] {
+  return functions.flatMap(([row, coverage]) =>
+    coverage.crap >= CRAP_LIMIT
       ? {
           id: `crap:${row.file}:${row.name}`,
           rule: 'crap' as const,
           evidence: 'derived' as const,
-          summary: `${row.name}: cyclomatic ${row.cyclomatic} with ${Math.round(coverage.fraction * 100)}% of its lines tested, CRAP ${coverage.crap}`,
+          summary: `${row.name}: cyclomatic ${row.cyclomatic} with ${percent(coverage.coveredLines / coverage.measuredLines)} of its lines tested, CRAP ${Math.round(coverage.crap)}`,
           sites: [functionSite(row)],
-          score: coverage.crap,
+          score: Number(coverage.crap.toFixed(2)),
           details: [],
         }
       : [],

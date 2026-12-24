@@ -4,7 +4,8 @@ import { coChange } from '../../src/queries/cleanup/co-change.js';
 import { diffImpact } from '../../src/queries/impact/diff-impact.js';
 import { review } from '../../src/queries/health/review.js';
 import type { ScipDatabase } from '../../src/storage/db.js';
-import { checkProgramsWith, RUNS, type IndexedProgram } from '../support/check-programs.js';
+import { checkProgramsWith, type IndexedProgram } from '../support/check-programs.js';
+import { RUNS } from '../support/runs.js';
 import { withProject } from '../support/project.js';
 import type { Unit } from '../support/program.js';
 

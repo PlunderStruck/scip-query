@@ -1,7 +1,6 @@
 import { join } from 'node:path';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
-import { RUNS, SKIP_SHRINKING } from '../support/check-programs.js';
 import { type Edit, edited, edits } from '../support/edits.js';
 import { contentsOf } from '../support/index-contents.js';
 import { programs } from '../support/program.js';
@@ -52,6 +51,5 @@ test('refreshing after any edits gives the index a new one would be', async () =
         project.delete();
       }
     }),
-    { numRuns: RUNS, endOnFailure: SKIP_SHRINKING },
   );
 });

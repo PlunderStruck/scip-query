@@ -5,7 +5,6 @@ import { expect, test } from 'vitest';
 import type { CliJsonResult } from '../../src/runtime/command-kit/json-output.js';
 import { commandDescriptors } from '../../src/runtime/commands/command-descriptors.js';
 import { asks, fingerprint, typed } from '../support/asks.js';
-import { RUNS, SKIP_SHRINKING } from '../support/check-programs.js';
 import { type Outcome, runCli } from '../support/cli.js';
 import { edited, edits } from '../support/edits.js';
 import { programs } from '../support/program.js';
@@ -105,7 +104,6 @@ test('whatever is typed, a command answers or says what is wrong, and leaves the
         project.delete();
       }
     }),
-    { numRuns: RUNS, endOnFailure: SKIP_SHRINKING },
   );
 });
 

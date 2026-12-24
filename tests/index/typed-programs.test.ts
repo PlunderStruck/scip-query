@@ -1,6 +1,5 @@
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
-import { RUNS } from '../support/check-programs.js';
 import { compile, complaints } from '../support/compiler.js';
 import { withProject } from '../support/project.js';
 import { compareResolution } from '../support/resolution.js';
@@ -18,6 +17,6 @@ test('every name stands for what the TypeScript compiler says it does', async ()
       }),
     ),
     // Every shrinking step starts the compiler over, which takes minutes and rarely ends smaller.
-    { numRuns: RUNS, endOnFailure: true },
+    { endOnFailure: true },
   );
 });

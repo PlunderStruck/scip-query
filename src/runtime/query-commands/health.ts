@@ -1,6 +1,7 @@
 import { count } from '../../domain/wording.js';
 import { health } from '../../queries/health/health.js';
 import { review, type FunctionChange, type ReviewReport } from '../../queries/health/review.js';
+import type { CoverageUse } from '../../queries/health/coverage.js';
 import { FINDING_RULES, type Finding, type FindingRule } from '../../queries/health/finding.js';
 import { COMPLEXITY_LIMITS } from '../../queries/health/findings.js';
 import type { LeftOut, SourceSelection } from '../../queries/health/health.js';
@@ -20,7 +21,7 @@ const SELECTION_OPTIONS = [
   option('-s, --scope <path>', 'Only files at or below this path'),
   option('--include-tests', 'Also tests, fixtures and benchmarks'),
   option('--include-generated', 'Also generated files and copies of other projects'),
-  option('--coverage <path>', 'Test coverage that scripts/record-review-coverage.mjs recorded, to rate untested code'),
+  option('--coverage <path>', 'The coverage-final.json of a test run, to find complex functions with too few tests'),
 ];
 
 function selectionFrom(opts: CommandOptions): SourceSelection & { coverage?: string } {
@@ -99,6 +100,13 @@ const LEFT_OUT: Record<LeftOut, (files: number) => string> = {
   generated: (files) => `${count(files, 'generated or vendored file')} (--include-generated)`,
 };
 
+const coverageSummary = ({ measuredFunctions, outdated, unmeasured }: CoverageUse): string =>
+  [
+    `Coverage: ${count(measuredFunctions, 'function')} measured`,
+    ...(outdated.length > 0 ? [`${count(outdated.length, 'file')} changed after the tests ran`] : []),
+    ...(unmeasured.length > 0 ? [`${count(unmeasured.length, 'file')} not in the report`] : []),
+  ].join(', ');
+
 const handleHealth = reportCommand({
   commandName: 'health',
   query: ({ db, opts }) => {
@@ -106,7 +114,7 @@ const handleHealth = reportCommand({
     if (booleanOptionValue(opts, 'check') && report.blocking.length > 0) process.exitCode = 1;
     return report;
   },
-  render: ({ files, functions, leftOut, findings: all, blocking, suppressions }, { opts }) => {
+  render: ({ files, functions, leftOut, findings: all, blocking, suppressions, coverage }, { opts }) => {
     const full = booleanOptionValue(opts, 'full');
     const findings = openFindings(all, suppressions, full);
     const limit = rowLimit(opts, 5);
@@ -114,6 +122,7 @@ const handleHealth = reportCommand({
     const skipped = (Object.keys(LEFT_OUT) as LeftOut[]).filter((reason) => leftOut[reason] > 0);
     if (skipped.length > 0)
       console.log(`Left out: ${skipped.map((reason) => LEFT_OUT[reason](leftOut[reason])).join(', ')}`);
+    if (coverage) console.log(coverageSummary(coverage));
     if (findings.length === 0) console.log('\nNo findings.');
     for (const rule of FINDING_RULES) {
       const group = findings.filter((finding) => finding.rule === rule);
@@ -144,6 +153,7 @@ const handleReview = reportCommand({
     const limit = rowLimit(opts, 20);
     const findings = openFindings(report.findings, report.suppressions, full);
     console.log(changeSummary(report));
+    if (report.coverage) console.log(coverageSummary(report.coverage));
     for (const change of ['new', 'worse', 'fixed'] as const) {
       const group = findings.filter((finding) => finding.change === change);
       if (group.length === 0) continue;

@@ -18,7 +18,7 @@ import { expect, test } from 'vitest';
 import { evaluateSetupAgentResult, setupAgent } from '../../src/runtime/setup/agent-setup.js';
 import { BUILTIN_SKILLS } from '../../src/runtime/setup/setup.js';
 import { runUninstall } from '../../src/runtime/setup/uninstall.js';
-import { RUNS } from '../support/check-programs.js';
+import { RUNS } from '../support/runs.js';
 import { fingerprint } from '../support/asks.js';
 import { runCli } from '../support/cli.js';
 import { TestProject } from '../support/project.js';
@@ -216,7 +216,6 @@ test('setup-agent and uninstall leave everything that is not theirs as it was', 
         rmSync(folder, { recursive: true, force: true });
       }
     }),
-    { numRuns: RUNS },
   );
 });
 

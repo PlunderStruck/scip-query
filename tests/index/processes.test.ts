@@ -4,7 +4,6 @@ import { setTimeout as wait } from 'node:timers/promises';
 import Database from 'better-sqlite3';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
-import { RUNS, SKIP_SHRINKING } from '../support/check-programs.js';
 import { type Outcome, runCli, startCli } from '../support/cli.js';
 import { contentsOf } from '../support/index-contents.js';
 import { type Files, TestProject } from '../support/project.js';
@@ -70,7 +69,6 @@ test('processes killed at any moment leave an index that is whole, and the next 
         project.delete();
       }
     }),
-    { numRuns: RUNS, endOnFailure: SKIP_SHRINKING },
   );
 });
 
@@ -104,7 +102,6 @@ test('any number of processes may ask and index at the same time, and all of the
         project.delete();
       }
     }),
-    { numRuns: RUNS, endOnFailure: SKIP_SHRINKING },
   );
 });
 
@@ -132,6 +129,5 @@ test('whoever is reading keeps seeing the index as it was, and whoever comes lat
         project.delete();
       }
     }),
-    { numRuns: RUNS, endOnFailure: SKIP_SHRINKING },
   );
 });

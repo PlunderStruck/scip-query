@@ -14,7 +14,6 @@
     "dist/**/*.d.ts",
     "docs/schemas/**/*",
     "docs/*.md",
-    "scripts/record-review-coverage.mjs",
     "skills/**/*.md",
     "skills/**/agents/*.yaml",
     "vendor/engine/*"

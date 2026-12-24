@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { refs } from '../../src/queries/navigation/refs.js';
-import { RUNS } from '../support/check-programs.js';
 import { damagedSources, deepSources } from '../support/mutations.js';
 import { type Files, withProject } from '../support/project.js';
 
@@ -32,17 +31,11 @@ async function survives(files: Files, bytes: Readonly<Record<string, Uint8Array>
 }
 
 test('damaged source is indexed as far as it makes sense, and spoils nothing around it', async () => {
-  await fc.assert(
-    fc.asyncProperty(damagedSources, (files) => survives(files)),
-    { numRuns: RUNS },
-  );
+  await fc.assert(fc.asyncProperty(damagedSources, (files) => survives(files)));
 });
 
 test('no depth of nesting and no length of a chain stops the index', async () => {
-  await fc.assert(
-    fc.asyncProperty(deepSources, (files) => survives(files)),
-    { numRuns: RUNS },
-  );
+  await fc.assert(fc.asyncProperty(deepSources, (files) => survives(files)));
 });
 
 test('a file may hold any bytes', async () => {
@@ -53,6 +46,5 @@ test('a file may hold any bytes', async () => {
   );
   await fc.assert(
     fc.asyncProperty(content, (bytes) => survives({}, { 'src/bytes.ts': bytes, 'src/bytes.jsx': bytes })),
-    { numRuns: RUNS },
   );
 });

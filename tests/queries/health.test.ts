@@ -1,3 +1,5 @@
+import { utimesSync } from 'node:fs';
+import { join } from 'node:path';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { LEAST_COPIED_TOKENS } from '../../src/queries/health/copies.js';
@@ -6,7 +8,7 @@ import { health } from '../../src/queries/health/health.js';
 import { compareFunctions, nearCopies } from '../../src/queries/health/similar.js';
 import { functionsWhere } from '../../src/storage/function-rows.js';
 import { bodies, complexityOf, written } from '../support/bodies.js';
-import { checkPrograms, RUNS } from '../support/check-programs.js';
+import { checkPrograms } from '../support/check-programs.js';
 import { withProject } from '../support/project.js';
 
 test('complexity is what the rules say, and health names every function over the limit', async () => {
@@ -29,7 +31,77 @@ test('complexity is what the rules say, and health names every function over the
         expect(named.sort()).toEqual(over.sort());
       });
     }),
-    { numRuns: RUNS },
+  );
+});
+
+test('a coverage report rates each function by the lines that are its own', async () => {
+  const line = fc.constantFrom('ran' as const, 'missed' as const, 'not measured' as const);
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(fc.record({ outer: bodies, inner: bodies }), { minLength: 1, maxLength: 5 }),
+      fc.array(line, { minLength: 50, maxLength: 50 }),
+      fc.constantFrom('column' as const, 'line' as const),
+      fc.constantFrom('absolute' as const, 'relative' as const),
+      async (all, states, statementsStartAt, paths) => {
+        const functions: { name: string; cyclomatic: number; lines: boolean[] }[] = [];
+        const statementMap: Record<string, { start: { line: number; column: number } }> = {};
+        const s: Record<string, number> = {};
+        const text: string[] = [];
+        const measure = (own: (typeof functions)[number], code: string): void => {
+          text.push(code);
+          const state = states[text.length % states.length]!;
+          if (state === 'not measured') return;
+          const id = String(Object.keys(s).length);
+          const column = statementsStartAt === 'line' ? 0 : code.length - code.trimStart().length;
+          statementMap[id] = { start: { line: text.length, column } };
+          s[id] = state === 'ran' ? 3 : 0;
+          own.lines.push(state === 'ran');
+        };
+        all.forEach(({ outer, inner }, at) => {
+          const own = { name: `outer${at}`, cyclomatic: complexityOf(outer).cyclomatic, lines: [] };
+          const nested = { name: `outer${at}.inner${at}`, cyclomatic: complexityOf(inner).cyclomatic, lines: [] };
+          functions.push(own, nested);
+          const [head, ...rest] = written(own.name, outer).split('\n');
+          measure(own, head!);
+          // A tool that measures whole lines counts the first line of an inner function as code around it.
+          const [innerHead, ...innerRest] = written(`inner${at}`, inner).replace('export ', '').split('\n');
+          measure(statementsStartAt === 'line' ? own : nested, `  ${innerHead}`);
+          for (const code of innerRest) measure(nested, `  ${code}`);
+          for (const code of rest) measure(own, code);
+        });
+        await withProject(
+          { 'src/work.ts': text.join('\n'), 'src/other.ts': 'export const f = () => 1;' },
+          (db, project) => {
+            const path = paths === 'absolute' ? join(project.root, 'src', 'work.ts') : 'src/work.ts';
+            project.write({ 'coverage/coverage-final.json': JSON.stringify({ [path]: { path, statementMap, s } }) });
+            const rate = () => health(db, { coverage: 'coverage/coverage-final.json' });
+            const measured = functions.filter(({ lines }) => lines.length > 0);
+            const risky = measured.flatMap(({ name, cyclomatic, lines }) => {
+              const missed = lines.filter((ran) => !ran).length;
+              return (cyclomatic ** 2 * missed ** 3) / lines.length ** 3 + cyclomatic >= 30
+                ? [`crap:src/work.ts:${name}`]
+                : [];
+            });
+            const report = rate();
+            expect(report.coverage).toEqual({
+              measuredFunctions: measured.length,
+              outdated: [],
+              unmeasured: ['src/other.ts'],
+            });
+            const named = report.findings.filter(({ rule }) => rule === 'crap').map(({ id }) => id);
+            expect(named.sort()).toEqual(risky.sort());
+
+            const later = Date.now() / 1000 + 60;
+            utimesSync(join(project.root, 'src/work.ts'), later, later);
+            expect(rate().coverage).toEqual({
+              measuredFunctions: 0,
+              outdated: ['src/work.ts'],
+              unmeasured: ['src/other.ts'],
+            });
+          },
+        );
+      },
+    ),
   );
 });
 
@@ -66,7 +138,6 @@ test('a copy is found whatever its names, layout and comments, and different cod
         });
       });
     }),
-    { numRuns: RUNS },
   );
 });
 

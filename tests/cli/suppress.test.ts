@@ -2,7 +2,7 @@ import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import type { HealthReport } from '../../src/queries/health/health.js';
 import type { CliJsonResult } from '../../src/runtime/command-kit/json-output.js';
-import { RUNS, SKIP_SHRINKING } from '../support/check-programs.js';
+import { RUNS } from '../support/runs.js';
 import { runCli } from '../support/cli.js';
 import { programs } from '../support/program.js';
 import { TestProject } from '../support/project.js';
@@ -79,6 +79,6 @@ test('a suppression accepts its finding, and only until one of the files changes
         }
       },
     ),
-    { numRuns: Math.ceil(RUNS / 4), endOnFailure: SKIP_SHRINKING },
+    { numRuns: Math.ceil(RUNS / 4) },
   );
 });

@@ -1,16 +1,9 @@
-import { groupBy } from '../../domain/group-by.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { projectImports } from '../../storage/file-imports.js';
-import {
-  complexityPoints,
-  FUNCTION_TRAITS,
-  functionsIn,
-  functionsWhere,
-  type FunctionRow,
-} from '../../storage/function-rows.js';
+import { complexityPoints, FUNCTION_TRAITS, functionsWhere, type FunctionRow } from '../../storage/function-rows.js';
 import { loadCycles } from '../graph/cycles.js';
 import { LEAST_COPIED_TOKENS, outermost } from './copies.js';
-import { coverageOf, readCoverageRecord, type FunctionCoverage } from './coverage.js';
+import { functionCoverage, type CoverageUse } from './coverage.js';
 import { byImportance, type Finding } from './finding.js';
 import {
   architectureFindings,
@@ -29,7 +22,7 @@ import { judgeSuppressions, type SuppressionDecision } from './suppressions.js';
 export type { LeftOut, SourceSelection } from '../../analysis/source-roles.js';
 
 export interface HealthOptions extends SourceSelection {
-  /** A record of test coverage. Without one the report says nothing about untested code. */
+  /** The `coverage-final.json` of a test run. Without one the report says nothing about untested code. */
   coverage?: string;
 }
 
@@ -42,6 +35,8 @@ export interface HealthReport {
   /** Findings that follow from the code alone and that nobody accepted. */
   blocking: string[];
   suppressions: SuppressionDecision[];
+  /** Present when a coverage report was given. */
+  coverage?: CoverageUse;
 }
 
 /** What is wrong, risky or hard to follow in the TypeScript and JavaScript of a project. */
@@ -57,6 +52,13 @@ export function health(db: ScipDatabase, { coverage, ...selection }: HealthOptio
     COMPLEXITY_LIMITS.cyclomatic,
     COMPLEXITY_LIMITS.cognitive,
   );
+  const tested = coverage
+    ? functionCoverage(
+        db,
+        files.map(({ path }) => path),
+        coverage,
+      )
+    : undefined;
   const findings = [
     ...brokenImportFindings(imports),
     ...architectureFindings(
@@ -69,15 +71,7 @@ export function health(db: ScipDatabase, { coverage, ...selection }: HealthOptio
       complex.filter(({ file }) => scope.has(file)),
       (row) => complexityPoints(db, row),
     ),
-    ...riskFindings(
-      coverage
-        ? testedFunctions(
-            db,
-            files.map(({ path }) => path),
-            coverage,
-          )
-        : [],
-    ),
+    ...riskFindings(tested?.rows ?? []),
     ...unfinishedFindings(functionsWhere(db, 'f.traits & ?', FUNCTION_TRAITS.unfinished)),
     ...duplicationFindings(
       outermost(
@@ -96,6 +90,7 @@ export function health(db: ScipDatabase, { coverage, ...selection }: HealthOptio
     findings,
     blocking: findings.filter(({ id, evidence }) => evidence === 'derived' && !accepted.has(id)).map(({ id }) => id),
     suppressions: decisions,
+    ...(tested ? { coverage: tested.use } : {}),
   };
 }
 
@@ -114,15 +109,4 @@ function repeatedFunctions(db: ScipDatabase): FunctionRow[] {
     'f.shape_hash IN (SELECT shape_hash FROM functions WHERE tokens >= ? GROUP BY shape_hash HAVING COUNT(*) > 1)',
     LEAST_COPIED_TOKENS,
   );
-}
-
-export function* testedFunctions(
-  db: ScipDatabase,
-  files: readonly string[],
-  coverage: string,
-): Generator<readonly [FunctionRow, FunctionCoverage]> {
-  const { projectRoot } = db.config;
-  const record = readCoverageRecord(projectRoot, coverage);
-  const byFile = groupBy(functionsIn(db, files), ({ file }) => file);
-  for (const [file, functions] of byFile) yield* coverageOf(projectRoot, file, functions, record);
 }

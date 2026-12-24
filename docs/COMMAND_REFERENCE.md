@@ -162,16 +162,16 @@ scip-query co-change src/runtime/config.ts
 
 What the current changes did to functions, findings and imports, compared with a Git commit.
 
-| Option                | What it does                                                                          |
-| --------------------- | ------------------------------------------------------------------------------------- |
-| `--base <ref>`        | Commit to compare the working tree with (default HEAD)                                |
-| `-s, --scope <path>`  | Only files at or below this path                                                      |
-| `--include-tests`     | Also tests, fixtures and benchmarks                                                   |
-| `--include-generated` | Also generated files and copies of other projects                                     |
-| `--coverage <path>`   | Test coverage that scripts/record-review-coverage.mjs recorded, to rate untested code |
-| `-n, --limit <n>`     | Rows per list (default 20)                                                            |
-| `--full`              | Print every row, what makes up each finding, and findings the change did not cause    |
-| `--check`             | Exit 1 when a new or worse finding follows from the code alone and is not suppressed  |
+| Option                | What it does                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------ |
+| `--base <ref>`        | Commit to compare the working tree with (default HEAD)                               |
+| `-s, --scope <path>`  | Only files at or below this path                                                     |
+| `--include-tests`     | Also tests, fixtures and benchmarks                                                  |
+| `--include-generated` | Also generated files and copies of other projects                                    |
+| `--coverage <path>`   | The coverage-final.json of a test run, to find complex functions with too few tests  |
+| `-n, --limit <n>`     | Rows per list (default 20)                                                           |
+| `--full`              | Print every row, what makes up each finding, and findings the change did not cause   |
+| `--check`             | Exit 1 when a new or worse finding follows from the code alone and is not suppressed |
 
 ```bash
 scip-query review
@@ -184,15 +184,15 @@ scip-query review --base main
 
 Broken imports, import circles, architecture violations, complex functions and repeated code.
 
-| Option                | What it does                                                                          |
-| --------------------- | ------------------------------------------------------------------------------------- |
-| `-s, --scope <path>`  | Only files at or below this path                                                      |
-| `--include-tests`     | Also tests, fixtures and benchmarks                                                   |
-| `--include-generated` | Also generated files and copies of other projects                                     |
-| `--coverage <path>`   | Test coverage that scripts/record-review-coverage.mjs recorded, to rate untested code |
-| `-n, --limit <n>`     | Findings per rule (default 5)                                                         |
-| `--full`              | Print every finding and what makes it up                                              |
-| `--check`             | Exit 1 when a finding follows from the code alone and is not suppressed               |
+| Option                | What it does                                                                        |
+| --------------------- | ----------------------------------------------------------------------------------- |
+| `-s, --scope <path>`  | Only files at or below this path                                                    |
+| `--include-tests`     | Also tests, fixtures and benchmarks                                                 |
+| `--include-generated` | Also generated files and copies of other projects                                   |
+| `--coverage <path>`   | The coverage-final.json of a test run, to find complex functions with too few tests |
+| `-n, --limit <n>`     | Findings per rule (default 5)                                                       |
+| `--full`              | Print every finding and what makes it up                                            |
+| `--check`             | Exit 1 when a finding follows from the code alone and is not suppressed             |
 
 ```bash
 scip-query health
