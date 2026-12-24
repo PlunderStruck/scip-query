@@ -1,4 +1,5 @@
-import { dirname, join } from 'node:path';
+// The compiler writes paths with `/` on every system.
+import { posix } from 'node:path';
 import ts from 'typescript';
 import type { Files } from './project.js';
 
@@ -14,6 +15,7 @@ const OPTIONS: ts.CompilerOptions = {
   types: [],
   lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
 };
+const { dirname, join } = posix;
 const ROOT = '/project';
 const LIBRARY = dirname(ts.getDefaultLibFilePath(OPTIONS));
 const parsedLibrary = new Map<string, ts.SourceFile | undefined>();
