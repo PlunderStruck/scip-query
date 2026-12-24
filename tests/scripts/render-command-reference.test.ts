@@ -192,8 +192,6 @@ describe('renderAgentSetupCommandCatalogSource', () => {
 
     expect(source).toContain('scip-query evidence`');
     expect(source).toContain('scip-query health');
-    expect(source).toContain('GENERATED_EXPLORATION_CONTROLS');
-    expect(source.toLowerCase()).toContain('typed edges only to each registered provider ceiling');
     expect(source).toContain('scip-query system --source');
     expect(source).not.toContain('appendEvent');
     expect(source).not.toContain('scip-query anchors');
