@@ -102,6 +102,7 @@ fn Checker.fits_now(mut c: Checker, p: project.Program, s: u32, t: u32) -> Fits 
     if a.is_ is .Both {
         let some: Fits = .No
         for i in 0..c.size(a.a) { let v = c.fits(p, c.item(a.a, i), t); if v is .Yes { return .Yes }; if v > some { some = v } }
+        if b.is_ is .Tuple { return some }
         let whole = c.fits_by_members(p, s, t, a, b)
         return if whole > some { whole } else { some }
     }

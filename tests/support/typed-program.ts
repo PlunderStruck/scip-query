@@ -50,7 +50,7 @@ interface Value {
 
 const FIELDS = ['id', 'name', 'value', 'items', 'next', 'owner'] as const;
 const METHODS = ['load', 'copy', 'find', 'open'] as const;
-const KIT_PATH = 'src/kit.ts';
+export const KIT_PATH = 'src/kit.ts';
 const KIT = `export declare function given<T>(): T;
 export const same = <T>(value: T): T => value;
 export function firstOf<T>(list: readonly T[]): T | undefined {

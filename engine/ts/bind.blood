@@ -140,7 +140,6 @@ pub struct Binder {
     /// Assignments to members, and calls that say what a prototype has.
     sets: Vec<u32>
     /// Whether some function turned out to make things of its own.
-    makers: bool
     /// By node, whether it is known whose `this` it has.
     owned: Vec<bool>
     /// What the members of the holder asked for last are called.
@@ -181,6 +180,8 @@ pub struct At {
     /// Value assigned to `module.exports` or `exports.f`, and the node that names it.
     given_value: u32 = 0
     given_name: u32 = 0
+    /// What the members of `class { … }` are listed under in `const Name = class { … }`.
+    held: Span = Span { at: 0, len: 0xFFFFFFFF }
     /// Properties here are what the module exports, so they have lasting names.
     lasting: bool = false
     /// Members of the class `this` is an instance of, and its name; only in JavaScript.
@@ -286,7 +287,6 @@ pub fn bind(src: [u8], tree: Tree, prefix: [u8], library: bool, script: bool) ->
         given: 0,
         noted: [],
         sets: [],
-        makers: false,
         owned: [],
         last_holder: 0,
         last_made: false,
@@ -309,7 +309,7 @@ pub fn bind(src: [u8], tree: Tree, prefix: [u8], library: bool, script: bool) ->
     c.place = b.place(Span { at: 0, len: 0 })
     b.children(s, tree.root, c)
     b.close(0)
-    b.resolve()
+    b.resolve(s)
     b.old_members(s)
     b.finish()
 }
@@ -409,28 +409,27 @@ fn Bound.meant(b: Bound, m: Mention, meaning: u32) -> u32 {
 }
 
 /// Find each mentioned name in the scopes around it.
-fn Binder.resolve(mut b: Binder) {
+fn Binder.resolve(mut b: Binder, s: Source) {
     for i in 0..b.mentions.len() {
         let m = b.mentions[i]
         let best = b.b.meant(m, m.meaning)
+        // A comment can say `Name` for what a value of that name makes, or is.
+        if best == 0 && b.script && m.meaning == TYPE {
+            best = b.b.meant(m, VALUE)
+            if best != 0 && b.is_its_own(s, best, m.node) { best = 0 }
+        }
         b.b.of[m.node.to_u64()] = best
         if best == 0 { b.b.free.push(Free { node: m.node, name: m.name, meaning: m.meaning }) }
     }
 }
 
-/// Look again for the types nothing had declared: a function turned out to make things of its own.
-fn Binder.resolve_types(mut b: Binder) {
-    let left: Vec<Free> = []
-    let at: u64 = 0
-    for f in b.b.free {
-        let found: u32 = 0
-        if f.meaning == TYPE {
-            while b.mentions[at].node != f.node { at += 1 }
-            found = b.b.meant(b.mentions[at], TYPE)
-        }
-        if found == 0 { left.push(f) } else { b.b.of[f.node.to_u64()] = found }
-    }
-    b.b.free = move left
+/// Whether a name in the type of a parameter is that parameter's, as in `@param {token} token`.
+fn Binder.is_its_own(b: Binder, s: Source, symbol: u32, id: u32) -> bool {
+    let whole = b.b.decls[b.b.symbols[symbol.to_u64()].first.to_u64()].node
+    if !(s.nodes[whole.to_u64()].kind is .Parameter) { return false }
+    let at = id
+    while at != 0 && at != whole { at = b.b.parent[at.to_u64()] }
+    at == whole
 }
 
 // Names that last

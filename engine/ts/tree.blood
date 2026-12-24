@@ -36,6 +36,8 @@ pub enum Kind {
 pub enum Role {
     None, Decorator, Name, PropertyName, TypeParam, Param, Type, Init, Body, Expr, Arg, TypeArg, Member, Statement,
     Heritage, Left, Right, Cond, Then, Else, Specifier, Clause, Attributes, Child, Constraint,
+    /// The function type that `@type` gives a function, and one of those that `@overload` lists.
+    Signature, Overload,
 }
 
 pub const EXPORT: u16 = 1

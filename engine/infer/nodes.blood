@@ -386,7 +386,7 @@ fn Checker.reference(mut c: Checker, p: project.Program, unit: u32, id: u32, m: 
     if name == 0 { name = kid(p, unit, id, .Expr) }
     if says(p, unit, name, b"const") { return UNSURE }
     let args = c.arguments(p, unit, id, m)
-    if p.path(unit, name, 0) is .Some(r) { return c.refer(p, r, args, m) }
+    if p.path(unit, name) is .Some(r) { return c.refer(p, r, args, m) }
     UNSURE
 }
 
@@ -606,7 +606,7 @@ fn Checker.import_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n
 
 /// `typeof a.b.c`
 fn Checker.typeof_path(mut c: Checker, p: project.Program, unit: u32, name: u32) -> u32 {
-    if p.path(unit, name, 0) is .Some(r) { return c.value_of(p, r) }
+    if p.path(unit, name) is .Some(r) { return c.value_of(p, r) }
     let n = node_of(p, unit, name)
     if n.kind is .QualifiedName {
         let owner = c.typeof_path(p, unit, n.first)

@@ -236,7 +236,8 @@ export class ProjectUse {
     ).map((one) => {
       const home = this.#fileSymbols.get(one.file)!;
       const [, owner] = METHOD.exec(one.symbol.slice(home.length)) ?? [];
-      const classId = owner === undefined ? undefined : (ids.get(home + owner) ?? ids.get(home + asFunction(owner)));
+      const classId =
+        owner === undefined ? undefined : waysToWrite(owner).flatMap((whole) => ids.get(home + whole) ?? [])[0];
       return Object.assign(one, { classId });
     });
   }
@@ -588,8 +589,8 @@ export class ProjectUse {
   #loose?: ReadonlySet<string>;
 }
 
-/** `Name().` for the `Name#` of a class that is written as a constructor function. */
-const asFunction = (owner: string): string => `${owner.slice(0, -1)}().`;
+/** What `Name#` can be declared as: a class, a constructor function, or a constant that holds a class. */
+const waysToWrite = (owner: string): string[] => [owner, `${owner.slice(0, -1)}().`, `${owner.slice(0, -1)}.`];
 
 const NAME = String.raw`(?:[\w$+-]+|\`[^\`]+\`)`;
 /** `declare global` and `declare module 'other'` add to something else, and are not there to be used by name. */

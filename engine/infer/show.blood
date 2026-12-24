@@ -149,7 +149,7 @@ fn Checker.explain_node(mut c: Checker, p: project.Program, unit: u32, id: u32, 
             if depth < 3 { for a in kids(p, unit, id, .Arg) { c.explain_node(p, unit, a, depth + 2, mut out) } }
         }
         .Ident => {
-            if p.path(unit, id, 0) is .Some(r) {
+            if p.path(unit, id) is .Some(r) {
                 if r.symbol != 0 {
                     let d = decl_of(p, r.unit, symbol_of(p, r).first)
                     let k = node_of(p, r.unit, d.node)
@@ -203,7 +203,7 @@ fn Checker.lost_at(mut c: Checker, p: project.Program, unit: u32, id: u32, depth
             for r in returns { parts.push(node_of(p, unit, r).first) }
         }
         .Ident => {
-            if p.path(unit, id, 0) is .Some(r) {
+            if p.path(unit, id) is .Some(r) {
                 if r.symbol == 0 { return here }
                 let d = decl_of(p, r.unit, symbol_of(p, r).first)
                 return c.lost_in_declaration(p, r.unit, d.node, depth + 1)

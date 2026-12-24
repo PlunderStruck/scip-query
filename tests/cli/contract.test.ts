@@ -7,6 +7,7 @@ import { commandDescriptors } from '../../src/runtime/commands/command-descripto
 import { asks, fingerprint, typed } from '../support/asks.js';
 import { type Outcome, runCli } from '../support/cli.js';
 import { edited, edits } from '../support/edits.js';
+import { javascriptPrograms } from '../support/javascript.js';
 import { programs } from '../support/program.js';
 import { type Files, TestProject } from '../support/project.js';
 import { typedPrograms } from '../support/typed-program.js';
@@ -61,49 +62,55 @@ function expectRealPlaces(versions: readonly Files[], argv: readonly string[], p
 test('whatever is typed, a command answers or says what is wrong, and leaves the project alone', async () => {
   const questions = fc.array(asks, { minLength: 6, maxLength: 14, size: 'max' });
   await fc.assert(
-    fc.asyncProperty(typedPrograms, programs, edits, questions, async (first, second, edit, asked) => {
-      const project = new TestProject({ ...first.files, ...second.files });
-      try {
-        project.commitAll();
-        const original = project.files();
-        project.become(edited(original, edit, { original, spare: second.files }));
-        const now = project.files();
-        const before = fingerprint(project.root);
-        expect((await runCli(project, ['reindex'])).code).toBe(0);
-        const answers = await Promise.allSettled(
-          asked.map(async (ask) => {
-            const argv = typed(ask, project);
-            // Of what a change fixed or removed, a review says where it was.
-            const versions = argv[0] === 'review' ? [now, original] : [now];
-            const outcome = await runCli(project, argv);
-            expectSane(argv, outcome);
-            const jsonFlag = argv.some((word) => /^--(?:json|compact|result-only)$/.test(word));
-            if (!jsonFlag) {
-              if (PRINT_SOURCE.has(argv[0]!)) return;
-              const places = placesInText(outcome.out);
-              expectRealPlaces(versions, argv, places);
-              if (outcome.code !== 0 || places.length === 0) return;
-              // The JSON leaves nothing out that the text has.
-              const { out } = await runCli(project, [argv[0]!, '--json', ...argv.slice(1)]);
-              const known = new Set(placesInJson(JSON.parse(out)).map(String));
-              for (const place of places) if (place[0] in now) expect(known, argv.join(' ')).toContain(String(place));
-            } else if (outcome.out !== '') {
-              const json: unknown = JSON.parse(outcome.out);
-              if (argv.includes('--compact')) expect(outcome.out.trimEnd()).not.toContain('\n');
-              if (!argv.includes('--result-only')) {
-                expect(json).toMatchObject({ kind: 'scip-query-result', schemaVersion: 2, command: argv[0] });
-                expect((json as CliJsonResult).args).toEqual(argv.slice(argv.indexOf('--') + 1));
+    fc.asyncProperty(
+      fc.oneof(typedPrograms, javascriptPrograms),
+      programs,
+      edits,
+      questions,
+      async (first, second, edit, asked) => {
+        const project = new TestProject({ ...first.files, ...second.files });
+        try {
+          project.commitAll();
+          const original = project.files();
+          project.become(edited(original, edit, { original, spare: second.files }));
+          const now = project.files();
+          const before = fingerprint(project.root);
+          expect((await runCli(project, ['reindex'])).code).toBe(0);
+          const answers = await Promise.allSettled(
+            asked.map(async (ask) => {
+              const argv = typed(ask, project);
+              // Of what a change fixed or removed, a review says where it was.
+              const versions = argv[0] === 'review' ? [now, original] : [now];
+              const outcome = await runCli(project, argv);
+              expectSane(argv, outcome);
+              const jsonFlag = argv.some((word) => /^--(?:json|compact|result-only)$/.test(word));
+              if (!jsonFlag) {
+                if (PRINT_SOURCE.has(argv[0]!)) return;
+                const places = placesInText(outcome.out);
+                expectRealPlaces(versions, argv, places);
+                if (outcome.code !== 0 || places.length === 0) return;
+                // The JSON leaves nothing out that the text has.
+                const { out } = await runCli(project, [argv[0]!, '--json', ...argv.slice(1)]);
+                const known = new Set(placesInJson(JSON.parse(out)).map(String));
+                for (const place of places) if (place[0] in now) expect(known, argv.join(' ')).toContain(String(place));
+              } else if (outcome.out !== '') {
+                const json: unknown = JSON.parse(outcome.out);
+                if (argv.includes('--compact')) expect(outcome.out.trimEnd()).not.toContain('\n');
+                if (!argv.includes('--result-only')) {
+                  expect(json).toMatchObject({ kind: 'scip-query-result', schemaVersion: 2, command: argv[0] });
+                  expect((json as CliJsonResult).args).toEqual(argv.slice(argv.indexOf('--') + 1));
+                }
+                expectRealPlaces(versions, argv, placesInJson(json));
               }
-              expectRealPlaces(versions, argv, placesInJson(json));
-            }
-          }),
-        );
-        for (const answer of answers) if (answer.status === 'rejected') throw answer.reason;
-        expect(fingerprint(project.root)).toEqual(before);
-      } finally {
-        project.delete();
-      }
-    }),
+            }),
+          );
+          for (const answer of answers) if (answer.status === 'rejected') throw answer.reason;
+          expect(fingerprint(project.root)).toEqual(before);
+        } finally {
+          project.delete();
+        }
+      },
+    ),
   );
 });
 

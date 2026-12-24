@@ -19,7 +19,7 @@ pub fn Checker.value_of(mut c: Checker, p: project.Program, given: project.Ref) 
         return c.make(.Value, false, r.unit, 0, 0)
     }
     if (symbol_of(p, r).flags & ts.ALIAS) != 0 {
-        if p.follow(r, 0) is .Some(to) { r = to } else { return UNSURE }
+        if p.follow(r) is .Some(to) { r = to } else { return UNSURE }
         if r.symbol == 0 { return c.value_of(p, r) }
     }
     let key = mix(pair(r.unit, r.symbol), 0xABCD)
@@ -263,10 +263,14 @@ fn Checker.unwritten_parameter(mut c: Checker, p: project.Program, unit: u32, id
 fn Checker.passed_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts.Node) -> u32 {
     let holder = up(p, unit, id)
     let k = node_of(p, unit, holder).kind
+    let said = c.said_signature(p, unit, holder)
+    if said != 0 {
+        let place = self_place(p, unit, holder, id)
+        return if n.has(ts.REST) { c.rest_param(p, said, place) } else { c.param_at(p, said, place) }
+    }
     if !(k is .Arrow | .FunctionExpression | .Method) { return MISSING }
     if k is .Method && !(node_of(p, unit, up(p, unit, holder)).kind is .Object) { return MISSING }
-    let i: u64 = 0
-    for q in kids(p, unit, holder, .Param) { if q == id { break }; if !is_this(p, unit, q) { i += 1 } }
+    let i = self_place(p, unit, holder, id)
     // `((it) => …)(value)`
     let called = holder
     while node_of(p, unit, up(p, unit, called)).kind is .Paren { called = up(p, unit, called) }
@@ -285,6 +289,32 @@ fn Checker.passed_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n
     if sig == UNSURE { return UNSURE }
     if n.has(ts.REST) { return c.rest_param(p, sig, i) }
     c.param_at(p, sig, i)
+}
+
+/// The place of a parameter among those a caller fills.
+fn self_place(p: project.Program, unit: u32, holder: u32, id: u32) -> u64 {
+    let i: u64 = 0
+    for q in kids(p, unit, holder, .Param) { if q == id { break }; if !is_this(p, unit, q) { i += 1 } }
+    i
+}
+
+/// The one way to call a function that the type in the comment in front of it has, or 0.
+pub fn Checker.said_signature(mut c: Checker, p: project.Program, unit: u32, id: u32) -> u32 {
+    if !p.unit(unit).bound.script { return 0 }
+    let written = kid(p, unit, id, .Signature)
+    if written == 0 { return 0 }
+    let t = c.written(p, unit, written, 0)
+    let all = c.signatures(p, t, false)
+    if all.len() == 1 { all[0] } else { 0 }
+}
+
+/// The ways to call a function that comments list, or the one that a comment gives it as a whole.
+fn Checker.said_signatures(mut c: Checker, p: project.Program, unit: u32, id: u32, m: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if !p.unit(unit).bound.script { return out }
+    for one in kids(p, unit, id, .Overload) { out.push(c.shape(p, unit, one, m)) }
+    if out.len() == 0 { let said = c.said_signature(p, unit, id); if said != 0 { out.push(c.swap(p, said, m)) } }
+    out
 }
 
 fn is_this(p: project.Program, unit: u32, param: u32) -> bool {
@@ -403,7 +433,7 @@ fn Checker.settled(mut c: Checker, p: project.Program, unit: u32, id: u32, t: u3
     let k = node_of(p, unit, id).kind
     if k is .Call | .Access | .ElementAccess | .Await { return t }
     if k is .Ident {
-        if p.path(unit, id, 0) is .Some(r) {
+        if p.path(unit, id) is .Some(r) {
             let d = decl_of(p, r.unit, symbol_of(p, r).first)
             if r.symbol == 0 || !(node_of(p, r.unit, d.node).kind is .VarDecl) || kid(p, r.unit, d.node, .Type) != 0 { return t }
         }
@@ -504,7 +534,7 @@ fn Checker.expression_type(mut c: Checker, p: project.Program, unit: u32, id: u3
         .Ident => {
             if says(p, unit, id, b"undefined") { return UNDEFINED }
             if is_being_filled(p.unit(unit), id) { return c.array_of(ANY) }
-            if p.path(unit, id, 0) is .Some(r) {
+            if p.path(unit, id) is .Some(r) {
                 let t = c.value_of(p, r)
                 return c.narrowed(p, unit, id, t)
             }
@@ -516,7 +546,7 @@ fn Checker.expression_type(mut c: Checker, p: project.Program, unit: u32, id: u3
         .Template => STRING,
         .Array => c.array_type(p, unit, id),
         .Access => {
-            if p.path(unit, id, 0) is .Some(r) { let t = c.value_of(p, r); return c.narrowed(p, unit, id, t) }
+            if p.path(unit, id) is .Some(r) { let t = c.value_of(p, r); return c.narrowed(p, unit, id, t) }
             let t = c.type_of(p, unit, n.first)
             let name = ts.key_name(p.unit(unit).source(), kid(p, unit, id, .Name))
             let prop = c.property(p, t, name)
@@ -609,12 +639,12 @@ pub fn Checker.jsx_type(c: Checker, p: project.Program, name: u64) -> Option<pro
     let _ = c.cut
     let space = ts.hash_name(b"JSX")
     if p.globals.get_view(space) is .Some(refs) {
-        for i in 0..refs.len() { if p.static_member(refs[i], name, 0) is .Some(r) { return .Some(r) } }
+        for i in 0..refs.len() { if p.static_member(refs[i], name) is .Some(r) { return .Some(r) } }
     }
     if p.globals.get_view(ts.hash_name(b"React")) is .Some(refs) {
         for i in 0..refs.len() {
-            if p.follow(refs[i], 0) is .Some(react) {
-                if p.static_member(react, space, 0) is .Some(jsx) { if p.static_member(jsx, name, 0) is .Some(r) { return .Some(r) } }
+            if p.follow(refs[i]) is .Some(react) {
+                if p.static_member(react, space) is .Some(jsx) { if p.static_member(jsx, name) is .Some(r) { return .Some(r) } }
             }
         }
     }
@@ -927,8 +957,10 @@ fn Checker.find_signatures(mut c: Checker, p: project.Program, t: u32, construct
                 let d = decl_of(p, n.a, at)
                 let k = node_of(p, n.a, d.node)
                 if k.kind is .Function | .Method | .MethodSignature && !construct {
+                    let said = c.said_signatures(p, n.a, d.node, n.c)
                     let s = c.shape(p, n.a, d.node, n.c)
-                    if kid(p, n.a, d.node, .Body) == 0 { out.push(s) } else { whole.push(s) }
+                    if said.len() != 0 { for one in said { whole.push(one) } }
+                    else if kid(p, n.a, d.node, .Body) == 0 { out.push(s) } else { whole.push(s) }
                 }
                 if k.kind is .Class | .ClassExpression && construct {
                     let body: Vec<u32> = []

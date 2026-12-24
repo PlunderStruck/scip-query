@@ -7,9 +7,15 @@ namespace ts
 @derive(Copy)
 struct Piece { lo: u64 = 0, hi: u64 = 0 }
 
+/// The comment that stands right in front of something, and where the first one in front of it can start.
+@derive(Copy)
+struct Remark { last: Piece = Piece {}, from: u64 = 0 }
+
+fn Remark.exists(r: Remark) -> bool { r.last.exists() }
+
 @derive(Copy, Eq)
 @repr(u8)
-enum Tag { Other, Type, Param, Returns, Property, Template, Typedef, Callback, Extends, Implements, This, Import, Satisfies, Throws }
+enum Tag { Other, Type, Param, Returns, Property, Template, Typedef, Callback, Extends, Implements, This, Import, Satisfies, Throws, Overload }
 
 /// `@param {string} [name=x] …`
 @derive(Copy)
@@ -32,8 +38,8 @@ fn Piece.of(p: Piece, src: [u8]) -> [u8] { src[p.lo..p.hi] }
 /// The last comment for documentation between `from` and the current token. One that follows other code on its line belongs to
 /// that code, unless `inline`.
 @inline
-fn Parser.comment(p: Parser, from: u64, inline: bool) -> Piece {
-    if p.lang.types || p.s.lo < from + 7 || p.lang.json || p.s.doc { Piece {} } else { p.last_comment(from, inline) }
+fn Parser.comment(p: Parser, from: u64, inline: bool) -> Remark {
+    if p.lang.types || p.s.lo < from + 7 || p.lang.json || p.s.doc { Remark {} } else { Remark { last: p.last_comment(from, inline), from } }
 }
 
 fn Parser.last_comment(p: Parser, from: u64, inline: bool) -> Piece {
@@ -68,7 +74,7 @@ fn tag_of(word: [u8]) -> Tag {
         (b"type", .Type), (b"param", .Param), (b"arg", .Param), (b"argument", .Param), (b"returns", .Returns), (b"return", .Returns), (b"throws", .Throws), (b"exception", .Throws),
         (b"property", .Property), (b"prop", .Property), (b"template", .Template), (b"typedef", .Typedef), (b"callback", .Callback),
         (b"extends", .Extends), (b"augments", .Extends), (b"implements", .Implements), (b"this", .This), (b"import", .Import),
-        (b"satisfies", .Satisfies),
+        (b"satisfies", .Satisfies), (b"overload", .Overload),
     ]
     for t in tags { if std.slice.eq(t.0, word) { return t.1 } }
     .Other
@@ -166,8 +172,8 @@ fn free_notes(notes: Vec<Note>) -> Vec<Note> {
     let inside: Tag = .Other
     let declares = false
     for n in notes {
-        if n.tag is .Typedef | .Callback { inside = n.tag; declares = true; continue }
-        let part = if inside is .Typedef { n.tag is .Property | .Type } else { inside is .Callback && n.tag is .Param | .Returns }
+        if n.tag is .Typedef | .Callback | .Overload { inside = n.tag; declares = true; continue }
+        let part = if inside is .Typedef { n.tag is .Property | .Type } else { inside is .Callback | .Overload && n.tag is .Param | .Returns | .This }
         if part { continue }
         inside = .Other
         if !(n.tag is .Other | .Import) && !(declares && n.tag is .Template) { out.push(n) }
@@ -501,6 +507,50 @@ fn Parser.result_in(mut p: Parser, at: Piece) -> u32 {
     p.inside(at, .AResult, mut none)
 }
 
+/// Give a function the ways to call it that the comments in front of it list.
+fn Parser.overloaded(mut p: Parser, id: u32, remark: Remark) {
+    let at = remark.from
+    let counts = true
+    while comment_in(p.s.src, mut at, remark.last.hi + 2, mut counts) is .Some(one) {
+        if !holds(p.s.src, one, b"@overload") { continue }
+        let all = notes_of(p.s.src, one)
+        let own: Vec<Note> = []
+        for n in all { if n.tag is .Overload | .Param | .Returns { own.push(n) } }
+        let i: u64 = 0
+        while i < own.len() {
+            let n = own[i]
+            i += 1
+            if !(n.tag is .Overload) { continue }
+            let type_ = p.function_of(own, mut i, n)
+            for t in p.type_parameters_in(all) { p.place(type_, t, .TypeParam) }
+            for m in all { if m.tag is .This && m.lo > n.lo && (i >= own.len() || m.lo < own[i].lo) { p.this_noted(type_, m) } }
+            p.place(id, type_, .Overload)
+        }
+    }
+}
+
+fn holds(src: [u8], within: Piece, word: [u8]) -> bool {
+    let at = std.bytes.find_byte(src, within.lo, within.hi, '@')
+    while at + word.len() <= within.hi {
+        if std.slice.eq(src[at..at + word.len()], word) { return true }
+        at = std.bytes.find_byte(src, at + 1, within.hi, '@')
+    }
+    false
+}
+
+/// `@this {T}` as the parameter that TypeScript has for it.
+fn Parser.this_noted(mut p: Parser, id: u32, n: Note) {
+    let kids = Kids {}
+    let name = p.piece_node(.Ident, Piece { lo: n.lo + 1, hi: n.word }, Kids {}, 0)
+    p.add(mut kids, name, .Name)
+    let type_ = p.type_in(n.type_)
+    p.add(mut kids, type_, .Type)
+    let this = p.piece_node(.Parameter, Piece { lo: n.lo + 1, hi: n.type_.hi }, kids, 0)
+    // Before the others.
+    p.place(id, this, .TypeParam)
+    p.nodes[this.to_u64()].role = .Param
+}
+
 // What a comment says about the code after it
 
 fn rank(role: Role) -> u8 { match role { .Decorator => 0, .Name => 1, .TypeParam => 2, .Param => 3, .Type => 4, _ => 5 } }
@@ -541,7 +591,8 @@ fn Parser.type_noted(mut p: Parser, notes: Vec<Note>) -> (u32, Kind) {
 }
 
 /// What to take for a value after what the comment in front of it says.
-fn Parser.documented_value(mut p: Parser, id: u32, comment: Piece) -> u32 {
+fn Parser.documented_value(mut p: Parser, id: u32, remark: Remark) -> u32 {
+    let comment = remark.last
     if id == 0 || !comment.exists() || std.bytes.find_byte(p.s.src, comment.lo, comment.hi, '@') >= comment.hi { return id }
     let notes = free_notes(notes_of(p.s.src, comment))
     p.value_noted(id, notes)
@@ -555,7 +606,9 @@ fn Parser.documented_value(mut p: Parser, id: u32, comment: Piece) -> u32 {
 }
 
 /// Give `id` what the comment in front of it says.
-fn Parser.documented(mut p: Parser, id: u32, comment: Piece) {
+fn Parser.documented(mut p: Parser, id: u32, remark: Remark) {
+    let comment = remark.last
+    if comment.exists() && id != 0 && p.kind(id) is .Function | .Method { p.overloaded(id, remark) }
     if id == 0 || !comment.exists() || std.bytes.find_byte(p.s.src, comment.lo, comment.hi, '@') >= comment.hi { return }
     let notes = free_notes(notes_of(p.s.src, comment))
     if notes.len() == 0 { return }
@@ -565,7 +618,12 @@ fn Parser.documented(mut p: Parser, id: u32, comment: Piece) {
             p.function_noted(id, notes)
             if child(p.nodes, id, .Type) == 0 { let (type_, _) = p.type_noted(notes); p.place(id, type_, .Type) }
         }
-        .Function | .Method | .Constructor | .Setter | .FunctionExpression | .Arrow => p.function_noted(id, notes),
+        .Function | .Method => {
+            p.function_noted(id, notes)
+            let (type_, kind) = p.type_noted(notes)
+            if kind is .As { p.place(id, type_, .Signature) }
+        }
+        .Constructor | .Setter | .FunctionExpression | .Arrow => p.function_noted(id, notes),
         .Class | .ClassExpression => p.class_noted(id, notes),
         .Parameter => { let (type_, _) = p.type_noted(notes); if child(p.nodes, id, .Type) == 0 { p.place(id, type_, .Type) } }
         .VarStatement => {
@@ -651,16 +709,7 @@ fn Parser.function_noted(mut p: Parser, id: u32, notes: Vec<Note>) {
         if type_ != 0 { p.place(id, type_, .Child) }
     }
     for n in notes {
-        if !(n.tag is .This) || !n.type_.exists() { continue }
-        let kids = Kids {}
-        let name = p.piece_node(.Ident, Piece { lo: n.lo + 1, hi: n.word }, Kids {}, 0)
-        p.add(mut kids, name, .Name)
-        let type_ = p.type_in(n.type_)
-        p.add(mut kids, type_, .Type)
-        let this = p.piece_node(.Parameter, Piece { lo: n.lo + 1, hi: n.type_.hi }, kids, 0)
-        // Before the others.
-        p.place(id, this, .TypeParam)
-        p.nodes[this.to_u64()].role = .Param
+        if n.tag is .This && n.type_.exists() { p.this_noted(id, n) }
     }
 }
 
@@ -706,6 +755,9 @@ fn Parser.class_noted(mut p: Parser, id: u32, notes: Vec<Note>) {
         if base == 0 { continue }
         let end = p.nodes[base.to_u64()].first
         while p.nodes[end.to_u64()].next != 0 { end = p.nodes[end.to_u64()].next }
-        if p.nodes[end.to_u64()].role is .Expr { p.nodes[end.to_u64()].next = arguments }
+        if !(p.nodes[end.to_u64()].role is .Expr) { continue }
+        p.nodes[end.to_u64()].next = arguments
+        p.nodes[name.to_u64()].next = 0
+        p.place(id, type_, .Child)
     }
 }

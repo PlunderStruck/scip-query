@@ -82,7 +82,7 @@ export function compareResolution(
     if (compiler.includes(place)) return;
     const found = engine(place);
     if (compiler.length > 0) result.compared += 1;
-    if (compiler.length === 0 && found.length === 0) return;
+    if (compiler.length === 0 && (found.length === 0 || isKnownByType(checker, node))) return;
     if (compiler.some((one) => found.includes(one))) return;
     const kind = compiler.length === 0 ? 'invented' : found.length === 0 ? 'missed' : 'wrong';
     result.disagreements.push({ kind, place, name: node.text, compiler, engine: found });
@@ -133,15 +133,26 @@ function symbolsAt(checker: ts.TypeChecker, node: ts.Identifier | ts.PrivateIden
   });
 }
 
+/** In `const Name = class { … }` the compiler knows the type that a comment means by `Name`, but not what the word stands for. */
+const isKnownByType = (checker: ts.TypeChecker, { parent }: ts.Node): boolean => {
+  const whole = ts.isQualifiedName(parent) ? parent.parent : parent;
+  return (
+    isJavaScript(whole) &&
+    ts.isTypeReferenceNode(whole) &&
+    (checker.getTypeAtLocation(whole).flags & ts.TypeFlags.Any) === 0
+  );
+};
+
 /** `function name() {}` and `class Name {}` where a value stands. */
 const isNamedExpression = (node: ts.Expression): node is ts.FunctionExpression & { name: ts.Identifier } =>
   (ts.isFunctionExpression(node) || ts.isClassExpression(node)) && node.name !== undefined;
 
-/** `@param`, and the parameter it is about. */
-const isWordOfTag = ({ parent }: ts.Node): boolean =>
-  parent.kind >= ts.SyntaxKind.FirstJSDocTagNode &&
-  parent.kind <= ts.SyntaxKind.LastJSDocTagNode &&
-  !(ts.isJSDocTypedefTag(parent) || ts.isJSDocCallbackTag(parent));
+/** `@param`, and the parameter it is about, as in `@returns {value is T}` as well: the compiler does not say which. */
+const isWordOfTag = ({ parent, flags }: ts.Node): boolean =>
+  (ts.isTypePredicateNode(parent) && (flags & ts.NodeFlags.JSDoc) !== 0) ||
+  (parent.kind >= ts.SyntaxKind.FirstJSDocTagNode &&
+    parent.kind <= ts.SyntaxKind.LastJSDocTagNode &&
+    !(ts.isJSDocTypedefTag(parent) || ts.isJSDocCallbackTag(parent)));
 
 const isJavaScript = (node: ts.Node): boolean => /\.[cm]?jsx?$/.test(node.getSourceFile().fileName);
 

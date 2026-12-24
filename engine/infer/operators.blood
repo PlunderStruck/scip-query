@@ -109,7 +109,7 @@ fn Checker.mapped_type(mut c: Checker, p: project.Program, unit: u32, id: u32, m
             match s.is_ {
                 .Union => {
                     let options = c.taken(s.a)
-                    let r = p.path(unit, kid(p, unit, n.first, .Name), 0)
+                    let r = p.path(unit, kid(p, unit, n.first, .Name))
                     if r is .Some(ref_) {
                         if ref_.unit == unit && c.mapped(m, unit, ref_.symbol) != MISSING {
                             let out: Vec<u32> = []

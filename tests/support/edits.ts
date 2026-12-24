@@ -35,6 +35,7 @@ const KINDS = [
   'load late',
   'configure',
   'declare a module',
+  'give it a member',
 ] as const;
 
 export const edits: fc.Arbitrary<Edit> = fc.record({
@@ -193,6 +194,14 @@ export function edited(
       const before = JSON.parse(original['tsconfig.json']!) as { compilerOptions: object };
       const compilerOptions = { ...before.compilerOptions, ...oneOf(CONFIGS, way) };
       return { ...files, 'tsconfig.json': JSON.stringify({ ...before, compilerOptions }) };
+    }
+    case 'give it a member': {
+      const names = [...text.matchAll(/^\s*(?:export )?(?:async )?(?:function|class|const|import) \W*(\w+)/gm)];
+      const name = oneOf(names, other)?.[1] ?? 'exports';
+      const member = [`${name}.added${wording}`, `${name}.prototype.added${wording}`, `${name}.prototype.load`][
+        way % 3
+      ]!;
+      return withText(`${text}\n${member} = function () {\n  return this;\n};\n`);
     }
     case 'declare a module':
       return {

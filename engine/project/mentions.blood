@@ -18,9 +18,9 @@ pub fn Program.mentions(p: Program, id: u32) -> Vec<Mention> {
             .Module => { blocks = true }
             .Ident => {
                 if b.of[i] == 0 { continue }
-                if p.named(id, node, 0) is .Some(target) {
+                if p.named(id, node) is .Some(target) {
                     // What a library declares for everyone is not worth an entry.
-                    if p.about(target.unit).library && p.follow(Ref { unit: id, symbol: b.of[i] }, 0) is .Some(meant) && meant != target { continue }
+                    if p.about(target.unit).library && p.follow(Ref { unit: id, symbol: b.of[i] }) is .Some(meant) && meant != target { continue }
                     out.push(Mention { node, target })
                 }
             }
@@ -32,29 +32,29 @@ pub fn Program.mentions(p: Program, id: u32) -> Vec<Mention> {
             }
             .ExportSpecifier => {
                 if b.of[i] != 0 {
-                    if p.imported(id, b.of[i], 0) is .Some(target) {
+                    if p.imported(id, b.of[i]) is .Some(target) {
                         let property = ts.child(nodes, node, .PropertyName)
                         out.push(Mention { node: ts.child(nodes, node, .Name), target })
                         if property != 0 { out.push(Mention { node: property, target }) }
                     }
                 } else if ts.child(nodes, node, .PropertyName) != 0 {
-                    if p.path(id, ts.child(nodes, node, .PropertyName), 0) is .Some(target) { out.push(Mention { node: ts.child(nodes, node, .Name), target }) }
+                    if p.path(id, ts.child(nodes, node, .PropertyName)) is .Some(target) { out.push(Mention { node: ts.child(nodes, node, .Name), target }) }
                 }
             }
             .NamespaceExport => {
-                if b.of[i] != 0 { if p.imported(id, b.of[i], 0) is .Some(target) { out.push(Mention { node: ts.child(nodes, node, .Name), target }) } }
+                if b.of[i] != 0 { if p.imported(id, b.of[i]) is .Some(target) { out.push(Mention { node: ts.child(nodes, node, .Name), target }) } }
             }
             .QualifiedName | .Access => {
                 // The `f` that `exports.f = …` declares names nothing else, and neither does `module.exports`.
                 if n.role is .Left && nodes[b.parent[i].to_u64()].kind is .Assignment && b.of[b.parent[i].to_u64()] != 0 { continue }
                 if b.common && ts.is_whole(u.source(), node) { continue }
-                if p.path(id, node, 0) is .Some(target) { out.push(Mention { node: ts.child(nodes, node, .Name), target }) }
+                if p.path(id, node) is .Some(target) { out.push(Mention { node: ts.child(nodes, node, .Name), target }) }
             }
             .ImportType => {
                 let name = ts.child(nodes, node, .Name)
                 if name != 0 {
                     if p.module_at(id, nodes[ts.child(nodes, node, .Specifier).to_u64()].first) is .Some(m) {
-                        let whole = if p.exported(m, ts.EQUALS, 0) is .Some(v) { v } else { p.module_symbol(m) }
+                        let whole = if p.exported(m, ts.EQUALS) is .Some(v) { v } else { p.module_symbol(m) }
                         let _ = p.chain(id, name, whole, mut out)
                     }
                 }
@@ -67,12 +67,12 @@ pub fn Program.mentions(p: Program, id: u32) -> Vec<Mention> {
     }
     for i in 0..b.free.len() {
         let f = b.free[i]
-        if blocks { if p.in_merged_space(id, f.node, f.name, 0) is .Some(target) { out.push(Mention { node: f.node, target }); continue } }
+        if blocks { if p.in_merged_space(id, f.node, f.name) is .Some(target) { out.push(Mention { node: f.node, target }); continue } }
         if p.globals.get_view(f.name) is .Some(refs) {
             for k in 0..refs.len() {
                 // What a library declares for everyone is not worth an entry.
                 if p.about(refs[k].unit).library { continue }
-                if p.follow(refs[k], 0) is .Some(target) { out.push(Mention { node: f.node, target }) }
+                if p.follow(refs[k]) is .Some(target) { out.push(Mention { node: f.node, target }) }
             }
         }
     }
@@ -89,7 +89,7 @@ fn Program.chain(p: Program, unit: u32, id: u32, whole: Ref, mut out: Vec<Mentio
         if p.chain(unit, n.first, whole, mut out) is .Some(r) { owner = r } else { return .None }
         name = ts.child(u.tree.nodes, id, .Name)
     }
-    let found = p.static_member(owner, ts.key_name(u.source(), name), 0)
+    let found = p.static_member(owner, ts.key_name(u.source(), name))
     if found is .Some(target) { out.push(Mention { node: name, target }) }
     found
 }
@@ -140,7 +140,7 @@ fn Program.base_class(p: Program, unit: u32, node: u32) -> Option<Ref> {
         let h = nodes[at.to_u64()]
         if h.kind is .Heritage && !h.has(ts.GLOBAL) {
             let name = ts.unwrapped(p.unit(unit).source(), nodes[h.first.to_u64()].first)
-            if nodes[name.to_u64()].kind is .Ident | .Access { if p.path(unit, name, 0) is .Some(r) { if p.is_class(r.unit, r.symbol) { return .Some(r) } } }
+            if nodes[name.to_u64()].kind is .Ident | .Access { if p.path(unit, name) is .Some(r) { if p.is_class(r.unit, r.symbol) { return .Some(r) } } }
             return .None
         }
         at = h.next

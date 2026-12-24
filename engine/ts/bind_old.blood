@@ -65,7 +65,6 @@ fn Binder.old_members(mut b: Binder, s: Source) {
     if b.script {
         for id in sets { if s.nodes[id.to_u64()].kind is .Assignment { b.fill_in(s, id) } }
         b.b.owners.sort_by { x, y => x.node.cmp(y.node) }
-        if b.makers { b.resolve_types() }
     }
 }
 
@@ -231,7 +230,6 @@ fn Binder.maker(mut b: Binder, s: Source, symbol: u32) {
     let node = b.b.decls[decl.to_u64()].node
     if s.nodes[node.to_u64()].kind is .Class | .ClassExpression { return }
     b.b.symbols[symbol.to_u64()].flags |= MAKER | TYPE
-    b.makers = true
     let _ = b.members_of(s, symbol)
     let f = if s.nodes[node.to_u64()].kind is .Function { node } else { b.start_of(s, decl) }
     if s.nodes[f.to_u64()].kind is .Function | .FunctionExpression { b.own(f, symbol, false) }

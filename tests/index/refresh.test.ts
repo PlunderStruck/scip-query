@@ -3,6 +3,7 @@ import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { type Edit, edited, edits } from '../support/edits.js';
 import { contentsOf } from '../support/index-contents.js';
+import { javascriptPrograms } from '../support/javascript.js';
 import { programs } from '../support/program.js';
 import { type Files, TestProject } from '../support/project.js';
 import { typedPrograms } from '../support/typed-program.js';
@@ -58,36 +59,30 @@ function named(files: Files, naming: keyof typeof NAMING): Files {
 
 test('refreshing after any edits gives the index a new one would be', async () => {
   const rounds = fc.array(fc.array(edits, { minLength: 1, maxLength: 3 }), { minLength: 1, maxLength: 5, size: 'max' });
+  const typedOrNot = fc.oneof(typedPrograms, javascriptPrograms);
   const namings = fc.constantFrom<keyof typeof NAMING>('relative', 'package', 'own');
   await fc.assert(
-    fc.asyncProperty(
-      typedPrograms,
-      programs,
-      typedPrograms,
-      rounds,
-      namings,
-      async (typed, plain, spare, plan, naming) => {
-        const start = { ...within('typed', typed.files), ...plain.files, ...BYSTANDERS, ...KIT };
-        const project = new TestProject(named(start, naming));
-        project.git('init', '-q');
-        let files: Files = { ...project.files(), ...start };
-        const sources = { original: files, spare: within('typed', spare.files) };
-        const fresh = join(project.root, '../fresh/index.db');
-        const history: Edit[][] = [];
-        try {
+    fc.asyncProperty(typedOrNot, programs, typedOrNot, rounds, namings, async (typed, plain, spare, plan, naming) => {
+      const start = { ...within('typed', typed.files), ...plain.files, ...BYSTANDERS, ...KIT };
+      const project = new TestProject(named(start, naming));
+      project.git('init', '-q');
+      let files: Files = { ...project.files(), ...start };
+      const sources = { original: files, spare: within('typed', spare.files) };
+      const fresh = join(project.root, '../fresh/index.db');
+      const history: Edit[][] = [];
+      try {
+        await project.index();
+        for (const round of plan) {
+          history.push(round);
+          files = round.reduce<Files>((now, edit) => edited(now, edit, sources), files);
+          project.become(named(files, naming));
           await project.index();
-          for (const round of plan) {
-            history.push(round);
-            files = round.reduce<Files>((now, edit) => edited(now, edit, sources), files);
-            project.become(named(files, naming));
-            await project.index();
-            await project.index({ force: true, database: fresh });
-            expect(contentsOf(project.database), JSON.stringify(history)).toEqual(contentsOf(fresh));
-          }
-        } finally {
-          project.delete();
+          await project.index({ force: true, database: fresh });
+          expect(contentsOf(project.database), JSON.stringify(history)).toEqual(contentsOf(fresh));
         }
-      },
-    ),
+      } finally {
+        project.delete();
+      }
+    }),
   );
 });

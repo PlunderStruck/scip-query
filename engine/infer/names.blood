@@ -47,12 +47,12 @@ fn Checker.member_at(mut c: Checker, p: project.Program, mut told: Told, id: u32
         match n.kind {
             .Call | .New => if c.leans_on(p, id, node) { let _ = c.type_of(p, id, node) },
             .Access => {
-                if p.path(id, node, 0) is .Some(_) { return }
+                if p.path(id, node) is .Some(_) { return }
                 let t = c.type_of(p, id, n.first)
                 c.tell(p, mut told, t, kid(p, id, node, .Name))
             }
             .QualifiedName => {
-                if p.path(id, node, 0) is .Some(_) { return }
+                if p.path(id, node) is .Some(_) { return }
                 if !in_type_query(p, id, node) { return }
                 let t = c.typeof_path(p, id, n.first)
                 c.tell(p, mut told, t, kid(p, id, node, .Name))
@@ -176,7 +176,7 @@ fn Checker.tell_keys(mut c: Checker, p: project.Program, mut told: Told, id: u32
         let shown = name
         if node_of(p, unit, name).kind is .ComputedName { shown = node_of(p, unit, name).first; if !(node_of(p, unit, shown).kind is .Str | .TemplateFull) { shown = 0 } }
         // `{ name }` is about the value; only when that is nobody's in particular is it about the contract.
-        if k.kind is .Shorthand { if p.path(unit, name, 0) is .Some(r) { if !p.about(r.unit).library { shown = 0 } } }
+        if k.kind is .Shorthand { if p.path(unit, name) is .Some(r) { if !p.about(r.unit).library { shown = 0 } } }
         if shown != 0 && k.kind is .PropertyAssignment | .Method | .Getter | .Setter | .Shorthand {
             let prop = c.property(p, t, ts.key_name(p.unit(unit).source(), shown))
             if prop == UNSURE_PROP { told.unsure.push(shown) } else if prop > ANY_PROP { c.note(p, mut told, prop, shown, true); if kept { told.kept.push(shown) } }

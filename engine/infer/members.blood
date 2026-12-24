@@ -544,7 +544,7 @@ fn Checker.bases(mut c: Checker, p: project.Program, unit: u32, symbol: u32, arg
 fn Checker.base_instance(mut c: Checker, p: project.Program, unit: u32, id: u32, m: u32) -> u32 {
     let args = c.arguments(p, unit, id, m)
     let e = kid(p, unit, id, .Expr)
-    if p.path(unit, e, 0) is .Some(r) {
+    if p.path(unit, e) is .Some(r) {
         if r.symbol != 0 && (symbol_of(p, r).flags & ts.TYPE) != 0 {
             let at = symbol_of(p, r).first
             while at != 0 { let d = decl_of(p, r.unit, at); if node_of(p, r.unit, d.node).kind is .Class | .ClassExpression { return c.refer(p, r, args, m) }; at = d.next }
@@ -679,13 +679,13 @@ fn Checker.spreadable(mut c: Checker, t: u32) -> u32 {
 /// Members of a value itself: exports, statics, enum members.
 fn Checker.value_property(mut c: Checker, p: project.Program, n: Type, name: u64) -> u32 {
     let r = project.Ref { unit: n.a, symbol: n.b }
-    if p.static_member(r, name, 0) is .Some(found) {
+    if p.static_member(r, name) is .Some(found) {
         if found.symbol == 0 { let v = c.value_of(p, found); let q = c.known_prop(v); return q }
         return c.member_prop(p, found.unit, found.symbol, n.c, MISSING)
     }
     if r.symbol == 0 {
         // `import x from 'commonjs'` seen as a whole.
-        if p.exported(project.Module { unit: n.a, table: 0 }, ts.EQUALS, 0) is .Some(value) { let v = c.value_of(p, value); return c.property(p, v, name) }
+        if p.exported(project.Module { unit: n.a, table: 0 }, ts.EQUALS) is .Some(value) { let v = c.value_of(p, value); return c.property(p, v, name) }
         return ABSENT
     }
     let at = symbol_of(p, r).first
@@ -964,7 +964,7 @@ fn Checker.gather_names(mut c: Checker, p: project.Program, t: u32, mut out: Vec
             let r = project.Ref { unit: n.a, symbol: n.b }
             if r.symbol == 0 {
                 let found: Vec<(u32, u32)> = []
-                p.exported_names(project.Module { unit: n.a, table: 0 }, 0, mut found)
+                p.exported_names(project.Module { unit: n.a, table: 0 }, mut found)
                 for f in found { let id = c.key_text(p, f.0, f.1); if id != MISSING { out.push(id) } }
                 return true
             }

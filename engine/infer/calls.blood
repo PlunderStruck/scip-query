@@ -25,20 +25,20 @@ fn Checker.call_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n: 
         let path = kid(p, unit, id, .Arg)
         if p.module_at(unit, path) is .Some(m) {
             let whole = p.module_symbol(m)
-            let t = if p.exported(m, ts.EQUALS, 0) is .Some(v) { c.value_of(p, v) } else { c.value_of(p, whole) }
+            let t = if p.exported(m, ts.EQUALS) is .Some(v) { c.value_of(p, v) } else { c.value_of(p, whole) }
             let r = c.known.promise
             return if t == UNSURE { UNSURE } else { c.named_with(r, t) }
         }
         return UNSURE
     }
-    if k.kind is .Ident && p.unit(unit).bound.common { if p.path(unit, id, 0) is .Some(r) { return c.value_of(p, r) } }
+    if k.kind is .Ident && p.unit(unit).bound.common { if p.path(unit, id) is .Some(r) { return c.value_of(p, r) } }
     if k.kind is .Access && p.unit(unit).bound.script && says(p, unit, callee, b"Object.create") {
         // The library says it gives anything. It gives what has all that the argument has.
         let from = kid(p, unit, id, .Arg)
         let t = c.type_of(p, unit, from)
         return if from == 0 || t is UNSURE | ANY | NULL { ANY } else { t }
     }
-    if k.kind is .Ident && says(p, unit, callee, b"require") && p.path(unit, callee, 0) is .None { return UNSURE }
+    if k.kind is .Ident && says(p, unit, callee, b"require") && p.path(unit, callee) is .None { return UNSURE }
     let call = c.resolve(p, unit, id)
     if call == MISSING { return UNSURE }
     if !c.calls[call.to_u64()].done { c.cut += 1; return UNSURE }
@@ -887,7 +887,7 @@ fn Checker.declared_type(mut c: Checker, p: project.Program, unit: u32, id: u32)
     let n = node_of(p, unit, id)
     match n.kind {
         .Ident => {
-            if p.path(unit, id, 0) is .Some(r) {
+            if p.path(unit, id) is .Some(r) {
                 // A variable that takes its type from what is assigned expects nothing.
                 let d = decl_of(p, r.unit, symbol_of(p, r).first)
                 if r.symbol != 0 && node_of(p, r.unit, d.node).kind is .VarDecl && kid(p, r.unit, d.node, .Type) == 0 && kid(p, r.unit, d.node, .Init) == 0 { return UNSURE }
@@ -934,7 +934,9 @@ fn Checker.expected_result(mut c: Checker, p: project.Program, unit: u32, id: u3
     let n = node_of(p, unit, id)
     let written = kid(p, unit, id, .Type)
     let t = MISSING
+    let said = if written == 0 { c.said_signature(p, unit, id) } else { 0 }
     if written != 0 { t = c.written(p, unit, written, 0) }
+    else if said != 0 { t = c.returned(p, said) }
     else if n.kind is .Arrow | .FunctionExpression || (n.kind is .Method && node_of(p, unit, up(p, unit, id)).kind is .Object) {
         let sig = c.expected_signature(p, unit, id, open)
         if sig == UNSURE { return MISSING }

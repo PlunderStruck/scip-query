@@ -328,6 +328,7 @@ fn Binder.variable(mut b: Binder, s: Source, id: u32, n: Node, given: At) {
         inner.owner = true
         inner.place = b.place(named)
         if init != 0 && s.nodes[init.to_u64()].kind is .Arrow | .FunctionExpression { inner.body = child(s.nodes, init, .Body) }
+        if init != 0 && s.nodes[init.to_u64()].kind is .ClassExpression { inner.given_value = init; inner.held = b.name(c.of, written(s, name), .Type) }
     }
     b.rest(s, id, name, inner)
 }
@@ -465,8 +466,9 @@ pub const CONSTRUCTOR: u64 = 3
 
 fn Binder.class(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
     let name = child(s.nodes, id, .Name)
-    let given = id == c.given_value
-    let named = if given { let shown = if name != 0 { name } else { c.given_name }; let owner = b.owner_of_given(s, key_name(s, shown)); b.name(owner, written(s, shown), .Type) } else if name != 0 { b.name(c.of, written(s, name), .Type) } else { NONE }
+    let held = id == c.given_value && c.held.exists()
+    let given = id == c.given_value && !held
+    let named = if held { NONE } else if given { let shown = if name != 0 { name } else { c.given_name }; let owner = b.owner_of_given(s, key_name(s, shown)); b.name(owner, written(s, shown), .Type) } else if name != 0 { b.name(c.of, written(s, name), .Type) } else { NONE }
     let outside = c.table
     let decl: u32 = 0
     if n.kind is .ClassExpression {
@@ -480,12 +482,12 @@ fn Binder.class(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
             if (n.flags & DEFAULT) != 0 { b.export(c.table, DEFAULT_NAME, .Local, b.b.decls[decl.to_u64()].symbol) }
         }
     }
-    let inner = c.under(named)
+    let inner = c.under(if held { c.held } else { named })
     inner.table = b.open(outside, id)
     inner.members = b.open(inner.table, id)
     b.close(inner.members)
     b.b.decls[decl.to_u64()].members = inner.members
-    if b.script { inner.fields = inner.members; inner.fields_of = named }
+    if b.script { inner.fields = inner.members; inner.fields_of = inner.of }
     if c.top && name != 0 && !(n.kind is .ClassExpression) { inner.owner = true; inner.place = b.place(named) }
     b.rest(s, id, name, inner)
     b.close(inner.table)

@@ -60,6 +60,7 @@ pub fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.t
                 let unit = p.paths.get_cloned(part[0]) ?? 0
                 let c = infer.Checker.new(p)
                 if mode == "replay" { let _ = c.members(p, unit) }
+                if i == 3 || part[0] != args[i - 1].split(":")[0] { std.sys.Stdio.write_out(p.leads(unit))? }
                 std.sys.Stdio.write_out("== ${args[i]}\n${c.explain(p, unit, std.num.parse_u64(part[1]) ?? 0, std.num.parse_u64(part[2]) ?? 0)}")?
             }
         }
