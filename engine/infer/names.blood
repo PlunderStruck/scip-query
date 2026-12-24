@@ -8,6 +8,8 @@ pub struct Told {
     keys: Vec<project.Mention>
     /// Keys of object literals that follow a type and still have a life of their own.
     kept: Vec<u32>
+    /// Keys that make nothing: what `({ a } = b)` takes from `b`.
+    taken: Vec<u32>
     /// Names whose owner's type is not known for certain.
     unsure: Vec<u32>
     /// Names of members that lead nowhere, mostly because nothing says what their owner is.
@@ -30,7 +32,7 @@ pub struct Override { name: u32, member: project.Ref, base: project.Ref }
 pub fn Checker.members(mut c: Checker, p: project.Program, id: u32) -> Told {
     let started = std.perf.now_ns()
     c.depth = 0
-    let told = Told { unit: id, mentions: [], keys: [], kept: [], unsure: [], loose: [], overrides: [], steps: 0, spent: false, took: 0, worst: 0, worst_steps: 0 }
+    let told = Told { unit: id, mentions: [], keys: [], kept: [], taken: [], unsure: [], loose: [], overrides: [], steps: 0, spent: false, took: 0, worst: 0, worst_steps: 0 }
     c.members_in(p, mut told, id, p.unit(id).tree.root)
     told.took = std.perf.now_ns() - started
     told
@@ -211,7 +213,7 @@ fn Checker.tell_override(mut c: Checker, p: project.Program, mut told: Told, nam
     let k: u64 = 0
     while k < c.size(refs) {
         let base = project.Ref { unit: c.item(refs, k), symbol: c.item(refs, k + 1) }
-        if !p.about(base.unit).library && base != member { told.overrides.push(Override { name, member, base }) }
+        if base != member { told.overrides.push(Override { name, member, base }) }
         k += 2
     }
 }
@@ -279,6 +281,8 @@ fn Checker.keeps_its_type(mut c: Checker, p: project.Program, unit: u32, object:
 fn Checker.tell_keys(mut c: Checker, p: project.Program, mut told: Told, id: u32) {
     let unit = told.unit
     if node_of(p, unit, id).first == 0 { return }
+    let apart = c.taken_apart(p, unit, id)
+    if apart != MISSING { c.tell_taken(p, mut told, id, apart); return }
     let made = c.shapes_asked_for(p, unit, id)
     if made.len() == 0 { return }
     let kept = c.keeps_its_type(p, unit, id)
@@ -288,9 +292,45 @@ fn Checker.tell_keys(mut c: Checker, p: project.Program, mut told: Told, id: u32
         if k.kind is .PropertyAssignment | .Method | .Getter | .Setter | .Shorthand {
             let shown = kid(p, unit, at, .Name)
             if node_of(p, unit, shown).kind is .ComputedName { shown = node_of(p, unit, shown).first; if !(node_of(p, unit, shown).kind is .Str | .TemplateFull) { shown = 0 } }
-            if shown != 0 && c.tell_key(p, mut told, made, shown) && kept { told.kept.push(shown) }
+            if shown != 0 && c.tell_key(p, mut told, made, shown) && kept {
+                told.kept.push(shown)
+                c.tell_borrowed(p, mut told, made, at, shown)
+            }
         }
         at = k.next
+    }
+}
+
+/// Keys of `({ a, b: c } = value)`, which name properties of the value.
+fn Checker.tell_taken(mut c: Checker, p: project.Program, mut told: Told, id: u32, t: u32) {
+    let source = p.unit(told.unit).source()
+    let at = node_of(p, told.unit, id).first
+    while at != 0 {
+        let k = node_of(p, told.unit, at)
+        let name = if k.kind is .PropertyAssignment | .Shorthand { kid(p, told.unit, at, .Name) } else { 0 }
+        at = k.next
+        if name == 0 || ts.key_name(source, name) == 0 { continue }
+        told.taken.push(name)
+        let prop = c.property(p, t, ts.key_name(source, name))
+        if prop == UNSURE_PROP { told.unsure.push(name) }
+        if prop is ABSENT | ANY_PROP | UNSURE_PROP { told.loose.push(name) } else { c.note(p, mut told.keys, prop, name, false) }
+    }
+}
+
+/// A key with a life of its own that also fills a property of an installed package.
+fn Checker.tell_borrowed(mut c: Checker, p: project.Program, mut told: Told, made: Vec<u32>, member: u32, name: u32) {
+    let u = p.unit(told.unit)
+    let own = project.Ref { unit: told.unit, symbol: decl_of(p, told.unit, u.bound.of[member.to_u64()]).symbol }
+    for t in made {
+        let prop = c.property(p, t, ts.key_name(u.source(), name))
+        if prop <= ANY_PROP { continue }
+        let refs = c.props[prop.to_u64()].refs
+        let k: u64 = 0
+        while k < c.size(refs) {
+            let base = project.Ref { unit: c.item(refs, k), symbol: c.item(refs, k + 1) }
+            if p.about(base.unit).library { told.overrides.push(Override { name, member: own, base }) }
+            k += 2
+        }
     }
 }
 

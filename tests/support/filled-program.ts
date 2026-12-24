@@ -101,7 +101,7 @@ const ELEMENTS = `    interface Element {
     interface IntrinsicElements {
       box: { id?: string; name?: string; value?: number; next?: { id: string } };
     }`;
-const JSX_FILES = [
+const JSX_FILES: Files[] = [
   { 'src/elements.d.ts': `export {};\ndeclare global {\n  namespace JSX {\n${ELEMENTS}\n  }\n}\n` },
   {
     'src/react.d.ts': `export = React;\nexport as namespace React;\ndeclare namespace React {\n  namespace JSX {\n${ELEMENTS}\n  }\n}\n`,
@@ -316,9 +316,45 @@ class Writer {
           this.#choose(2) === 0 ? `export const ${name} = create(${takes}, ${value()});` : this.#below(takes, value()),
         ].join('\n'),
       () => `export const ${name} = follow({ state: given<${as}>(), change: (state) => state, done: () => 1 });`,
+      () => `export function ${name}({ held = ${value()} }: { held?: ${as} }) {\n return held;\n}`,
+      () => `export const { held: ${name} = ${value()} } = given<{ held?: ${as} }>();`,
+      () => `export const [${name} = ${value()}] = given<${as}[]>();`,
+      () => this.#takenApart(name),
       () => this.#choiceUse(name),
       () => this.#changed(name),
     ])();
+  }
+
+  /** Puts the properties of a value into variables that are there already. */
+  #takenApart(name: string): string {
+    const shape = this.#one(this.#shapes);
+    const variables = new Set<string>();
+    const pattern = (of: Shape, depth: number): string => {
+      const parts = [...this.#fieldsOf(of)].flatMap(([field, { type, optional }]) => {
+        if (this.#choose(3) === 2) return [];
+        const absent = this.#choose(3) === 2 ? ` = ${this.#value(type, 2)}` : '';
+        // What may be missing cannot be taken apart further.
+        if (type.is === 'shape' && depth > 0 && (!optional || absent))
+          return [`${field}: ${pattern(type.shape, depth - 1)}${absent}`];
+        const variable = this.#choose(2) === 0 ? field : this.#name('part');
+        variables.add(variable);
+        return [`${variable === field ? field : `${field}: ${variable}`}${absent}`];
+      });
+      return `{ ${parts.join(', ')} }`;
+    };
+    const whole = pattern(shape, 2);
+    const taken = this.#one([
+      `(${whole} = given<${shape.name}>());`,
+      `[${whole}] = given<${shape.name}[]>();`,
+      `for (${whole} of given<${shape.name}[]>()) void 0;`,
+    ]);
+    return [
+      `export function ${name}() {`,
+      ...[...variables].map((variable) => ` let ${variable}: any;`),
+      ` ${taken}`,
+      ` return [${[...variables].join(', ')}];`,
+      '}',
+    ].join('\n');
   }
 
   /** A class that takes over the constructor of another one. */

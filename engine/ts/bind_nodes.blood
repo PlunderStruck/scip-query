@@ -140,6 +140,9 @@ fn Binder.visit(mut b: Binder, s: Source, id: u32, given: At) {
             let v = s.nodes[value.to_u64()].kind
             let named = if c.lasting && value != 0 && !(v is .Ident) && required_path(s, value) == 0 { let owner = b.owner_of_given(s, key_name(s, name)); b.name(owner, raw, if v is .Arrow | .FunctionExpression { .Method } else { .Term }) }
                 else { b.counted(s, id, NONE, raw, hash_name(raw), c.place) }
+            // `{ a: 1, a: 2 }` has one property.
+            let same = b.b.find(c.members, key_name(s, name), false)
+            if same != 0 && key_name(s, name) != 0 { named = b.b.decls[b.b.symbols[same.to_u64()].first.to_u64()].text }
             b.declare(c.members, key_name(s, name), VALUE | MEMBER, id, name, named)
             let inner = c.under(named)
             if n.kind is .Shorthand { b.mention(s, name, c.table, VALUE) }
@@ -162,9 +165,10 @@ fn Binder.visit(mut b: Binder, s: Source, id: u32, given: At) {
         .QualifiedName => b.leftmost(s, id, c.table, SPACES),
         .TypeReference => {
             let name = child(s.nodes, id, .Name)
-            let named = b.name(c.of, written(s, name), .Meta)
             if s.nodes[name.to_u64()].kind is .Ident { b.mention(s, name, c.table, TYPE) } else { b.leftmost(s, name, c.table, SPACES) }
-            b.rest(s, id, name, c.under(named))
+            let inner = c.inside(n.kind)
+            inner.annotates = c.annotates
+            b.rest(s, id, name, inner)
         }
         .TypeQuery => {
             let name = child(s.nodes, id, .Name)
@@ -361,7 +365,7 @@ fn Binder.binding_element(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
 fn Binder.parameter(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
     let name = child(s.nodes, id, .Name)
     let plain = s.nodes[name.to_u64()].kind is .Ident
-    let named = b.name(c.of, written(s, name), .Param)
+    let named = if plain { b.name(c.of, written(s, name), .Param) } else { b.name(c.of, pattern_name(s, b.b.parent[id.to_u64()], id), .Param) }
     let inner = c.under(named)
     if c.owner { inner.owner = true; inner.place = b.place(named) }
     if plain {
@@ -374,6 +378,17 @@ fn Binder.parameter(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
         b.pattern(s, name, names)
     }
     b.rest(s, id, name, inner)
+}
+
+/// What to call a parameter that is taken apart at once, as in `({ a, b }) => …`: `{0}` for the first.
+fn pattern_name(s: Source, owner: u32, id: u32) -> Vec<u8> {
+    let before: u64 = 0
+    let at = s.nodes[owner.to_u64()].first
+    while at != 0 && at != id { if s.nodes[at.to_u64()].kind is .Parameter { before += 1 }; at = s.nodes[at.to_u64()].next }
+    let out: Vec<u8> = ['{']
+    out.push_u64(before)
+    out.push('}')
+    out
 }
 
 fn Binder.type_parameter(mut b: Binder, s: Source, id: u32, n: Node, c: At) {

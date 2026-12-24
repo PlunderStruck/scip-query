@@ -91,10 +91,7 @@ fn Checker.variable_type(mut c: Checker, p: project.Program, r: project.Ref, id:
     }
     let loop_ = up(p, r.unit, list)
     match node_of(p, r.unit, loop_).kind {
-        .ForOf => {
-            let t = c.type_of(p, r.unit, kid(p, r.unit, loop_, .Expr))
-            c.element_by(p, t, if (node_of(p, r.unit, loop_).flags & ts.ASYNC) != 0 { ASYNC_ITERATOR } else { ITERATOR })
-        }
+        .ForOf => c.looped(p, r.unit, loop_),
         .ForIn => STRING,
         _ => c.assigned_type(p, r, UNDEFINED),
     }
@@ -140,57 +137,94 @@ fn Checker.assigned_type(mut c: Checker, p: project.Program, r: project.Ref, sta
     if unknown && (out.len() == 0 || (out.len() == 1 && out[0] is UNDEFINED | NULL)) { UNSURE } else { c.union(out) }
 }
 
-/// What `{ a, b: [c] } = value` gives each name.
+/// What `{ a, b: [c] = [] } = value` gives each name.
 pub fn Checker.binding_type(mut c: Checker, p: project.Program, unit: u32, id: u32) -> u32 {
+    let t = c.bound_from(p, unit, id)
+    let n = node_of(p, unit, id)
+    if n.has(ts.REST) && c.at(t).is_ is .Tuple { return t }
+    let init = kid(p, unit, id, .Init)
+    if init == 0 || t == UNSURE { return t }
+    let other = c.type_of(p, unit, init)
+    let f = c.force(p, t)
+    let w = c.widen(other)
+    let had = c.without_undefined(f)
+    // A default that adds nothing new is not worth a union.
+    if other == UNSURE || had == NEVER { return if had == NEVER { w } else { had } }
+    c.union_of(had, w)
+}
+
+/// What an element of a pattern finds in the value, whatever it does when there is nothing.
+pub fn Checker.bound_from(mut c: Checker, p: project.Program, unit: u32, id: u32) -> u32 {
     let pattern = up(p, unit, id)
     let whole = c.pattern_type(p, unit, pattern)
     if whole == UNSURE { return UNSURE }
     let n = node_of(p, unit, id)
-    let t = UNSURE
     if node_of(p, unit, pattern).kind is .ObjectPattern {
         if n.has(ts.REST) { return c.rest_of(p, unit, id, whole) }
         let key = kid(p, unit, id, .PropertyName)
         if key == 0 { key = kid(p, unit, id, .Name) }
         let name = ts.key_name(p.unit(unit).source(), key)
-        if name == 0 {
-            let k = c.type_of(p, unit, node_of(p, unit, key).first)
-            t = c.indexed(p, whole, k)
-        } else {
-            let prop = c.property(p, whole, name)
-            t = c.type_of_prop(p, prop)
-        }
-    } else {
-        let i: u64 = 0
-        let at = node_of(p, unit, pattern).first
-        while at != 0 && at != id { i += 1; at = node_of(p, unit, at).next }
-        let f0 = c.force(p, whole)
-        let f = c.present(f0)
-        let q = c.at(f)
-        if q.is_ is .Tuple {
-            if n.has(ts.REST) {
-                let elements: Vec<u32> = []
-                let holds: Vec<u32> = []
-                for k in i..c.size(q.a) { elements.push(c.item(q.a, k)); holds.push(c.item(q.b, k)) }
-                return c.tuple(elements, holds, false)
-            }
-            let e = c.tuple_element(q, i)
-            t = if e == MISSING { UNDEFINED } else { e }
-        } else {
-            let e = c.element_of(p, f)
-            t = if n.has(ts.REST) { c.array_of(e) } else { e }
-        }
+        if name == 0 { let k = c.type_of(p, unit, node_of(p, unit, key).first); return c.indexed(p, whole, k) }
+        let prop = c.property(p, whole, name)
+        return c.type_of_prop(p, prop)
     }
-    let init = kid(p, unit, id, .Init)
-    if init != 0 && t != UNSURE {
-        let other = c.type_of(p, unit, init)
-        let f = c.force(p, t)
-        let w = c.widen(other)
-        let had = c.without_undefined(f)
-        // A default that adds nothing new is not worth a union.
-        if other == UNSURE || had == NEVER { return if had == NEVER { w } else { had } }
-        return c.union_of(had, w)
+    let i: u64 = 0
+    let at = node_of(p, unit, pattern).first
+    while at != 0 && at != id { i += 1; at = node_of(p, unit, at).next }
+    c.place_in(p, whole, i, n.has(ts.REST))
+}
+
+/// What the element at `i` of a pattern takes from a list, alone or with all after it.
+fn Checker.place_in(mut c: Checker, p: project.Program, whole: u32, i: u64, rest: bool) -> u32 {
+    let f0 = c.force(p, whole)
+    let f = c.present(f0)
+    let q = c.at(f)
+    if !(q.is_ is .Tuple) { let e = c.element_of(p, f); return if rest { c.array_of(e) } else { e } }
+    if rest {
+        let elements: Vec<u32> = []
+        let holds: Vec<u32> = []
+        for k in i..c.size(q.a) { elements.push(c.item(q.a, k)); holds.push(c.item(q.b, k)) }
+        return c.tuple(elements, holds, false)
     }
-    t
+    let e = c.tuple_element(q, i)
+    if e == MISSING { UNDEFINED } else { e }
+}
+
+/// What an object or array takes apart where it does not make a value but says where to put one, as in `({ a } = b)`. MISSING where it makes one.
+pub fn Checker.taken_apart(mut c: Checker, p: project.Program, unit: u32, id: u32) -> u32 {
+    let holder = up(p, unit, id)
+    let n = node_of(p, unit, holder)
+    let role = node_of(p, unit, id).role
+    match n.kind {
+        .Assignment => {
+            if !(role is .Left) || n.flags != ts.OP_ASSIGN { return MISSING }
+            // In `[{ a } = {}] = b` the value only stands in for one that is not there.
+            let around = c.taken_apart(p, unit, holder)
+            if around == MISSING { c.type_of(p, unit, kid(p, unit, holder, .Right)) } else { let t = c.force(p, around); c.present(t) }
+        }
+        .ForOf => if role is .Init { c.looped(p, unit, holder) } else { MISSING },
+        .PropertyAssignment => {
+            let whole = if role is .Init { c.taken_apart(p, unit, up(p, unit, holder)) } else { MISSING }
+            if whole is MISSING | UNSURE { return whole }
+            let prop = c.property(p, whole, ts.key_name(p.unit(unit).source(), kid(p, unit, holder, .Name)))
+            c.type_of_prop(p, prop)
+        }
+        .Array => {
+            let whole = c.taken_apart(p, unit, holder)
+            if whole is MISSING | UNSURE { return whole }
+            let i: u64 = 0
+            let at = n.first
+            while at != id { i += 1; at = node_of(p, unit, at).next }
+            c.place_in(p, whole, i, false)
+        }
+        _ => MISSING,
+    }
+}
+
+/// What `for (… of list)` takes from the list each time.
+fn Checker.looped(mut c: Checker, p: project.Program, unit: u32, loop_: u32) -> u32 {
+    let t = c.type_of(p, unit, kid(p, unit, loop_, .Expr))
+    c.element_by(p, t, if (node_of(p, unit, loop_).flags & ts.ASYNC) != 0 { ASYNC_ITERATOR } else { ITERATOR })
 }
 
 /// `...rest` in an object pattern: everything the others did not take.
@@ -211,10 +245,7 @@ pub fn Checker.pattern_type(mut c: Checker, p: project.Program, unit: u32, patte
             let init = kid(p, unit, holder, .Init)
             if init != 0 { return c.type_of(p, unit, init) }
             let loop_ = up(p, unit, up(p, unit, holder))
-            if node_of(p, unit, loop_).kind is .ForOf {
-                let t = c.type_of(p, unit, kid(p, unit, loop_, .Expr))
-                return c.element_by(p, t, if (node_of(p, unit, loop_).flags & ts.ASYNC) != 0 { ASYNC_ITERATOR } else { ITERATOR })
-            }
+            if node_of(p, unit, loop_).kind is .ForOf { return c.looped(p, unit, loop_) }
             UNSURE
         }
         .Parameter => c.parameter_type(p, unit, holder),

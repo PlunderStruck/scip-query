@@ -81,14 +81,14 @@ const IMPORTS_TABLE: str = "CREATE TABLE imports (
   FOREIGN KEY (document_id) REFERENCES documents(id)
 )"
 
-/// `member_id` is 0 for a member of a class inside a function, which has no name of its own.
+/// `member_id` is 0 for a member of a class inside a function, which has no name of its own, and `base_id` for one of an
+/// installed package.
 const OVERRIDES: str = "CREATE TABLE overrides (
   base_id INTEGER NOT NULL,
   member_id INTEGER NOT NULL,
   document_id INTEGER NOT NULL,
   line INTEGER NOT NULL,
   PRIMARY KEY (base_id, member_id, document_id, line),
-  FOREIGN KEY (base_id) REFERENCES global_symbols(id),
   FOREIGN KEY (document_id) REFERENCES documents(id)
 ) WITHOUT ROWID"
 
@@ -139,7 +139,7 @@ pub fn Doc.hash(d: Doc, p: project.Program, names: Names) -> u64 {
     for o in d.overrides {
         let member = names.of(o.unit, o.decl)
         h = mix(h, if o.decl == 0 { 1 } else { names.hashes[member.to_u64() - 1] })
-        h = mix(h, names.hashes[names.of(o.base_unit, o.base_decl).to_u64() - 1])
+        h = mix(h, if o.base_decl == 0 { 1 } else { names.hashes[names.of(o.base_unit, o.base_decl).to_u64() - 1] })
     }
     // Small enough for a JavaScript number.
     h >> 12
@@ -252,7 +252,8 @@ pub fn save(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, 
     for i in 0..docs.len() {
         for o in docs[i].overrides {
             let member = if o.decl == 0 { 0 } else { names.of(o.unit, o.decl).to_u64() }
-            overrides.push((names.of(o.base_unit, o.base_decl).to_u64(), member, i + 1, o.line.to_u64()))
+            let base = if o.base_decl == 0 { 0 } else { names.of(o.base_unit, o.base_decl).to_u64() }
+            overrides.push((base, member, i + 1, o.line.to_u64()))
         }
     }
     schema.push(("table", "overrides", "overrides", sorted_index(mut overrides, mut w, disk), OVERRIDES.clone()))

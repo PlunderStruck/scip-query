@@ -258,7 +258,7 @@ fn Counts.slot(c: Counts, key: u64) -> u64 {
 
 @derive(Copy, Eq)
 @repr(u8)
-priv enum Style { Type, Term, Method, Meta, Param, TypeParam, Space, Getter, Setter }
+priv enum Style { Type, Term, Method, Param, TypeParam, Space, Getter, Setter }
 
 /// Name everything `tree` declares and find what its names stand for.
 /// `prefix` starts the lasting name of whatever the file declares.
@@ -468,7 +468,6 @@ fn Binder.name(mut b: Binder, owner: Span, name: [u8], style: Style) -> Span {
         .Type => b.b.names.push('#'),
         .Term => b.b.names.push('.'),
         .Method | .Getter | .Setter => b.b.names.push_bytes(b"()."),
-        .Meta => b.b.names.push(':'),
         .Param => b.b.names.push(')'),
         .TypeParam => b.b.names.push(']'),
         .Space => b.b.names.push('/'),

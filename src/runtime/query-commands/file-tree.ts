@@ -1,5 +1,6 @@
 import { groupBy } from '../../domain/group-by.js';
 import { count } from '../../domain/wording.js';
+import { displayLine } from '../command-kit/render.js';
 
 /** A file and what there is to say about it: a text beside its name, or rows that each begin with a line number. */
 export interface FileEntry {
@@ -30,15 +31,25 @@ export function fileTree(entries: readonly FileEntry[], indent = '  '): string[]
 }
 
 /** The first files of a list, and how many more there are. */
-export function fewFiles(files: readonly string[], limit = FILES, indent = '  '): string[] {
-  return [
-    ...fileTree(
-      files.slice(0, limit).map((file) => ({ file })),
-      indent,
-    ),
-    ...more(files.length - limit, 'file', indent),
-  ];
-}
+export const fewEntries = (entries: readonly FileEntry[], limit: number, indent = '  '): string[] => [
+  ...fileTree(entries.slice(0, limit), indent),
+  ...more(entries.length - limit, 'file', indent),
+];
+
+/** The same for files there is nothing to say about. */
+export const fewFiles = (files: readonly string[], limit = FILES, indent = '  '): string[] =>
+  fewEntries(
+    files.map((file) => ({ file })),
+    limit,
+    indent,
+  );
+
+/** Lines without a word about them, `src/a.ts:3, 14`. They are zero-based. */
+export const linesPerFile = (places: readonly { file: string; line: number }[]): FileEntry[] =>
+  [...groupBy(places, ({ file }) => file)].map(([file, own]) => ({
+    file,
+    rows: [own.map(({ line }) => displayLine(line)).join(', ')],
+  }));
 
 /** The innermost folder that holds all the files, with a slash at its end, or nothing. */
 export function commonFolder(files: readonly string[]): string {

@@ -229,10 +229,11 @@ export function shortenSymbol(raw: string): string {
 export function nameInFile(raw: string): string {
   const parsed = parseSymbol(raw);
   if (!('descriptors' in parsed)) return shortenSymbol(raw);
-  const names = parsed.descriptors
-    .filter((descriptor) => descriptor.suffix !== 'namespace')
-    .map(shortDescriptorName)
-    .filter(Boolean);
+  const named = parsed.descriptors.filter((descriptor) => descriptor.suffix !== 'namespace');
+  const file = parsed.descriptors.findLastIndex(({ name }) => stripSourceExtension(name) !== name);
+  // A `namespace` comes after the folders and the file.
+  const own = named.length > 0 || file === -1 ? named : parsed.descriptors.slice(file + 1);
+  const names = own.map(shortDescriptorName).filter(Boolean);
   return names.length > 0 ? names.join('.') : shortenSymbol(raw);
 }
 
@@ -249,13 +250,15 @@ export function lookupName(raw: string): string | null {
   return plainName(last) || null;
 }
 
-/** What the engine calls an object or type that has no name. */
-const UNNAMED = /^(?:object|type)Literal\$?\d*$/;
+/** What the engine calls an object or type that has no name, and a parameter that is taken apart at once. */
+export const UNNAMED = /^(?:(?:object|type)Literal\$?\d*|\{\d+\})$/;
 
 function shortDescriptorName(desc: ScipDescriptor): string {
   const name = desc.suffix === 'namespace' ? stripSourceExtension(desc.name) : desc.name;
   if (!name) return '';
   if (UNNAMED.test(name)) return '{…}';
+  // Accessors are used like fields, and the key of an object has a number behind it.
+  if (desc.suffix === 'meta' || /^<[gs]et>/.test(name)) return plainName(desc);
   return desc.suffix === 'method' ? `${name}()` : name;
 }
 

@@ -32,17 +32,15 @@ export function compareOverrides(
     const name = ts.getNameOfDeclaration(declaration) ?? declaration;
     return `${pathIn(file)}:${file.getLineAndCharacterOfPosition(name.getStart(file)).line}`;
   };
-  /** Declarations that have a name in the index, which those inside functions do not. */
   const known = (symbol: ts.Symbol | undefined): string[] =>
     (symbol?.declarations ?? [])
       .filter((one) => own.has(one.getSourceFile()) && !one.getSourceFile().fileName.endsWith('.json'))
-      .map(placeOf)
-      .filter(isNamed);
+      .map(placeOf);
 
-  const compiler = new Set<string>();
+  const above = new Map<string, Set<string>>();
   const add = (base: ts.Symbol | undefined, members: readonly string[]): void => {
-    for (const above of known(base))
-      for (const member of members) if (above !== member) compiler.add(`${above} <- ${member}`);
+    for (const member of members)
+      above.set(member, new Set([...(above.get(member) ?? []), ...known(base).filter((one) => one !== member)]));
   };
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
@@ -70,6 +68,15 @@ export function compareOverrides(
     program.getSemanticDiagnostics(file);
     visit(file);
   }
+
+  /** What is declared inside functions has no name in the index, which goes on to what it stands for itself. */
+  const namedAbove = (member: string, depth = 0): string[] =>
+    [...(above.get(member) ?? [])].flatMap((base) =>
+      isNamed(base) ? [base] : depth < 32 ? namedAbove(base, depth + 1) : [],
+    );
+  const compiler = new Set(
+    [...above.keys()].flatMap((member) => namedAbove(member).map((base) => `${base} <- ${member}`)),
+  );
 
   const engine = new Set<string>();
   for (const row of db.all<{ base: string; member: string | null; file: string; line: number }>(

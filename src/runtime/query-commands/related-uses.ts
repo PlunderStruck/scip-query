@@ -1,8 +1,6 @@
 import type { RelatedMember } from '../../queries/index.js';
-import { groupBy } from '../../domain/group-by.js';
 import { count } from '../../domain/wording.js';
-import { displayLine } from '../command-kit/render.js';
-import { fewNames, fileTree } from './file-tree.js';
+import { fewNames, fileTree, linesPerFile } from './file-tree.js';
 
 /** More than this many lines with the same name say little about one method. */
 const LINES = 20;
@@ -14,12 +12,9 @@ export function possibleRows(possible: readonly { relativePath: string; line: nu
   if (possible.length === 0) return [];
   const what = `${count(possible.length, 'more line')} ${possible.length === 1 ? 'uses' : 'use'} the name on a value whose type is not known`;
   if (possible.length > LINES && !full) return [`${what} (--full)`];
-  const files = groupBy(possible, ({ relativePath }) => relativePath);
   return [
     `${what}, so it may be this one:`,
-    ...fileTree(
-      [...files].map(([file, lines]) => ({ file, text: lines.map(({ line }) => displayLine(line)).join(', ') })),
-    ),
+    ...fileTree(linesPerFile(possible.map(({ relativePath, line }) => ({ file: relativePath, line })))),
   ];
 }
 

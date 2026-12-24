@@ -31,7 +31,8 @@ pub struct Doc {
     overrides: Vec<Override>
 }
 
-/// A member next to what it stands for in a base class or an interface.
+/// A member next to what it stands for in a base class or an interface. `decl` is 0 for one that has no name in the index,
+/// and `base_decl` for one of an installed package.
 @derive(Copy, Eq, Ord)
 pub struct Override { line: u32, unit: u32, decl: u32, base_unit: u32, base_decl: u32 }
 
@@ -62,6 +63,7 @@ pub fn gather(p: project.Program, files: FileNames, told: infer.Told) -> Doc nee
         if nodes[m.node.to_u64()].role is .Name && nodes[b.parent[b.parent[m.node.to_u64()].to_u64()].to_u64()].kind is .Object && !told.kept.contains(m.node) { follows.push(m.node) }
         if !p.about(m.target.unit).library { mention(p, mut spots, id, m, NAMES_KEY) }
     }
+    for name in told.taken { follows.push(name) }
     follows.sort()
     for m in plain { mention(p, mut spots, id, m, use_of(u, m.node)) }
     // Data files declare only themselves: their keys number in the thousands and nobody asks for one.
@@ -96,30 +98,45 @@ pub fn gather(p: project.Program, files: FileNames, told: infer.Told) -> Doc nee
     for i in doc.imports { if i.target != NO_UNIT { doc.used.push(i.target.to_u64() << 32) } }
     for o in doc.overrides {
         if o.decl != 0 { doc.used.push(o.unit.to_u64() << 32 | o.decl.to_u64()) }
-        doc.used.push(o.base_unit.to_u64() << 32 | o.base_decl.to_u64())
+        if o.base_decl != 0 { doc.used.push(o.base_unit.to_u64() << 32 | o.base_decl.to_u64()) }
     }
     doc.used.sort_u64()
     doc.used.dedup()
     doc
 }
 
-/// Declaration by declaration. A member of a class inside a function has no name in the index, which leaves its line.
+/// Declaration by declaration. A member of a class inside a function has no name in the index, which leaves its place.
 fn overrides(p: project.Program, id: u32, told: Vec<infer.Override>) -> Vec<Override> {
     let u = p.unit(id)
     let lines = project.Lines.of(u.src)
     let out: Vec<Override> = []
     for o in told {
-        let line = lines.at(u.src, u.tree.nodes[o.name.to_u64()].lo).line
-        for base in named_decls(p, o.base) {
-            let members = named_decls(p, o.member)
-            if members.len() == 0 { out.push(Override { line, unit: 0, decl: 0, base_unit: o.base.unit, base_decl: base }) }
-            for decl in members { out.push(Override { line, unit: o.member.unit, decl, base_unit: o.base.unit, base_decl: base }) }
+        let members = named_decls(p, o.member)
+        let name = o.name
+        if members.len() == 0 { members.push(0); name = u.bound.decls[u.bound.symbols[o.member.symbol.to_u64()].first.to_u64()].name }
+        let at = lines.at(u.src, u.tree.nodes[name.to_u64()].lo)
+        let bases: Vec<(u32, u32)> = []
+        named_bases(p, told, o.base, mut bases, 0)
+        for base in bases {
+            for decl in members { out.push(Override { line: at.line, unit: if decl == 0 { 0 } else { o.member.unit }, decl, base_unit: base.0, base_decl: base.1 }) }
         }
     }
     out.sort_unstable()
     out.dedup()
     out
 }
+
+/// What a member stands for, by names others know. One without a name stands for something itself.
+fn named_bases(p: project.Program, told: Vec<infer.Override>, base: project.Ref, mut out: Vec<(u32, u32)>, depth: u32) {
+    if p.about(base.unit).library { out.push((0, 0)); return }
+    let own = named_decls(p, base)
+    for decl in own { out.push((base.unit, decl)) }
+    if own.len() != 0 || depth == MOST_BASES { return }
+    for o in told { if o.member == base { named_bases(p, told, o.base, mut out, depth + 1) } }
+}
+
+/// Classes that extend one another in a circle do not compile, and end here.
+const MOST_BASES: u32 = 32
 
 /// Declarations of a symbol that other files can name.
 fn named_decls(p: project.Program, r: project.Ref) -> Vec<u32> {

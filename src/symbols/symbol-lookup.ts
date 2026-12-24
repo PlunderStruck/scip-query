@@ -6,7 +6,7 @@ import { createPerDbCache } from '../storage/per-db-cache.js';
 import { fileAt } from '../storage/scip-documents.js';
 import { fileOccurrences } from '../storage/scip-occurrences.js';
 import { declarationAtLines } from './declaration-owner.js';
-import { nameInFile, parseSymbol, plainName } from './symbol-parser.js';
+import { nameInFile, parseSymbol, plainName, UNNAMED } from './symbol-parser.js';
 
 const NOTHING: SymbolResolution = { match: null, candidates: [], total: 0 };
 const RESOLUTIONS = createPerDbCache<string, SymbolResolution>();
@@ -263,8 +263,6 @@ function placeOf({ symbol, file }: Omit<NamedSymbol, 'id'>): string[] {
     .filter((name) => !path.includes(name));
   return [...path, ...modules, ...ownersOf({ symbol }).map(plainName)];
 }
-
-const UNNAMED = /^(?:object|type)Literal\$\d+$/;
 
 const ownersOf = ({ symbol }: Pick<NamedSymbol, 'symbol'>): ScipDescriptor[] =>
   descriptorsOf(symbol)

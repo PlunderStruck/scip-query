@@ -755,26 +755,48 @@ pub fn Checker.expected_signature(mut c: Checker, p: project.Program, unit: u32,
     let f = c.force(p, wanted)
     let t = c.present(f)
     let q = c.at(t)
-    if q.is_ is .Union {
-        // Of several, the one that can be called.
-        let options = c.taken(q.a)
-        let found = UNSURE
-        for i in 0..options.len() {
-            let sigs = c.signatures(p, options[i], false)
-            if sigs.len() == 0 { continue }
-            if found != UNSURE && found != sigs[0] {
-                if !c.same_params(p, found, sigs[0]) { return UNSURE }
-                continue
-            }
-            found = sigs[0]
+    // Of several, those that can be called with as much as the function asks for.
+    let options: Vec<u32> = [t]
+    if q.is_ is .Union { options.clear(); let parts = c.taken(q.a); for i in 0..parts.len() { options.push(parts[i]) } }
+    let asked = asked_params(p, unit, id)
+    let found = UNSURE
+    for option in options {
+        let own = UNSURE
+        for sig in c.signatures(p, option, false) {
+            if asked != 0 && c.param_at(p, sig, asked - 1) == MISSING { continue }
+            if own == UNSURE { own = sig; continue }
+            // Of overloads the longest speaks for all, when they agree.
+            let shared = c.shared_params(p, own, sig)
+            if shared == 0 { return UNSURE }
+            if c.param_at(p, sig, shared) != MISSING { own = sig }
         }
-        return found
+        if own == UNSURE || own == found { continue }
+        if found == UNSURE { found = own } else if !c.same_params(p, found, own) { return UNSURE }
     }
-    let sigs = c.signatures(p, t, false)
-    if sigs.len() == 0 { UNSURE } else if sigs.len() == 1 { sigs[0] } else {
-        for i in 1..sigs.len() { if !c.same_params(p, sigs[0], sigs[i]) { return UNSURE } }
-        sigs[0]
+    found
+}
+
+/// How many parameters a function has before the first it can do without.
+fn asked_params(p: project.Program, unit: u32, id: u32) -> u64 {
+    let count: u64 = 0
+    for q in kids(p, unit, id, .Param) {
+        let n = node_of(p, unit, q)
+        if is_this(p, unit, q) { continue }
+        if n.has(ts.REST) || n.has(ts.OPTIONAL) || kid(p, unit, q, .Init) != 0 { break }
+        count += 1
     }
+    count
+}
+
+/// How many parameters both have, or 0 when their types differ.
+fn Checker.shared_params(mut c: Checker, p: project.Program, a: u32, b: u32) -> u64 {
+    for i in 0..4 {
+        let x = c.param_at(p, a, i)
+        let y = c.param_at(p, b, i)
+        if x == MISSING || y == MISSING { return i }
+        if x != y { return 0 }
+    }
+    4
 }
 
 fn Checker.same_params(mut c: Checker, p: project.Program, a: u32, b: u32) -> bool {
@@ -878,7 +900,9 @@ fn Checker.expected_now(mut c: Checker, p: project.Program, unit: u32, id: u32, 
         .Parameter | .Property | .BindingElement => {
             let written = kid(p, unit, holder, .Type)
             if written != 0 { return c.written(p, unit, written, 0) }
-            MISSING
+            if !(n.kind is .BindingElement) || !(mine.role is .Init) { return MISSING }
+            let t = c.bound_from(p, unit, holder)
+            if t == UNSURE { MISSING } else { t }
         }
         .Return => c.expected_return(p, unit, holder, open),
         .Arrow => if mine.role is .Body { c.expected_result(p, unit, holder, open) } else { MISSING },
@@ -911,7 +935,7 @@ fn Checker.expected_now(mut c: Checker, p: project.Program, unit: u32, id: u32, 
         }
         .Assignment => {
             if !(mine.role is .Right) { return MISSING }
-            let t = c.declared_type(p, unit, n.first)
+            let t = if node_of(p, unit, n.first).kind is .Object | .Array { c.taken_apart(p, unit, holder) } else { c.declared_type(p, unit, n.first) }
             if t == UNSURE { MISSING } else { t }
         }
         .As | .TypeAssertion => {
@@ -1120,10 +1144,17 @@ fn Checker.expected_mapper(mut c: Checker, p: project.Program, call: u32, done: 
 fn Checker.with_learned(mut c: Checker, p: project.Program, call: u32, unit: u32, id: u32, t: u32) -> u32 {
     if !c.at(t).open || c.calls[call.to_u64()].mapper != 0 { return t }
     // A call that is through has learned from this place as well.
-    let g = if c.calls[call.to_u64()].done { c.learned_elsewhere(p, call, unit, id) } else { c.calls[call.to_u64()].guess.clone_of() }
+    let g = if c.calls[call.to_u64()].done || c.has_learned_from(p, call, unit, id) { c.learned_elsewhere(p, call, unit, id) } else { c.calls[call.to_u64()].guess.clone_of() }
     let m: u32 = 0
     for i in 0..g.params.len() { let v = c.settle(p, g, i, true); m = c.with(m, g.unit, g.params[i], if v is MISSING | UNSURE { c.param(0, 0) } else { v }) }
     if m == 0 { t } else { c.swap(p, t, m) }
+}
+
+/// Whether a call that is still learning took the literal around the place `id` for something it knows.
+fn Checker.has_learned_from(c: Checker, p: project.Program, call: u32, unit: u32, id: u32) -> bool {
+    let g = c.calls[call.to_u64()].guess.clone_of()
+    for i in 0..g.params.len() { for k in 0..g.seen[i].len() { if c.is_made_around(p, g.seen[i][k], unit, id) { return true } } }
+    false
 }
 
 /// What a place asks for, no matter what is written there: a call around it goes by its other arguments alone.
@@ -1184,10 +1215,16 @@ pub fn Checker.is_made_around(c: Checker, p: project.Program, t: u32, unit: u32,
 fn Checker.is_made_in(c: Checker, p: project.Program, t: u32, unit: u32, place: ts.Node) -> bool {
     let n = c.at(t)
     if n.is_ is .Shape {
+        if node_of(p, n.a, n.b).kind is .MappedType {
+            // `Partial<T>` when `T` was learned from what is written here.
+            for i in 0..c.size(n.c) / 3 { if c.is_made_in(p, c.item(n.c, i * 3 + 2), unit, place) { return true } }
+            return false
+        }
         if n.a != unit || !(node_of(p, unit, n.b).kind is .Object | .Arrow | .FunctionExpression | .Method) { return false }
         let made = node_of(p, unit, n.b)
         return place.lo <= made.lo && made.hi <= place.hi
     }
+    if n.is_ is .Reversed { return c.is_made_in(p, n.a, unit, place) }
     let parts = if n.is_ is .Both | .Union | .Tuple { c.taken(n.a) } else if c.is_array(n) { c.taken(n.c) } else { return false }
     for part in parts { if c.is_made_in(p, part, unit, place) { return true } }
     false

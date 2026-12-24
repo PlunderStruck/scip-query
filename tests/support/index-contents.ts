@@ -74,7 +74,7 @@ function read(db: Database.Database): IndexContents {
         target: maybeNamed(target),
       })),
       overrides: take(overrides, id).map(({ base_id: base, member_id: member, line }) => ({
-        base: named(base),
+        base: base === 0 ? null : named(base),
         member: member === 0 ? null : named(member),
         line,
       })),

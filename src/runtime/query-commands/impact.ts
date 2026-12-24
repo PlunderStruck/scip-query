@@ -15,7 +15,7 @@ import {
   stringOptionValue,
 } from '../command-kit/command-execution.js';
 import { linesFromOne } from '../command-kit/json-output.js';
-import { FILES, fewFiles, fewNames, fileTree, more, type FileEntry } from './file-tree.js';
+import { FILES, fewEntries, fewFiles, fewNames, fileTree, more, type FileEntry } from './file-tree.js';
 import { sections, titled } from '../command-kit/render.js';
 import { failIfUnknown, nothingAbout, symbolNotice, withSymbolResolutionJson } from './symbol-resolution.js';
 
@@ -39,11 +39,7 @@ function distanceRows(rows: readonly queries.AffectedResult[], full: boolean): s
     .map(([file, own]): FileEntry => ({ file, text: named ? fewNames(own, full ? Infinity : NAMES) : '' }))
     .sort((left, right) => Number(isTest(left.file)) - Number(isTest(right.file)));
   const limit = full ? Infinity : AFFECTED_FILES;
-  return [
-    `${count(depth, 'step')} away: ${count(entries.length, 'file')}`,
-    ...fileTree(entries.slice(0, limit)),
-    ...more(entries.length - limit, 'file'),
-  ];
+  return [`${count(depth, 'step')} away: ${count(entries.length, 'file')}`, ...fewEntries(entries, limit)];
 }
 
 const isTest = (file: string): boolean => classifyFile(file) === 'test';

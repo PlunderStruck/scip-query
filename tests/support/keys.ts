@@ -22,6 +22,7 @@ export interface KeyComparison {
 interface Discriminating extends ts.TypeChecker {
   isTypeInvalidDueToUnionDiscriminant(type: ts.Type, literal: ts.Expression | ts.JsxAttributes): boolean;
   getContextualType(node: ts.Expression | ts.JsxAttributes, flags?: number): ts.Type | undefined;
+  getPropertySymbolOfDestructuringAssignment(name: ts.Identifier): ts.Symbol | undefined;
 }
 /** Leaves out what type parameters would learn from the literal itself, as when a list of possible keys is made. */
 const IGNORE_NODE_INFERENCES = 4;
@@ -50,16 +51,19 @@ export function compareKeys(
       if (!name) continue;
       const word = ts.isComputedPropertyName(member.name!) ? member.name.expression : member.name!;
       const place = placeOf(word, pathIn);
-      const wanted = askedFor(checker, node);
-      const filled = (wanted ? filledProperties(checker, wanted.type, node, name) : [])
+      const isTaken = isAssignedTo(node);
+      if (isTaken && (!ts.isIdentifier(word) || isWithinDefault(node))) continue;
+      const wanted = isTaken ? undefined : askedFor(checker, node);
+      const taken = isTaken ? checker.getPropertySymbolOfDestructuringAssignment(word as ts.Identifier) : undefined;
+      const filled = (wanted?.type ? filledProperties(checker, wanted.type, node, name) : taken ? [taken] : [])
         .flatMap(({ declarations = [] }) => declarations)
-        .filter((declaration) => own.has(declaration.getSourceFile()) && isContract(declaration));
+        .filter((declaration) => own.has(declaration.getSourceFile()) && (isTaken || isContract(declaration)));
       const compiler = [
         ...new Set(filled.map((declaration) => placeOf(ts.getNameOfDeclaration(declaration) ?? declaration, pathIn))),
       ];
       const found = engine(place);
       if (compiler.length > 0) result.compared += 1;
-      else if (wanted?.isGuess) continue;
+      else if (wanted?.isGuess || isDefault(node)) continue;
       const key: FilledKey = { place, name, compiler, engine: found.flat() };
       // Overloads share a name, and with it the properties of the options they take.
       if (found.some((places) => !places.some((one) => compiler.includes(one)))) result.wrong.push(key);
@@ -73,6 +77,39 @@ export function compareKeys(
   }
   return result;
 }
+
+/** Whether a literal makes nothing but says where to put things, as in `({ name } = value)`. */
+function isAssignedTo(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isBinaryExpression(parent))
+    return parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+  if (ts.isForOfStatement(parent)) return parent.initializer === node;
+  if (ts.isPropertyAssignment(parent)) return parent.initializer === node && isAssignedTo(parent.parent);
+  return ts.isArrayLiteralExpression(parent) && isAssignedTo(parent);
+}
+
+/**
+ * Whether a pattern or one around it has a default, `{ a: { b } = other }`. The compiler looks for `b` in `other` alone
+ * when it is asked about the name, though it knows better when it checks the types.
+ */
+function isWithinDefault(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isBinaryExpression(parent)) return isAssignedTo(parent);
+  if (ts.isPropertyAssignment(parent)) return isWithinDefault(parent.parent);
+  return ts.isArrayLiteralExpression(parent) && isWithinDefault(parent);
+}
+
+/**
+ * Whether something is in the default of an assigned pattern, `({ a: { b } = … } = value)`. The compiler wants no more
+ * of it there than the names of the pattern, though what it is put in place of has a type of its own.
+ */
+const isDefault = (node: ts.Node): boolean =>
+  ts.findAncestor(node, (one) => {
+    const { parent } = one as { parent?: ts.Node };
+    return (
+      parent !== undefined && ts.isBinaryExpression(parent) && parent.right === one && isWithinDefault(parent.left)
+    );
+  }) !== undefined;
 
 function nameOf(name: ts.PropertyName | ts.JsxAttributeName): string | undefined {
   if (ts.isComputedPropertyName(name))
@@ -106,12 +143,12 @@ function filledProperties(
 function askedFor(
   checker: Discriminating,
   literal: ts.ObjectLiteralExpression | ts.JsxAttributes,
-): { type: ts.Type; isGuess: boolean } | undefined {
+): { type?: ts.Type; isGuess: boolean } | undefined {
   const wanted = checker.getContextualType(literal);
-  if (!wanted || !isMadeBy(wanted, literal)) return wanted && { type: limitOf(checker, wanted), isGuess: false };
+  if (!wanted || !isMadeBy(checker, wanted, literal))
+    return wanted && { type: limitOf(checker, wanted), isGuess: false };
   const asked = checker.getContextualType(literal, IGNORE_NODE_INFERENCES);
-  // `load().then((found) => ({ … }))` falls back to what it was called on.
-  if (!asked || isModule(asked)) return { type: wanted, isGuess: true };
+  if (!asked || fallsBack(checker, literal)) return { isGuess: true };
   return { type: limitOf(checker, asked), isGuess: true };
 }
 
@@ -120,21 +157,33 @@ const limitOf = (checker: ts.TypeChecker, type: ts.Type): ts.Type => checker.get
 const partsOf = (type: ts.Type): ts.Type[] => (type.isUnionOrIntersection() ? type.types.flatMap(partsOf) : [type]);
 
 /** Whether a type is that of an object literal in the same argument as this one, which it learned from there. */
-const isMadeBy = (type: ts.Type, literal: ts.Node): boolean => {
+const isMadeBy = (checker: ts.TypeChecker, type: ts.Type, literal: ts.Node): boolean => {
   const argument = ts.findAncestor(literal, isArgument);
-  const isInArgument = (made: ts.Declaration): boolean =>
-    ts.isObjectLiteralExpression(made) && ts.findAncestor(made, (node) => node === argument) !== undefined;
-  return partsOf(type).some((part) =>
-    declarationsOf(part).some(
-      (made) => made === (literal as ts.Node) || (argument !== undefined && isInArgument(made)),
-    ),
+  const isInArgument = (made: ts.Node): boolean =>
+    ts.isObjectLiteralExpression(made) &&
+    (made === literal || (argument !== undefined && ts.findAncestor(made, (node) => node === argument) !== undefined));
+  // What a literal is together with what it spreads is written nowhere, but its keys are.
+  return partsOf(type).some(
+    (part) =>
+      declarationsOf(part).some(isInArgument) ||
+      checker
+        .getPropertiesOfType(part)
+        .some(({ declarations = [] }) => declarations.some((key) => isInArgument(key.parent))),
   );
 };
 
 const isArgument = (node: ts.Node): boolean =>
   !ts.isSourceFile(node) && ts.isCallOrNewExpression(node.parent) && node.parent.expression !== node;
 
-const isModule = (type: ts.Type): boolean => partsOf(type).some((part) => declarationsOf(part).some(ts.isSourceFile));
+/**
+ * Whether a call has type parameters that stand for something when nothing is learned about them. `then<Result = T>` of
+ * a promise does: the compiler then says that `load().then((found) => ({ … }))` makes another of what was loaded.
+ */
+function fallsBack(checker: ts.TypeChecker, literal: ts.Node): boolean {
+  const call = ts.findAncestor(literal, isArgument)?.parent as ts.CallExpression | undefined;
+  const declared = call && checker.getResolvedSignature(call)?.declaration;
+  return declared?.typeParameters?.some((parameter) => (parameter as ts.TypeParameterDeclaration).default) ?? false;
+}
 
 /** Types written nowhere have no symbol, whatever the compiler's own types say. */
 const declarationsOf = (type: ts.Type): readonly ts.Declaration[] =>

@@ -124,17 +124,17 @@ export class IndexEditor {
       }
       return known;
     };
+    const idIfAny = (id: number | null): number | null => id && idOf(id);
     const documentId = this.nextDocument++;
-    const own = row.symbol === null ? null : idOf(row.symbol);
-    documentRow.run(documentId, row.path, row.language, row.hash, row.face, own, row.loose);
+    documentRow.run(documentId, row.path, row.language, row.hash, row.face, idIfAny(row.symbol), row.loose);
     for (const [symbol, ...range] of read.bodies.all(row.id) as number[][])
       body.run(documentId, idOf(symbol!), ...range);
     for (const [symbol, ...rest] of read.functions.all(row.id) as [number | null, ...unknown[]][])
-      functionRow.run(documentId, symbol === null ? null : idOf(symbol), ...rest);
+      functionRow.run(documentId, idIfAny(symbol), ...rest);
     for (const [target, ...rest] of read.imports.all(row.id) as [number | null, ...unknown[]][])
-      importRow.run(documentId, target === null ? null : idOf(target), ...rest);
+      importRow.run(documentId, idIfAny(target), ...rest);
     for (const [base, member, line] of read.overrides.all(row.id) as [number, number, number][])
-      override.run(idOf(base), member && idOf(member), documentId, line);
+      override.run(idIfAny(base), idIfAny(member), documentId, line);
     for (const stored of read.chunks.all(row.id) as ChunkRow[]) {
       const chunkId = this.nextChunk++;
       const occurrences = renumberChunk(stored.occurrences, idOf);

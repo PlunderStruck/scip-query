@@ -26,6 +26,7 @@ fn lookup_name(p: project.Program, unit: u32, decl: u32) -> [u8] {
         from = end
         while from != 0 && name[from - 1] != '`' { from -= 1 }
         let quoted = name[from..end]
+        if quoted.len() != 0 && quoted[0] == '{' { return [] }
         if quoted.len() > 5 && quoted[0] == '<' && quoted[4] == '>' { return quoted[5..] }
         if quoted.len() > 2 && quoted[0] is '"' | '\'' | '<' { return quoted[1..quoted.len() - 1] }
         return quoted
