@@ -32,6 +32,12 @@ fn Checker.call_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n: 
         return UNSURE
     }
     if k.kind is .Ident && p.unit(unit).bound.common { if p.path(unit, id, 0) is .Some(r) { return c.value_of(p, r) } }
+    if k.kind is .Access && p.unit(unit).bound.script && says(p, unit, callee, b"Object.create") {
+        // The library says it gives anything. It gives what has all that the argument has.
+        let from = kid(p, unit, id, .Arg)
+        let t = c.type_of(p, unit, from)
+        return if from == 0 || t is UNSURE | ANY | NULL { ANY } else { t }
+    }
     if k.kind is .Ident && says(p, unit, callee, b"require") && p.path(unit, callee, 0) is .None { return UNSURE }
     let call = c.resolve(p, unit, id)
     if call == MISSING { return UNSURE }
@@ -79,6 +85,13 @@ pub fn Checker.resolve(mut c: Checker, p: project.Program, unit: u32, id: u32) -
         } else {
             let sigs = c.signatures(p, t, made)
             result = if sigs.len() == 0 { UNSURE } else { c.choose(p, unit, id, n, call, sigs) }
+            if made && sigs.len() == 0 {
+                // `new` on a function
+                let runs = c.signatures(p, t, false)
+                if runs.len() != 0 { let _ = c.choose(p, unit, id, n, call, runs) }
+                let out = c.made_by(p, t)
+                result = if out == MISSING { UNSURE } else { out }
+            }
         }
     }
     c.calls[call.to_u64()].result = result
@@ -241,28 +254,36 @@ fn Checker.choose(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts.
         if given.len() != 0 && sig_type_params(p, q).len() < given.len() { continue }
         fitting.push(s)
     }
-    if fitting.len() == 0 { return UNSURE }
+    if fitting.len() == 0 {
+        // JavaScript passes fewer or more than a function says it takes.
+        if !p.unit(unit).bound.script || sigs.len() == 0 { return UNSURE }
+        fitting.push(sigs[0])
+        for s in sigs { let a = c.at(s); let b = c.at(fitting[0]); if sig_params(p, a.a, a.b).len() > sig_params(p, b.a, b.b).len() { fitting[0] = s } }
+    }
     let many = fitting.len() > 1
     // One that fits loosely waits until none of the others matches exactly.
-    let loose = MISSING
+    let loose: Vec<u32> = []
     for i in 0..fitting.len() {
         // What a list is depends on what the signature asks for.
         if i != 0 { for a in args { c.forget_lists(p, unit, a.node) } }
         let last = i + 1 == fitting.len()
         let v = c.attempt(p, unit, id, n, call, fitting[i], args, given, many, true)
         if v is .Yes { return c.given_by(p, call, fitting[i]) }
-        if v is .Loose && loose == MISSING { loose = i.to_u32() }
-        if loose != MISSING || (v is .No && !last) { continue }
+        // In JavaScript, what nobody knows is mostly what nobody wrote down, which fits anything.
+        if v is .Loose || (v is .Maybe && p.unit(unit).bound.script) { loose.push(fitting[i]) }
+        if loose.len() != 0 || (v is .No && !last) { continue }
         // The program compiles, so one of them fits. When all give the same, which one does not matter.
         let others = if v is .No { 0..i } else { (i + 1)..fitting.len() }
         let result = c.given_by(p, call, fitting[i])
         for j in others { if c.returned(p, fitting[j]) != c.returned(p, fitting[i]) { return UNSURE } }
         return result
     }
-    let first = fitting[loose.to_u64()]
-    for a in args { c.forget_lists(p, unit, a.node) }
-    let _ = c.attempt(p, unit, id, n, call, first, args, given, many, false)
-    c.given_by(p, call, first)
+    for i in 0..loose.len() {
+        for a in args { c.forget_lists(p, unit, a.node) }
+        let v = c.attempt(p, unit, id, n, call, loose[i], args, given, many, false)
+        if !(v is .No) || i + 1 == loose.len() { return c.given_by(p, call, loose[i]) }
+    }
+    UNSURE
 }
 
 /// What a call returns when it uses this signature.
@@ -375,6 +396,8 @@ fn Checker.attempt(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts
             if want == MISSING { continue }
             if args[i].waits { let f = c.could_be_called(p, unit, args[i].node, want); v = worse(v, f); if v is .No { return .No }; continue }
             let have = c.type_of(p, unit, args[i].node)
+            // JavaScript is rarely checked, least of all for what may be missing.
+            if p.unit(unit).bound.script { let f = c.force(p, have); let q = c.present(f); have = if q == NEVER { ANY } else { q } }
             v = worse(v, c.fits(p, have, want))
             if v is .No { return .No }
         }
@@ -876,7 +899,7 @@ fn Checker.declared_type(mut c: Checker, p: project.Program, unit: u32, id: u32)
         .Access => {
             let t = c.type_of(p, unit, n.first)
             let q = c.property(p, t, ts.key_name(p.unit(unit).source(), kid(p, unit, id, .Name)))
-            c.type_of_prop(p, q)
+            if c.is_made_by_assigning(p, unit, id, q) { UNSURE } else { c.type_of_prop(p, q) }
         }
         .ElementAccess => {
             let t0 = c.type_of(p, unit, n.first)
@@ -885,6 +908,16 @@ fn Checker.declared_type(mut c: Checker, p: project.Program, unit: u32, id: u32)
         }
         _ => UNSURE,
     }
+}
+
+/// Whether a member has no type but that of the values assigned to it, such as the one it gets at `id`.
+fn Checker.is_made_by_assigning(c: Checker, p: project.Program, unit: u32, id: u32, prop: u32) -> bool {
+    if prop is ABSENT | ANY_PROP | UNSURE_PROP { return false }
+    let refs = c.props[prop.to_u64()].refs
+    if c.size(refs) == 0 { return false }
+    let at = project.Ref { unit: c.item(refs, 0), symbol: c.item(refs, 1) }
+    let d = decl_of(p, at.unit, symbol_of(p, at).first)
+    node_of(p, at.unit, d.node).kind is .Assignment && (p.unit(unit).bound.script || (at.unit == unit && node_of(p, unit, d.node).first == id))
 }
 
 fn Checker.expected_return(mut c: Checker, p: project.Program, unit: u32, id: u32, open: bool) -> u32 {

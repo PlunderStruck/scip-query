@@ -47,11 +47,13 @@ pub fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.t
     }
     let list = std.sys.Fs.read_text(args[2])?
     let files: Vec<str> = list.lines()
+    // Folder with the declarations of the standard library, for the modes that resolve names.
+    let libs = std.sys.Env.var("LIBS") ?? ""
     let t1 = std.perf.now_ns()
     if mode == "explain" || mode == "replay" {
         // explain <root> <list> <path>:<line>:<column>…, counted from 0; replay goes through the whole file first, as an index run does
         if true {
-            let p = project.Program.load(root, files, "")
+            let p = project.Program.load(root, files, libs)
             p.link(true)
             for i in 3..args.len() {
                 let part = args[i].split(":")
@@ -67,7 +69,7 @@ pub fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.t
         // why <root> <list> <file of path:line:column>: where the type of each of those names was lost
         let places: Vec<str> = std.sys.Fs.read_text(args[3])?.lines()
         if true {
-            let p = project.Program.load(root, files, "")
+            let p = project.Program.load(root, files, libs)
             p.link(true)
             let by: Vec<Vec<str>> = []
             for i in 0..files.len() { by.push([]) }
@@ -90,7 +92,7 @@ pub fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.t
     }
     if mode == "mentions" || mode == "members" {
         if true {
-            let p = project.Program.load(root, files, "")
+            let p = project.Program.load(root, files, libs)
             let t2 = std.perf.now_ns()
             p.link(args.len() < 4)
             let t3 = std.perf.now_ns()

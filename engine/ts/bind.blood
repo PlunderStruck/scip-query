@@ -16,6 +16,8 @@ pub const EXPORTED: u32 = 64
 pub const FIXED: u32 = 128
 /// Other files declare more of it.
 pub const SHARED: u32 = 256
+/// A function whose members are those of what `new` makes of it.
+pub const MAKER: u32 = 512
 
 /// A piece of `Bound.names`.
 @derive(Copy)
@@ -104,6 +106,11 @@ pub struct Bound {
     is_module: bool
     /// It is JavaScript that uses `require` or `module.exports`.
     common: bool
+    script: bool
+    /// Sorted by node.
+    owners: Vec<Owner>
+    ancestors: Vec<Ancestor>
+    given: Vec<Given>
 }
 
 @derive(Copy)
@@ -130,6 +137,16 @@ pub struct Binder {
     given: u32
     /// Types declared in comments beside the statements of the file.
     noted: Vec<u32>
+    /// Assignments to members, and calls that say what a prototype has.
+    sets: Vec<u32>
+    /// Whether some function turned out to make things of its own.
+    makers: bool
+    /// By node, whether it is known whose `this` it has.
+    owned: Vec<bool>
+    /// What the members of the holder asked for last are called.
+    last_holder: u32
+    last_made: bool
+    last_name: Span
     /// Names the statements of a CommonJS file declare, once someone asked.
     tops: Option<Vec<u64>>
 }
@@ -256,7 +273,8 @@ pub fn bind(src: [u8], tree: Tree, prefix: [u8], library: bool, script: bool) ->
             parent: Vec.filled(count, 0),
             of: Vec.filled(count, 0),
             imports: [], specifiers: [], exports: [], free: [],
-            is_module: false, common: false,
+            is_module: false, common: false, script,
+            owners: [], ancestors: [], given: [],
         },
         mentions: Vec.with_capacity(count / 4 + 8),
         places: [],
@@ -267,6 +285,12 @@ pub fn bind(src: [u8], tree: Tree, prefix: [u8], library: bool, script: bool) ->
         inferred: [],
         given: 0,
         noted: [],
+        sets: [],
+        makers: false,
+        owned: [],
+        last_holder: 0,
+        last_made: false,
+        last_name: NONE,
         tops: .None,
     }
     for id in 1..count {
@@ -286,6 +310,7 @@ pub fn bind(src: [u8], tree: Tree, prefix: [u8], library: bool, script: bool) ->
     b.children(s, tree.root, c)
     b.close(0)
     b.resolve()
+    b.old_members(s)
     b.finish()
 }
 
@@ -365,25 +390,47 @@ fn Binder.mention(mut b: Binder, s: Source, node: u32, table: u32, meaning: u32)
     b.mentions.push(Mention { node, table, meaning, name: hash_name(text(s.src, s.nodes[node.to_u64()])) })
 }
 
+/// The nearest thing around a name that it can stand for, or 0.
+@inline
+fn Bound.meant(b: Bound, m: Mention, meaning: u32) -> u32 {
+    let best: u32 = 0
+    let nearest: u32 = 0
+    let at = b.slots[b.scope_slot(m.name)]
+    while at != 0 {
+        let s = b.symbols[at.to_u64()]
+        if s.name == m.name && (s.flags & MEMBER) == 0 && (s.flags & (meaning | ALIAS)) != 0
+            && s.table <= m.table && (best == 0 || s.table >= nearest) && m.table <= b.tables[s.table.to_u64()].end {
+            best = at
+            nearest = s.table
+        }
+        at = s.chain
+    }
+    best
+}
+
 /// Find each mentioned name in the scopes around it.
 fn Binder.resolve(mut b: Binder) {
     for i in 0..b.mentions.len() {
         let m = b.mentions[i]
-        let best: u32 = 0
-        let nearest: u32 = 0
-        let at = b.b.slots[b.b.scope_slot(m.name)]
-        while at != 0 {
-            let s = b.b.symbols[at.to_u64()]
-            if s.name == m.name && (s.flags & MEMBER) == 0 && (s.flags & (m.meaning | ALIAS)) != 0
-                && s.table <= m.table && (best == 0 || s.table >= nearest) && m.table <= b.b.tables[s.table.to_u64()].end {
-                best = at
-                nearest = s.table
-            }
-            at = s.chain
-        }
+        let best = b.b.meant(m, m.meaning)
         b.b.of[m.node.to_u64()] = best
         if best == 0 { b.b.free.push(Free { node: m.node, name: m.name, meaning: m.meaning }) }
     }
+}
+
+/// Look again for the types nothing had declared: a function turned out to make things of its own.
+fn Binder.resolve_types(mut b: Binder) {
+    let left: Vec<Free> = []
+    let at: u64 = 0
+    for f in b.b.free {
+        let found: u32 = 0
+        if f.meaning == TYPE {
+            while b.mentions[at].node != f.node { at += 1 }
+            found = b.b.meant(b.mentions[at], TYPE)
+        }
+        if found == 0 { left.push(f) } else { b.b.of[f.node.to_u64()] = found }
+    }
+    b.b.free = move left
 }
 
 // Names that last

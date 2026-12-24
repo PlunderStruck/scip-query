@@ -5,9 +5,11 @@ struct Hidden { spans: Vec<(u32, u32)> }
 
 /// Hash of everything other files can learn from this one. It leaves out what a function does once its result is
 /// written down, as well as comments and layout. `typed` is false for JavaScript, which writes no results down.
-pub fn face(s: Source, root: u32, b: Bound, typed: bool) -> u64 {
+/// Where comments hold types, everything counts.
+pub fn face(s: Source, tree: Tree, b: Bound, typed: bool) -> u64 {
+    if tree.commented { return hash_name(s.src) >> 12 }
     let hidden = Hidden { spans: [] }
-    let h = seen(s, root, typed, 0, mut hidden)
+    let h = seen(s, tree.root, typed, 0, mut hidden)
     // The numbers in names of unnamed objects count what comes before them, hidden or not.
     for i in 1..b.decls.len() {
         let d = b.decls[i]

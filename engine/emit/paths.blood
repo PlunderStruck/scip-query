@@ -1,7 +1,7 @@
 namespace emit
 
 /// Files of the project by the name they have without folder and ending, for strings that hold a path.
-pub struct FileNames { by_name: Map<str, Vec<u32>> }
+pub struct FileNames { by_name: Map<str, Vec<u32>>, all: Vec<u32> }
 
 /// Folders that compiled files go to, in place of `src` or of nothing.
 const OUTPUTS: [str; 4] = ["dist/", "build/", "out/", "lib/"]
@@ -13,7 +13,7 @@ pub fn FileNames.of(p: project.Program, own: Vec<u32>) -> FileNames {
         let stem = without_ending(path)
         if stem.len() != 0 { by_name.push_entry(project.leaf_of(stem), id) }
     }
-    FileNames { by_name }
+    FileNames { by_name, all: own.clone() }
 }
 
 /// Places where a string or template of the file holds the path of a file of the project, as in `new Worker('./pool.js')`.
@@ -24,6 +24,7 @@ fn named_files(p: project.Program, files: FileNames, id: u32) -> Vec<Import> {
     let out: Vec<Import> = []
     for i in 1..nodes.len() {
         let n = nodes[i]
+        if n.kind is .Call { files.computed(p, id, i.to_u32(), mut out); continue }
         if !(n.kind is .Str | .TemplateFull | .Template) || n.hi - n.lo < 5 || ts.is_module_path(u.source(), u.bound, i.to_u32()) { continue }
         let at = n.lo.to_u64() + 1
         let end = n.hi.to_u64() - 1
@@ -44,6 +45,81 @@ fn named_files(p: project.Program, files: FileNames, id: u32) -> Vec<Import> {
         }
     }
     out
+}
+
+/// Files a call loads by a path it puts together: `import(`./pages/${name}.js`)`, `require('./' + name)`,
+/// `import.meta.glob('./pages/*.js')` and `require.context('./pages')`.
+fn FileNames.computed(files: FileNames, p: project.Program, id: u32, call: u32, mut out: Vec<Import>) {
+    let u = p.unit(id)
+    let nodes = u.tree.nodes
+    let arg = ts.child(nodes, call, .Arg)
+    if arg == 0 { return }
+    let callee = ts.text(u.src, nodes[ts.child(nodes, call, .Expr).to_u64()])
+    let patterns: Vec<str> = []
+    if std.slice.eq(callee, b"import") || std.slice.eq(callee, b"require") {
+        if nodes[arg.to_u64()].kind is .Str | .TemplateFull { return }
+        let text: Vec<u8> = []
+        if put_together(u, arg, mut text) { patterns.push(std.text.from_utf8_lossy(text)) }
+    } else if std.slice.eq(callee, b"require.context") || std.slice.eq(callee, b"import.meta.webpackContext") {
+        if nodes[arg.to_u64()].kind is .Str { patterns.push("${std.text.from_utf8_lossy(ts.unquoted(ts.text(u.src, nodes[arg.to_u64()])))}/**/*") }
+    } else if callee.starts_with(b"import.meta.glob") {
+        let at = if nodes[arg.to_u64()].kind is .Array { nodes[arg.to_u64()].first } else { arg }
+        while at != 0 {
+            if nodes[at.to_u64()].kind is .Str | .TemplateFull { patterns.push(std.text.from_utf8_lossy(ts.unquoted(ts.text(u.src, nodes[at.to_u64()])))) }
+            at = nodes[at.to_u64()].next
+        }
+    }
+    let n = nodes[arg.to_u64()]
+    let known = out.len()
+    for pattern in patterns {
+        if !pattern.starts_with("./") && !pattern.starts_with("../") { continue }
+        let whole = project.normalize(project.join(project.folder_of(u.path), pattern))
+        let ended = without_ending(whole)
+        let found: Vec<u32> = []
+        for target in files.all {
+            let path = p.about(target).path
+            let stem = without_ending(path)
+            if stem.len() == 0 || target == id { continue }
+            let fits = if ended.len() != 0 { project.fits_whole(ended, stem) } else { project.fits_whole(whole, stem) || project.fits_whole(whole, path) || (stem.ends_with("/index") && project.fits_whole(whole, stem[0..stem.len() - 6].clone())) }
+            if fits { found.push(target) }
+        }
+        found.sort_by { a, b => p.about(a).path.cmp(p.about(b).path) }
+        for target in found { out.push(Import { lo: n.lo, hi: n.hi, how: NAMES_FILE, types: false, leads: TO_FILE, target, probed: "" }) }
+        // Kept so that a file that turns up later is known to be meant here.
+        if out.len() == known { out.push(Import { lo: n.lo, hi: n.hi, how: NAMES_FILE, types: false, leads: NOWHERE, target: NO_UNIT, probed: "" }) }
+    }
+}
+
+/// The text of a template or a sum, with `*` for what is not written there. False when it says nothing at all.
+fn put_together(u: project.Unit, id: u32, mut out: Vec<u8>) -> bool {
+    let nodes = u.tree.nodes
+    let n = nodes[id.to_u64()]
+    match n.kind {
+        .Paren => put_together(u, n.first, mut out),
+        .Str | .TemplateFull => { out.push_bytes(ts.unquoted(ts.text(u.src, n))); true }
+        .Binary if n.flags == ts.OP_PLUS => {
+            let left = put_together(u, n.first, mut out)
+            put_together(u, ts.child(nodes, id, .Right), mut out) || left
+        }
+        .Template => {
+            let from = n.lo.to_u64() + 1
+            let at = n.first
+            while at != 0 {
+                let k = nodes[at.to_u64()]
+                let to = k.lo.to_u64()
+                while to > from && u.src[to - 1] != '{' { to -= 1 }
+                if to >= from + 2 { out.push_bytes(u.src[from..to - 2]) }
+                out.push('*')
+                from = k.hi.to_u64()
+                while from < n.hi.to_u64() && u.src[from] != '}' { from += 1 }
+                from += 1
+                at = k.next
+            }
+            if from + 1 < n.hi.to_u64() { out.push_bytes(u.src[from..n.hi.to_u64() - 1]) }
+            true
+        }
+        _ => { if out.len() == 0 || out[out.len() - 1] != '*' { out.push('*') }; false }
+    }
 }
 
 fn in_path(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '/' || c == '.' || c == '_' || c == '-' || c == '@' || c == '(' || c == ')' || c == '[' || c == ']' || c == '+' }

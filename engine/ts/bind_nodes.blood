@@ -225,11 +225,17 @@ fn Binder.visit(mut b: Binder, s: Source, id: u32, given: At) {
                 if path != 0 && s.nodes[path.to_u64()].kind is .Str | .TemplateFull { b.specifier(s, path) }
                 if b.script && s.nodes[callee.to_u64()].kind is .Ident { b.b.common = true; b.b.is_module = true }
             }
+            if b.script && tells_of_prototype(s, callee) { b.sets.push(id) }
             b.children(s, id, c.inside(n.kind))
         }
         .Assignment => {
             let inner = c.inside(n.kind)
-            if !b.script || n.flags != OP_ASSIGN { b.children(s, id, inner); return }
+            let member = n.flags == OP_ASSIGN && s.nodes[n.first.to_u64()].kind is .Access
+            if !b.script || n.flags != OP_ASSIGN {
+                if member && s.nodes[s.nodes[n.first.to_u64()].first.to_u64()].kind is .Ident { b.sets.push(id) }
+                b.children(s, id, inner)
+                return
+            }
             let gives: Gives = if c.hoist == 0 { given_out(s, n.first) } else { .Nothing }
             if !(gives is .Nothing) {
                 let value = last_value(s, id)
@@ -237,7 +243,9 @@ fn Binder.visit(mut b: Binder, s: Source, id: u32, given: At) {
                 inner.given_name = child(s.nodes, n.first, .Name)
             }
             b.children(s, id, inner)
-            if gives is .Nothing { b.own_field(s, id, c) } else { b.give_out(s, id, gives) }
+            if !(gives is .Nothing) { b.give_out(s, id, gives) }
+            else if s.nodes[n.first.to_u64()].kind is .ElementAccess { b.sets.push(id) }
+            if c.fields != 0 && member && s.nodes[s.nodes[n.first.to_u64()].first.to_u64()].kind is .This { b.own_field(s, id, c) } else if member { b.sets.push(id) }
         }
         .Import => b.import_statement(s, id, n, c),
         .ImportEquals => b.import_equals(s, id, n, c),
@@ -266,6 +274,15 @@ fn Binder.leftmost(mut b: Binder, s: Source, id: u32, table: u32, meaning: u32) 
     let at = id
     while s.nodes[at.to_u64()].kind is .QualifiedName | .Access { at = s.nodes[at.to_u64()].first }
     if s.nodes[at.to_u64()].kind is .Ident { b.mention(s, at, table, meaning) }
+}
+
+/// `inherits`, `Object.assign` and `Object.setPrototypeOf`
+fn tells_of_prototype(s: Source, callee: u32) -> bool {
+    let n = s.nodes[callee.to_u64()]
+    let name = if n.kind is .Access { child(s.nodes, callee, .Name) } else if n.kind is .Ident { callee } else { return false }
+    let t = written(s, name)
+    if t.len() == 8 { return std.slice.eq(t, b"inherits") }
+    n.kind is .Access && (t.len() == 6 || t.len() == 14) && (std.slice.eq(written(s, callee), b"Object.assign") || std.slice.eq(written(s, callee), b"Object.setPrototypeOf"))
 }
 
 fn exported(flags: u16) -> u32 { if (flags & EXPORT) != 0 { EXPORTED } else { 0 } }

@@ -289,8 +289,8 @@ fn Program.member_here(p: Program, owner: Ref, name: u64, steps: u32) -> Option<
             match u.tree.nodes[d.node.to_u64()].kind {
                 .Module => { if p.exported(Module { unit: owner.unit, table: d.members }, name, steps) is .Some(found) { return .Some(found) } }
                 .Enum => { let at = u.bound.find(d.members, name, false); if at != 0 { return .Some(Ref { unit: owner.unit, symbol: at }) } }
-                .Class | .ClassExpression => { let at = u.bound.find(d.members, name, true); if at != 0 { return .Some(Ref { unit: owner.unit, symbol: at }) } }
-                _ => {}
+                .Interface => {}
+                _ => { let at = u.bound.find(d.members, name, true); if at != 0 { return .Some(Ref { unit: owner.unit, symbol: at }) } }
             }
         }
         decl = d.next

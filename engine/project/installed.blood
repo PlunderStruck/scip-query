@@ -169,8 +169,9 @@ fn Program.keeps(p: Program, path: str) -> bool {
 fn Program.lists(p: Program, path: str) -> bool { if p.paths.get_cloned(path) is .Some(id) { id.to_u64() < p.listed } else { false } }
 
 /// The project's own source of a file that one of its packages offers, `src/index.ts` for `dist/index.js`:
-/// where a configuration says it is compiled from, or else in the usual places.
-fn Program.source_of(p: Program, base: str, path: str) -> str {
+/// where a configuration says it is compiled from, or else in the usual places. A folder that a package
+/// itself names may be called anything, one that only an import names has to sound like compiled files.
+fn Program.source_of(p: Program, base: str, path: str, own: bool) -> str {
     if !p.keeps(path) { return "" }
     let stem = without_ending(within(p.root, path))
     if stem == within(p.root, path) { return "" }
@@ -188,7 +189,8 @@ fn Program.source_of(p: Program, base: str, path: str) -> str {
     while (try rest.find("/")).ok() is .Some(at) {
         let folder: view str = rest[0..at]
         // `dist/esm/index.js`
-        if !first && !(folder is "esm" | "cjs" | "es" | "lib" | "types" | "umd" | "module" | "commonjs" | "node" | "browser") { break }
+        if !(first && own) && !(folder is "esm" | "cjs" | "es" | "lib" | "types" | "umd" | "module" | "commonjs" | "node" | "browser")
+            && !(first && folder is "dist" | "build" | "out" | "output" | "compiled") { break }
         first = false
         let below: view str = rest[at + 1..]
         rest = below.to_owned()
@@ -249,18 +251,18 @@ fn Program.offered(p: Program, c: Config, base: str, rest: str, by: Asker) -> st
         let found = p.versioned(top, c, base, rest, by.exact)
         if found.len() != 0 { return found }
     }
-    if by.exact { p.exact_file(base, path) } else { p.sooner(base, p.on_disk(c, path), if is_source(path) { path } else { "$path.js" }) }
+    if by.exact { p.sooner(base, p.file_as_written(path), path, false) } else { p.sooner(base, p.on_disk(c, path), if is_source(path) { path } else { "$path.js" }, false) }
 }
 
 /// The file at `path` or what it is compiled from, with the ending as it is written.
 fn Program.exact_file(p: Program, base: str, path: str) -> str needs { std.sys.Fs } {
-    p.sooner(base, p.file_as_written(path), path)
+    p.sooner(base, p.file_as_written(path), path, true)
 }
 
 /// The source of `path` in the package at `base`, unless `found` is one or there is none.
-fn Program.sooner(p: Program, base: str, found: str, path: str) -> str {
+fn Program.sooner(p: Program, base: str, found: str, path: str, own: bool) -> str {
     if p.lists(found) || !p.keeps(base) { return found.clone() }
-    let source = p.source_of(base, path)
+    let source = p.source_of(base, path, own)
     if source.len() != 0 { source } else { found.clone() }
 }
 

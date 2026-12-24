@@ -8,6 +8,8 @@ pub struct Told {
     kept: Vec<u32>
     /// Names whose owner's type is not known for certain.
     unsure: Vec<u32>
+    /// Names of members that lead nowhere, mostly because nothing says what their owner is.
+    loose: Vec<u32>
     /// How many steps it took, and whether it ran out of them.
     steps: u64
     spent: bool
@@ -21,7 +23,7 @@ pub struct Told {
 pub fn Checker.members(mut c: Checker, p: project.Program, id: u32) -> Told {
     let started = std.perf.now_ns()
     c.depth = 0
-    let told = Told { unit: id, mentions: [], kept: [], unsure: [], steps: 0, spent: false, took: 0, worst: 0, worst_steps: 0 }
+    let told = Told { unit: id, mentions: [], kept: [], unsure: [], loose: [], steps: 0, spent: false, took: 0, worst: 0, worst_steps: 0 }
     c.members_in(p, mut told, id, p.unit(id).tree.root)
     told.took = std.perf.now_ns() - started
     told
@@ -108,8 +110,8 @@ fn Checker.tell(mut c: Checker, p: project.Program, mut told: Told, t: u32, name
     if !(kind is .Ident | .PrivateIdent | .Str | .TemplateFull | .Num | .JsxNamespacedName) { return }
     let key = ts.key_name(p.unit(told.unit).source(), name)
     let prop = c.property(p, t, key)
-    if prop == UNSURE_PROP { told.unsure.push(name); return }
-    if prop is ABSENT | ANY_PROP { return }
+    if prop == UNSURE_PROP { told.unsure.push(name) }
+    if prop is ABSENT | ANY_PROP | UNSURE_PROP { told.loose.push(name); return }
     c.note(p, mut told, prop, name, false)
 }
 

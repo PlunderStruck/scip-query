@@ -9,7 +9,7 @@ struct Piece { lo: u64 = 0, hi: u64 = 0 }
 
 @derive(Copy, Eq)
 @repr(u8)
-enum Tag { Other, Type, Param, Returns, Property, Template, Typedef, Callback, Extends, Implements, This, Import, Satisfies }
+enum Tag { Other, Type, Param, Returns, Property, Template, Typedef, Callback, Extends, Implements, This, Import, Satisfies, Throws }
 
 /// `@param {string} [name=x] …`
 @derive(Copy)
@@ -65,7 +65,7 @@ fn comment_in(src: [u8], mut at: u64, end: u64, mut counts: bool) -> Option<Piec
 
 fn tag_of(word: [u8]) -> Tag {
     let tags: [([u8], Tag)] = [
-        (b"type", .Type), (b"param", .Param), (b"arg", .Param), (b"argument", .Param), (b"returns", .Returns), (b"return", .Returns),
+        (b"type", .Type), (b"param", .Param), (b"arg", .Param), (b"argument", .Param), (b"returns", .Returns), (b"return", .Returns), (b"throws", .Throws), (b"exception", .Throws),
         (b"property", .Property), (b"prop", .Property), (b"template", .Template), (b"typedef", .Typedef), (b"callback", .Callback),
         (b"extends", .Extends), (b"augments", .Extends), (b"implements", .Implements), (b"this", .This), (b"import", .Import),
         (b"satisfies", .Satisfies),
@@ -643,6 +643,12 @@ fn Parser.function_noted(mut p: Parser, id: u32, notes: Vec<Note>) {
         else if is_rest(p.s.src, n.type_) { p.nodes[target.to_u64()].flags |= REST }
         if n.optional || ends_optional(p.s.src, n.type_) { p.nodes[target.to_u64()].flags |= OPTIONAL }
         p.place(target, type_, .Type)
+    }
+    for n in notes {
+        if !(n.tag is .Throws) || !n.type_.exists() { continue }
+        // It says nothing about the function's own type, but it names one.
+        let type_ = p.type_in(n.type_)
+        if type_ != 0 { p.place(id, type_, .Child) }
     }
     for n in notes {
         if !(n.tag is .This) || !n.type_.exists() { continue }

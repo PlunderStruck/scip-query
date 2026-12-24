@@ -1,4 +1,9 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import ts from 'typescript';
+import { pathPerLine, runEngineCommand } from '../../src/platform/engine.js';
 import type { ScipDatabase } from '../../src/storage/db.js';
 import { fileOccurrences } from '../../src/storage/scip-occurrences.js';
 import { pathIn as pathInMemory } from './compiler.js';
@@ -47,9 +52,21 @@ export function compareResolution(
       if (ts.isTypeLiteralNode(declaration) || ts.isIndexSignatureDeclaration(declaration)) return [];
       // `declare module 'package' { … }` adds to a module that is declared elsewhere.
       if (ts.isModuleDeclaration(declaration) && symbol?.declarations?.some(ts.isSourceFile)) return [];
-      return ts.isSourceFile(declaration)
-        ? pathIn(declaration)
-        : placeOf(ts.getNameOfDeclaration(declaration) ?? declaration);
+      if (ts.isSourceFile(declaration)) return [pathIn(declaration)];
+      // The keys of data files are not declarations.
+      if (declaration.getSourceFile().fileName.endsWith('.json')) return [];
+      // `module.exports = value` stands for the file as well as for the value.
+      if (
+        ts.isBinaryExpression(declaration) &&
+        ts.isPropertyAccessExpression(declaration.left) &&
+        declaration.left.name.text === 'exports'
+      )
+        return [
+          pathIn(declaration.getSourceFile()),
+          placeOf(declaration.left.name),
+          ...(isNamedExpression(declaration.right) ? [placeOf(declaration.right.name)] : []),
+        ];
+      return [placeOf(ts.getNameOfDeclaration(declaration) ?? declaration)];
     });
 
   const result: Resolution = { compared: 0, disagreements: [] };
@@ -79,6 +96,29 @@ export function compareResolution(
   return result;
 }
 
+/** How the engine came to the answers in question, for a failure on a machine that nobody can look into. */
+export async function engineReasons(db: ScipDatabase, about: readonly Disagreement[]): Promise<string> {
+  const { projectRoot } = db.config;
+  const paths = db.all<{ path: string }>('SELECT relative_path AS path FROM documents').map(({ path }) => path);
+  const imports = db.all(
+    `SELECT d.relative_path AS file, i.specifier, i.leads, t.relative_path AS target
+       FROM imports i JOIN documents d ON d.id = i.document_id LEFT JOIN documents t ON t.symbol_id = i.target_id
+      WHERE d.relative_path IN (SELECT value FROM json_each(?))`,
+    JSON.stringify(about.map(({ place }) => place.split(':')[0])),
+  );
+  const folder = mkdtempSync(join(tmpdir(), 'scip-query-reasons-'));
+  try {
+    const list = join(folder, 'files.txt');
+    writeFileSync(list, pathPerLine(paths.filter((path) => !path.includes('node_modules/'))));
+    process.env['LIBS'] = dirname(createRequire(import.meta.url).resolve('typescript'));
+    const places = about.slice(0, 5).map(({ place }) => place);
+    const told = await runEngineCommand(['look', 'explain', projectRoot, list, ...places]);
+    return `${JSON.stringify(imports, null, 2)}\n${paths.join('\n')}\n${told}`;
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 function symbolsAt(checker: ts.TypeChecker, node: ts.Identifier | ts.PrivateIdentifier): ts.Symbol[] {
   const { parent } = node;
   const symbols = [checker.getSymbolAtLocation(node)];
@@ -92,6 +132,10 @@ function symbolsAt(checker: ts.TypeChecker, node: ts.Identifier | ts.PrivateIden
     return isJavaScript(node) ? handedOut(checker, target) : target;
   });
 }
+
+/** `function name() {}` and `class Name {}` where a value stands. */
+const isNamedExpression = (node: ts.Expression): node is ts.FunctionExpression & { name: ts.Identifier } =>
+  (ts.isFunctionExpression(node) || ts.isClassExpression(node)) && node.name !== undefined;
 
 /** `@param`, and the parameter it is about. */
 const isWordOfTag = ({ parent }: ts.Node): boolean =>

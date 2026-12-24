@@ -1,0 +1,19 @@
+{
+  "acceptedAt": "2026-12-24T12:12:47.522Z",
+  "automaticClassification": "additive",
+  "baselineDigest": "d87934b7a99b643772e7c13fd41d6ea54c3521470f63d814b78da683528c1a7c",
+  "changes": [
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export possibleRefs.",
+      "target": "./queries/refs:possibleRefs"
+    }
+  ],
+  "classification": "additive",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "e0419a7a28f91e2bb46213b9d57ca36949f8f68114a80ae44d302e2fa0cd9fb8",
+  "reason": "refs names the lines that may use a method through a value of unknown type",
+  "schemaVersion": 1
+}

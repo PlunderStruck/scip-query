@@ -66,7 +66,14 @@ Beyond that, no tool that reads code sees what only happens at run time: a metho
 
 ### JavaScript
 
-CommonJS is read as such: `require`, `module.exports` and `exports.name`. Types in JSDoc comments count as they do for the compiler. JavaScript without types gives less to go on. When a function takes a parameter `user` and no comment says what it is, nothing says what `user.name` is.
+The ways that JavaScript has of its own are read for what they mean:
+
+- CommonJS: `require`, `module.exports` and `exports.name`.
+- Types in JSDoc comments, as the compiler reads them.
+- Constructor functions with `View.prototype.lookup = …`, and what `util.inherits` or `Object.create(Base.prototype)` hands down.
+- Objects and functions that get their members later, as in `app.use = …`.
+
+JavaScript without types gives less to go on. When a function takes a parameter `user` and no comment says what it is, nothing says what `user.save()` calls. `refs` does not hide this. After the uses it is sure of, it lists the lines that call a method of the same name on a value of unknown type. `dead` does not report a method while there are such lines.
 
 ## Other languages
 

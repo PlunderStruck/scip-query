@@ -7,7 +7,8 @@ const DOCUMENTS: str = "CREATE TABLE documents (
   relative_path TEXT NOT NULL UNIQUE,
   hash INTEGER,
   face INTEGER,
-  symbol_id INTEGER
+  symbol_id INTEGER,
+  loose TEXT
 )"
 const CHUNKS: str = "CREATE TABLE chunks (
   id INTEGER PRIMARY KEY,
@@ -123,6 +124,7 @@ pub fn Doc.hash(d: Doc, p: project.Program, names: Names) -> u64 {
         if i.probed.len() != 0 { h = mix(h, hash_bytes(0, std.bytes.of_str(i.probed))) }
         if i.how == NAMES_FILE && i.target != NO_UNIT { h = mix(h, hash_bytes(0, std.bytes.of_str(p.about(i.target).prefix))) }
     }
+    h = mix(h, hash_bytes(0, d.loose))
     // Small enough for a JavaScript number.
     h >> 12
 }
@@ -301,6 +303,7 @@ fn fill(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, disk
         row.int(hashes[i])
         row.int(d.face)
         row.int(names.of(d.unit, 0).to_u64())
+        if d.loose.len() == 0 { row.none() } else { row.text(d.loose) }
         row.into(mut out)
         documents.add(mut w, disk, id, out)
 

@@ -39,6 +39,7 @@ pub fn Checker.value_of(mut c: Checker, p: project.Program, given: project.Ref) 
             let k = node_of(p, place.unit, d.node).kind
             if !(k is .Interface | .TypeAlias | .TypeParameter) && !(k is .Module && (symbol_of(p, place).flags & ts.VALUE) != 0 && d.next != 0) {
                 t = c.declared(p, place, d, k)
+                if d.members != 0 && k is .VarDecl { t = c.with_more(p, place, t) }
                 done = true
                 break
             }
@@ -49,6 +50,13 @@ pub fn Checker.value_of(mut c: Checker, p: project.Program, given: project.Ref) 
     c.leave()
     if c.cut == before { c.symbol_types.put(key, t) }
     t
+}
+
+/// A value together with the members it was given later on.
+fn Checker.with_more(mut c: Checker, p: project.Program, r: project.Ref, t: u32) -> u32 {
+    if !p.unit(r.unit).bound.script { return t }
+    let more = c.make(.Value, false, r.unit, r.symbol, 0)
+    if t is UNSURE | ANY { more } else { c.both([t, more]) }
 }
 
 fn Checker.declared(mut c: Checker, p: project.Program, r: project.Ref, d: ts.Decl, k: ts.Kind) -> u32 {
@@ -122,13 +130,14 @@ fn Checker.assigned_type(mut c: Checker, p: project.Program, r: project.Ref, sta
     let values: Vec<u32> = []
     for i in 0..c.facts[facts].assigned.len() { let a = c.facts[facts].assigned[i]; if a.symbol == r.symbol { values.push(a.value) } }
     if values.len() == 0 { return if c.is_empty_array(start) { start } else { UNSURE } }
+    let unknown = false
     for i in 0..values.len() {
         c.settle_around(p, r.unit, values[i])
         let t = c.type_of(p, r.unit, values[i])
-        if t == UNSURE { return UNSURE }
-        out.push(c.widen(t))
+        // `top = top.next` says nothing the others do not.
+        if t == UNSURE { unknown = true } else { out.push(c.widen(t)) }
     }
-    c.union(out)
+    if unknown && (out.len() == 0 || (out.len() == 1 && out[0] is UNDEFINED | NULL)) { UNSURE } else { c.union(out) }
 }
 
 /// What `{ a, b: [c] } = value` gives each name.
@@ -317,7 +326,8 @@ pub fn Checker.member_type(mut c: Checker, p: project.Program, unit: u32, symbol
             let init = kid(p, unit, d.node, .Init)
             let t = c.type_of(p, unit, init)
             let w = c.settled(p, unit, init, t)
-            c.swap(p, w, mapper)
+            let v = if d.members != 0 { c.with_more(p, project.Ref { unit, symbol }, w) } else { w }
+            c.swap(p, v, mapper)
         }
         .Shorthand => {
             let name = kid(p, unit, d.node, .Name)
@@ -326,9 +336,12 @@ pub fn Checker.member_type(mut c: Checker, p: project.Program, unit: u32, symbol
             c.swap(p, w, mapper)
         }
         .Assignment => {
-            // `this.x = …` or `exports.x = …`
+            // `this.x = …`, `f.x = …` or `exports.x = …`
             let class = p.unit(unit).bound.tables[s.table.to_u64()].node
-            let t = if node_of(p, unit, class).kind is .Class | .ClassExpression { c.set_in_class(p, unit, symbol, class) } else { let v = c.type_of(p, unit, ts.last_value(p.unit(unit).source(), d.node)); c.widen(v) }
+            let t = if node_of(p, unit, class).kind is .Class | .ClassExpression { c.set_in_class(p, unit, symbol, class) } else { MISSING }
+            if t is MISSING | UNSURE { t = c.given_later(p, unit, symbol) }
+            if t == MISSING { let v = c.type_of(p, unit, ts.last_value(p.unit(unit).source(), d.node)); t = c.widen(v) }
+            if d.members != 0 { t = c.with_more(p, project.Ref { unit, symbol }, t) }
             c.swap(p, t, mapper)
         }
         .EnumMember => c.make(.EnumMember, false, unit, symbol, 0),
@@ -338,12 +351,24 @@ pub fn Checker.member_type(mut c: Checker, p: project.Program, unit: u32, symbol
     }
 }
 
+/// What the assignments to a member of old-style JavaScript give it, or MISSING when there are none.
+fn Checker.given_later(mut c: Checker, p: project.Program, unit: u32, symbol: u32) -> u32 {
+    let values: Vec<OwnField> = []
+    let u = p.unit(unit)
+    for g in u.bound.given { if g.symbol == symbol { values.push(OwnField { name: 0, class: 0, value: ts.last_value(u.source(), g.node), made: g.made }) } }
+    if values.len() == 0 { MISSING } else { c.set_by(p, unit, values) }
+}
+
 /// What `this.x = …` gives a member that says no type itself. What the constructor assigns counts, unless that is nothing yet.
 fn Checker.set_in_class(mut c: Checker, p: project.Program, unit: u32, symbol: u32, class: u32) -> u32 {
     let name = symbol_of(p, project.Ref { unit, symbol }).name
     let facts = c.facts_of(p, unit)
     let values: Vec<OwnField> = []
     for i in 0..c.facts[facts].fields.len() { let f = c.facts[facts].fields[i]; if f.name == name && f.class == class { values.push(f) } }
+    c.set_by(p, unit, values)
+}
+
+fn Checker.set_by(mut c: Checker, p: project.Program, unit: u32, values: Vec<OwnField>) -> u32 {
     for made in [true, false] {
         let out: Vec<u32> = []
         let given = false
@@ -478,6 +503,7 @@ fn Checker.expression_type(mut c: Checker, p: project.Program, unit: u32, id: u3
     match n.kind {
         .Ident => {
             if says(p, unit, id, b"undefined") { return UNDEFINED }
+            if is_being_filled(p.unit(unit), id) { return c.array_of(ANY) }
             if p.path(unit, id, 0) is .Some(r) {
                 let t = c.value_of(p, r)
                 return c.narrowed(p, unit, id, t)
@@ -761,6 +787,7 @@ fn Checker.this_type(mut c: Checker, p: project.Program, unit: u32, id: u32) -> 
             }
             .Function | .FunctionExpression => {
                 for q in kids(p, unit, at, .Param) { if is_this(p, unit, q) { return c.written(p, unit, kid(p, unit, q, .Type), 0) } }
+                if p.unit(unit).bound.owner(at) is .Some(o) { return c.this_of(p, unit, o) }
                 let holder = up(p, unit, at)
                 let h = node_of(p, unit, holder)
                 if h.kind is .PropertyAssignment { return c.this_in_object(p, unit, at, up(p, unit, holder)) }
@@ -777,6 +804,10 @@ fn Checker.this_type(mut c: Checker, p: project.Program, unit: u32, id: u32) -> 
         at = n_parent(p, unit, at)
     }
     UNSURE
+}
+
+fn Checker.this_of(mut c: Checker, p: project.Program, unit: u32, o: ts.Owner) -> u32 {
+    if o.whole { c.value_of(p, project.Ref { unit, symbol: o.symbol }) } else { c.make(.Self_, true, unit, o.symbol, 0) }
 }
 
 /// The `this` parameter of the type a function is expected to have.
@@ -796,6 +827,7 @@ fn Checker.this_param(mut c: Checker, p: project.Program, s: Type) -> u32 {
 
 /// `this` in a function of an object literal: what the place asks for says it, or else the object itself.
 fn Checker.this_in_object(mut c: Checker, p: project.Program, unit: u32, id: u32, object: u32) -> u32 {
+    if p.unit(unit).bound.owner(object) is .Some(o) { return c.this_of(p, unit, o) }
     if node_of(p, unit, id).kind is .Method | .FunctionExpression {
         let given = c.this_given(p, unit, id)
         if given != MISSING { return given }

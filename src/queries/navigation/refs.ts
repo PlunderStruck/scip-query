@@ -1,7 +1,8 @@
 import type { ScipDatabase } from '../../storage/db.js';
+import { looseUses } from '../../storage/loose-names.js';
 import { findFirstSymbolMatch, librarySymbols } from '../../symbols/symbol-lookup.js';
 import { symbolReferences, type NamedSymbol, type SymbolReference } from '../../symbols/symbol-references.js';
-import { isFunctionLikeSymbol, nameInFile } from '../../symbols/symbol-parser.js';
+import { isCallableSymbol, isFunctionLikeSymbol, lookupName, nameInFile } from '../../symbols/symbol-parser.js';
 
 export interface RefResult {
   relativePath: string;
@@ -48,6 +49,16 @@ export function refs(db: ScipDatabase, symbolPattern: string): RefResult[] {
   return [...rows.values()].sort((left, right) =>
     left.relativePath === right.relativePath ? left.line - right.line : left.relativePath < right.relativePath ? -1 : 1,
   );
+}
+
+/**
+ * Lines that call a method of the same name on a value whose type nothing tells, mostly in JavaScript.
+ * They may use this one or another.
+ */
+export function possibleRefs(db: ScipDatabase, symbolPattern: string): { relativePath: string; line: number }[] {
+  const symbol = findFirstSymbolMatch(db, symbolPattern)?.symbol;
+  const name = symbol && isCallableSymbol(symbol) && nameInFile(symbol).includes('.') && lookupName(symbol);
+  return (name ? looseUses(db, name) : []).map(({ file, line }) => ({ relativePath: file, line }));
 }
 
 function referenceRows(db: ScipDatabase, target: NamedSymbol): RefResult[] {

@@ -1,5 +1,5 @@
 {
-  "digest": "e0419a7a28f91e2bb46213b9d57ca36949f8f68114a80ae44d302e2fa0cd9fb8",
+  "digest": "d87934b7a99b643772e7c13fd41d6ea54c3521470f63d814b78da683528c1a7c",
   "kind": "scip-query-api-manifest",
   "schemaVersion": 1,
   "surface": {
@@ -1416,8 +1416,13 @@
         "types": "dist/queries/outline.d.ts"
       },
       "./queries/refs": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ntype UseForm = 'call' | 'construct' | 'render' | 'import' | 'export' | 'qualifier' | 'reference';\n\ninterface SymbolReference {\n    file: string;\n    line: number;\n    form: UseForm;\n    owner: SymbolMatch | null;\n}\n\ninterface RefResult {\n    relativePath: string;\n    line: number;\n    evidence?: 'indexed-occurrence' | 'indexed-definition';\n    use?: SymbolReference['form'];\n    enclosing?: string;\n}\n\ndeclare function refs(db: ScipDatabase, symbolPattern: string): RefResult[];\n\nexport { type RefResult, refs };\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ntype UseForm = 'call' | 'construct' | 'render' | 'import' | 'export' | 'qualifier' | 'reference';\n\ninterface SymbolReference {\n    file: string;\n    line: number;\n    form: UseForm;\n    owner: SymbolMatch | null;\n}\n\ninterface RefResult {\n    relativePath: string;\n    line: number;\n    evidence?: 'indexed-occurrence' | 'indexed-definition';\n    use?: SymbolReference['form'];\n    enclosing?: string;\n}\n\ndeclare function refs(db: ScipDatabase, symbolPattern: string): RefResult[];\n\ndeclare function possibleRefs(db: ScipDatabase, symbolPattern: string): {\n    relativePath: string;\n    line: number;\n}[];\n\nexport { possibleRefs, type RefResult, refs };\n",
         "exports": [
+          {
+            "kind": "function",
+            "name": "possibleRefs",
+            "signature": "declare function possibleRefs(db: ScipDatabase, symbolPattern: string): {\n    relativePath: string;\n    line: number;\n}[];"
+          },
           {
             "kind": "type",
             "name": "RefResult",

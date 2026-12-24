@@ -21,6 +21,8 @@ const BYSTANDERS: Files = {
         : `export const away${at} = () => ${at};\n`,
     ]),
   ),
+  'src/far/loader.ts':
+    'export const typed = (name: string) => import(`../typed/${name}.js`);\nexport const plain = (name: string) => require("../" + name);\n',
   'src/far/listener.ts': 'export const listener = () => nowhereElse.at.length;\n',
   'node_modules/nowhere/package.json': '{ "name": "nowhere", "version": "1.2.3", "types": "index.d.ts" }',
   'node_modules/nowhere/index.d.ts':

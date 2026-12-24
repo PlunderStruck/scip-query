@@ -17,7 +17,10 @@ pub struct Config {
     /// Parts of the language's own declarations, or none to follow the target.
     libs: Vec<str> = []
     target: str = ""
-    allow_js: bool = false
+    /// Whether JavaScript belongs to the project, when `allowJs` says so.
+    allow_js: Option<bool> = .None
+    /// Whether it does when `allowJs` says nothing.
+    takes_js: bool = false
     /// Every file is a module, even without imports.
     force_modules: bool = false
     /// Packages are found as node finds them, with `import` and `require` leading to different files.
@@ -42,18 +45,20 @@ pub struct Config {
 /// One entry of `paths`.
 pub struct Mapping { before: str, after: str, wild: bool, targets: Vec<str> }
 
-pub fn Config.empty(folder: str) -> Config { Config { folder: folder.clone() } }
+pub fn Config.empty(folder: str) -> Config { Config { folder: folder.clone(), takes_js: true } }
 
 /// Names a folder's settings go by, the first that exists counts.
 pub fn config_names() -> Vec<str> { ["tsconfig.json", "jsconfig.json"] }
 
 /// The tsconfig in `folder` with everything it extends.
 pub fn Config.load(root: str, older: str, folder: str) -> Config needs { std.sys.Fs } {
-    let c = Config.empty(folder)
+    let c = Config { folder: folder.clone() }
     for name in config_names() {
         c.apply(root, older, join(root, join(folder, name)), folder, 0)
-        if c.sources.len() != 0 { return c }
+        if c.sources.len() != 0 { if name == "jsconfig.json" { c.takes_js = true }; return c }
     }
+    // Editors take everything there is when nobody says what belongs together.
+    c.takes_js = true
     c
 }
 
@@ -99,7 +104,8 @@ fn Config.apply(mut c: Config, root: str, older: str, path: str, owner: str, dep
         if texts(options, "lib") is .Some(list) { c.libs = list }
         if (options.opt_str("target") ?? .None) is .Some(target) { c.target = target }
         if texts(options, "types") is .Some(list) { c.every_type = list.contains("*"); c.types = list }
-        if (options.opt_bool("allowJs") ?? .None) is .Some(allowed) { c.allow_js = allowed }
+        if (options.opt_bool("allowJs") ?? .None) is .Some(allowed) { c.allow_js = .Some(allowed) }
+        if (options.opt_bool("checkJs") ?? .None) is .Some(checked) { c.takes_js = checked }
         if (options.opt_str("module") ?? .None) is .Some(kind) {
             let kind = std.text.ascii_lower_str(kind)
             c.common = kind == "commonjs"
@@ -221,7 +227,7 @@ pub fn plain_json(src: [u8]) -> Vec<u8> {
 
 /// Whether the config picks `path`, a source file under the root.
 pub fn Config.selects(c: Config, path: str) -> bool {
-    if !c.allow_js && is_script(path) { return false }
+    if !(c.allow_js ?? c.takes_js) && is_script(path) { return false }
     for file in c.files { if file == path { return true } }
     if c.chooses && c.include.len() == 0 { return false }
     let included = !c.chooses && (c.folder.len() == 0 || (path.starts_with(c.folder) && path.len() > c.folder.len() && path.byte(c.folder.len()) == '/'))
@@ -234,7 +240,7 @@ pub fn Config.selects(c: Config, path: str) -> bool {
 pub fn is_script(path: str) -> bool { path.ends_with(".js") || path.ends_with(".jsx") || path.ends_with(".mjs") || path.ends_with(".cjs") }
 
 /// A pattern without wildcards in its last part names a folder and everything below it.
-fn fits(pattern: str, path: str) -> bool {
+pub fn fits(pattern: str, path: str) -> bool {
     if fits_from(pattern, 0, path, 0) { return true }
     fits_folder(pattern, path)
 }
@@ -248,6 +254,9 @@ fn fits_folder(pattern: str, path: str) -> bool {
     }
     false
 }
+
+/// Whether all of `path` is what a pattern describes: `*` stands for any part of a name, `**/` for any folders.
+pub fn fits_whole(pattern: str, path: str) -> bool { fits_from(pattern, 0, path, 0) }
 
 fn fits_from(pattern: str, from: u64, path: str, at: u64) -> bool {
     let i = from

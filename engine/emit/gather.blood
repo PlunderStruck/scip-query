@@ -26,6 +26,8 @@ pub struct Doc {
     imports: Vec<Import>
     /// Hash of what other files can learn from it.
     face: u64
+    /// Members it uses that nothing leads to, by name, and the lines where it does: ` name:3,14 other:5 `.
+    loose: Vec<u8>
 }
 
 @derive(Copy, Eq, Ord)
@@ -68,7 +70,8 @@ pub fn gather(p: project.Program, files: FileNames, told: infer.Told) -> Doc nee
     }
     spots.sort_unstable()
     spots.dedup()
-    let doc = Doc { unit: id, lines: project.Lines.of(u.src), spots: move spots, chunks: [], bodies: [], used: [], functions: [], imports: imports(p, id), face: ts.face(u.source(), u.tree.root, b, ts.Language.of(u.path).types) }
+    let doc = Doc { unit: id, lines: project.Lines.of(u.src), spots: move spots, chunks: [], bodies: [], used: [], functions: [], imports: imports(p, id), face: ts.face(u.source(), u.tree, b, ts.Language.of(u.path).types), loose: [] }
+    doc.loose = loose_names(u, doc.lines, told.loose)
     if !u.path.ends_with(".json") { for i in move named_files(p, files, id) { doc.imports.push(move i) } }
     let own = p.own_exports(id)
     doc.divide(u)
@@ -88,6 +91,26 @@ pub fn gather(p: project.Program, files: FileNames, told: infer.Told) -> Doc nee
     doc.used.sort_u64()
     doc.used.dedup()
     doc
+}
+
+fn loose_names(u: project.Unit, l: project.Lines, names: Vec<u32>) -> Vec<u8> {
+    let nodes = u.tree.nodes
+    let sorted: Vec<(str, u32)> = []
+    for id in names {
+        let n = nodes[id.to_u64()]
+        if !(n.kind is .Ident) || nodes[u.bound.parent[id.to_u64()].to_u64()].kind is .JsxAttribute { continue }
+        sorted.push((std.text.from_utf8_lossy(ts.text(u.src, n)), l.at(u.src, n.lo).line))
+    }
+    sorted.sort()
+    sorted.dedup()
+    let out: Vec<u8> = []
+    for i in 0..sorted.len() {
+        let same = i != 0 && sorted[i].0 == sorted[i - 1].0
+        if same { out.push(',') } else { out.push(' '); out.push_bytes(std.bytes.of_str(sorted[i].0)); out.push(':') }
+        out.push_bytes(std.bytes.of_str("${sorted[i].1}"))
+    }
+    if out.len() != 0 { out.push(' ') }
+    out
 }
 
 fn Doc.divide(mut d: Doc, u: project.Unit) {
@@ -185,7 +208,9 @@ fn every(p: project.Program, mut spots: Vec<Spot>, id: u32, n: ts.Node, use_: u3
     let decl = b.symbols[r.symbol.to_u64()].first
     while decl != 0 {
         let d = b.decls[decl.to_u64()]
-        if r.unit == id || d.text.exists() { spots.push(Spot { lo: n.lo, hi: n.hi, use_, unit: r.unit, decl }) }
+        // `A.prototype.run = …` declares `run`, which is no use of it.
+        let itself = r.unit == id && d.name != 0 && p.unit(id).tree.nodes[d.name.to_u64()].lo == n.lo
+        if !itself && (r.unit == id || d.text.exists()) { spots.push(Spot { lo: n.lo, hi: n.hi, use_, unit: r.unit, decl }) }
         decl = d.next
     }
 }

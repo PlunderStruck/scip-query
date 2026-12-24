@@ -6,10 +6,10 @@ import { refs } from '../../src/queries/navigation/refs.js';
 import { damagedSources, deepSources } from '../support/mutations.js';
 import { type Files, withProject } from '../support/project.js';
 
-/** Whatever the files next to them look like, these two are read right. */
+/** Whatever the other files look like, these two are read right. In a folder of their own no text cut from this one leads to them. */
 const SOUND: Files = {
-  'src/sound.ts': 'export function sound(): number {\n  return 1;\n}\n',
-  'src/caller.ts': "import { sound } from './sound.js';\n\nexport const total = sound() + 1;\n",
+  'src/whole/sound.ts': 'export function sound(): number {\n  return 1;\n}\n',
+  'src/whole/caller.ts': "import { sound } from './sound.js';\n\nexport const total = sound() + 1;\n",
 };
 
 async function survives(files: Files, bytes: Readonly<Record<string, Uint8Array>> = {}): Promise<void> {
@@ -21,7 +21,7 @@ async function survives(files: Files, bytes: Readonly<Record<string, Uint8Array>
       );
       for (const path of [...Object.keys(files), ...Object.keys(bytes)]) expect(indexed).toContain(path);
       const calls = refs(db, 'sound').filter(({ use }) => use === 'call');
-      expect(calls.map(({ relativePath, line }) => `${relativePath}:${line}`)).toEqual(['src/caller.ts:2']);
+      expect(calls.map(({ relativePath, line }) => `${relativePath}:${line}`)).toEqual(['src/whole/caller.ts:2']);
       expect(db.get('PRAGMA integrity_check')).toEqual({ integrity_check: 'ok' });
     },
     (project) => {

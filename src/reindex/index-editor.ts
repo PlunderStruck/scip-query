@@ -71,7 +71,7 @@ export class IndexEditor {
     });
     const documentId = this.nextDocument++;
     const own = document.own === null ? null : ids[document.own];
-    documentRow.run(documentId, document.path, document.language, null, null, own);
+    documentRow.run(documentId, document.path, document.language, null, null, own, null);
     if (document.imports.length) this.imports.push({ document: documentId, imports: document.imports });
     const { bodies } = document;
     for (let at = 0; at < bodies.length; at += 5)
@@ -101,7 +101,7 @@ export class IndexEditor {
       const ids = new Map<number, number>();
       const rows = source
         .prepare(
-          `SELECT id, relative_path AS path, language, hash, face, symbol_id AS symbol FROM documents
+          `SELECT id, relative_path AS path, language, hash, face, symbol_id AS symbol, loose FROM documents
            WHERE hash IS ${documents === 'engine' ? 'NOT NULL' : 'NULL'}`,
         )
         .all() as DocumentRow[];
@@ -126,7 +126,7 @@ export class IndexEditor {
     };
     const documentId = this.nextDocument++;
     const own = row.symbol === null ? null : idOf(row.symbol);
-    documentRow.run(documentId, row.path, row.language, row.hash, row.face, own);
+    documentRow.run(documentId, row.path, row.language, row.hash, row.face, own, row.loose);
     for (const [symbol, ...range] of read.bodies.all(row.id) as number[][])
       body.run(documentId, idOf(symbol!), ...range);
     for (const [symbol, ...rest] of read.functions.all(row.id) as [number | null, ...unknown[]][])
@@ -234,6 +234,7 @@ interface DocumentRow {
   hash: number | null;
   face: number | null;
   symbol: number | null;
+  loose: string | null;
 }
 
 interface ChunkRow {
@@ -263,8 +264,8 @@ type Statements = ReturnType<typeof prepareStatements>;
 
 const prepareStatements = (db: Database.Database) => ({
   documentRow: db.prepare(
-    `INSERT INTO documents (id, relative_path, language, hash, face, symbol_id)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO documents (id, relative_path, language, hash, face, symbol_id, loose)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
   ),
   chunk: db.prepare(
     `INSERT INTO chunks (id, document_id, chunk_index, start_line, end_line, occurrences) VALUES (?, ?, ?, ?, ?, ?)`,

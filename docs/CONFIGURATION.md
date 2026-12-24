@@ -57,7 +57,7 @@ Tests may depend on anything. The tool knows the usual names of test files, and 
 
 ## Code that something outside uses
 
-A framework loads a file by its name. Another repository imports a module. Nothing in the project shows it, so `dead` and `cleanup-plan` would call the code unused. `entryRoots` names it:
+A framework loads a file by its name. Another repository imports a module. Nothing in the project shows it, so `dead` and `cleanup-plan` would call the code unused. (A path that is put together, as in ``import(`./pages/${name}.js`)``, is no such case: every file it fits counts as used.) `entryRoots` names it:
 
 ```json
 {

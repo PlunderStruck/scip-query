@@ -413,8 +413,19 @@ fn Checker.mapper_for(mut c: Checker, p: project.Program, unit: u32, symbol: u32
     c.with(m, unit, symbol, receiver)
 }
 
+/// Whether nothing but `this.name = …` in a method declares a member. A base that has it as well is what it belongs to.
+fn is_filled_in(p: project.Program, unit: u32, symbol: u32) -> bool {
+    let id = decl_of(p, unit, symbol_of(p, project.Ref { unit, symbol }).first).node
+    let n = node_of(p, unit, id)
+    if !(n.kind is .Assignment) || !(node_of(p, unit, node_of(p, unit, n.first).first).kind is .This) { return false }
+    let at = up(p, unit, id)
+    while at != 0 && !(node_of(p, unit, at).kind is .Method | .Getter | .Setter | .Function | .FunctionExpression | .Class | .ClassExpression | .Constructor) { at = up(p, unit, at) }
+    !(node_of(p, unit, at).kind is .Constructor)
+}
+
 fn Checker.named_property(mut c: Checker, p: project.Program, n: Type, name: u64, receiver: u32) -> u32 {
     let parts: Vec<u32> = []
+    let fills_in = false
     let places = c.each_place(p, n.a, n.b)
     for r in places {
         let b = p.unit(r.unit).bound
@@ -423,11 +434,12 @@ fn Checker.named_property(mut c: Checker, p: project.Program, n: Type, name: u64
             let d = b.decls[at.to_u64()]
             let k = p.unit(r.unit).tree.nodes[d.node.to_u64()].kind
             if k is .Enum { let g = if c.enum_all_text(p, r) { c.known.string } else { c.known.number }; return c.property_of_global(p, g, name) }
-            if k is .Class | .ClassExpression | .Interface && d.members != 0 {
+            if d.members != 0 && !(k is .Module) {
                 let s = b.find(d.members, name, false)
                 if s == 0 { s = c.computed_member(p, r.unit, d.node, name) }
                 if s != 0 {
                     let m = c.mapper_for(p, r.unit, r.symbol, d.node, n.c, receiver)
+                    if b.script { fills_in = is_filled_in(p, r.unit, s) }
                     parts.push(c.member_prop(p, r.unit, s, m, receiver))
                 }
             }
@@ -436,7 +448,7 @@ fn Checker.named_property(mut c: Checker, p: project.Program, n: Type, name: u64
     }
     // Overloads added by a later declaration are tried before those of an earlier one.
     if parts.len() > 1 { parts.reverse() }
-    if parts.len() != 0 { return c.group_prop(parts, .AllOf) }
+    if parts.len() != 0 && !fills_in { return c.group_prop(parts, .AllOf) }
     let bases = c.bases(p, n.a, n.b, n.c, receiver)
     let unsure = false
     let indexed = ABSENT
@@ -445,6 +457,7 @@ fn Checker.named_property(mut c: Checker, p: project.Program, n: Type, name: u64
         if q == UNSURE_PROP { unsure = true }
         else if q != ABSENT { if !c.props[q.to_u64()].indexed { return q }; if indexed == ABSENT { indexed = q } }
     }
+    if parts.len() != 0 { return c.group_prop(parts, .AllOf) }
     if unsure { return UNSURE_PROP }
     // Strings and numbers index what is left.
     let t = c.named(project.Ref { unit: n.a, symbol: n.b }, n.c)
@@ -514,6 +527,13 @@ fn Checker.bases(mut c: Checker, p: project.Program, unit: u32, symbol: u32, arg
             }
             at = d.next
         }
+        if (symbol_of(p, r).flags & ts.MAKER) == 0 { continue }
+        for q in p.unit(r.unit).bound.ancestors {
+            if q.symbol != r.symbol { continue }
+            let t = c.type_of(p, r.unit, q.node)
+            let made = c.made_by(p, t)
+            if made != MISSING { out.push(made) }
+        }
     }
     c.busy.put(key, 0)
     if c.cut == before { let list = c.list(out); c.name_lists.put(key, list) }
@@ -532,7 +552,7 @@ fn Checker.base_instance(mut c: Checker, p: project.Program, unit: u32, id: u32,
     }
     let maker = c.type_of(p, unit, e)
     let sigs = c.signatures(p, maker, true)
-    if sigs.len() == 0 { return UNSURE }
+    if sigs.len() == 0 { let made = c.made_by(p, maker); return if made == MISSING { UNSURE } else { made } }
     for i in 0..sigs.len() {
         let s = c.at(sigs[i])
         let params = type_params(p, s.a, s.b)
@@ -687,6 +707,7 @@ fn Checker.value_property(mut c: Checker, p: project.Program, n: Type, name: u64
         if k is .Function | .Method | .MethodSignature { callable = true }
         at = d.next
     }
+    if name == PROTOTYPE && (symbol_of(p, r).flags & ts.MAKER) != 0 { let t = c.own_instance(p, n.a, n.b); return c.known_prop(t) }
     if callable || made { return c.function_property(p, name, made) }
     ABSENT
 }
@@ -870,7 +891,7 @@ fn Checker.gather_names(mut c: Checker, p: project.Program, t: u32, mut out: Vec
                 let at = symbol_of(p, r).first
                 while at != 0 {
                     let d = decl_of(p, r.unit, at)
-                    if d.members != 0 && node_of(p, r.unit, d.node).kind is .Class | .ClassExpression | .Interface { c.table_names(p, r.unit, d.members, mut out); c.computed_names(p, r.unit, d.node, mut out) }
+                    if d.members != 0 && !(node_of(p, r.unit, d.node).kind is .Module | .Enum) { c.table_names(p, r.unit, d.members, mut out); c.computed_names(p, r.unit, d.node, mut out) }
                     at = d.next
                 }
             }

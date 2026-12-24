@@ -287,18 +287,33 @@ pub fn Checker.indexed(mut c: Checker, p: project.Program, t0: u32, k0: u32) -> 
     c.leave()
     out
 }
+/// What any key gives, when nobody knows which one it is.
+fn Checker.indexed_somehow(mut c: Checker, p: project.Program, t: u32) -> u32 {
+    let options = c.options(t)
+    let out: Vec<u32> = []
+    for i in 0..options.len() {
+        if options[i] is UNDEFINED | NULL { continue }
+        let v = c.index_type(p, options[i], STRING)
+        if v == MISSING { v = c.index_type(p, options[i], NUMBER) }
+        if v == MISSING { return UNSURE }
+        out.push(v)
+    }
+    if out.len() == 0 { UNSURE } else { c.union(out) }
+}
+
 fn Checker.indexed_here(mut c: Checker, p: project.Program, t0: u32, k0: u32) -> u32 {
     let t = c.force(p, t0)
     let k = c.force(p, k0)
     if t == ANY { return ANY }
-    if t == UNSURE || k == UNSURE { return UNSURE }
+    if t == UNSURE { return UNSURE }
+    if k is UNSURE | ANY { return c.indexed_somehow(p, t) }
     if t == NEVER || k == NEVER { return NEVER }
     let n = c.at(t)
     let q = c.at(k)
     if q.is_ is .Union {
         let options = c.taken(q.a)
         let out: Vec<u32> = []
-        for i in 0..options.len() { out.push(c.indexed(p, t, options[i])) }
+        for i in 0..options.len() { if !(options[i] is UNDEFINED | NULL) { out.push(c.indexed(p, t, options[i])) } }
         return c.union(out)
     }
     if n.is_ is .Param | .Self_ | .At | .Cond | .KeyOf || q.is_ is .Param | .At | .Cond | .KeyOf | .Pattern && q.open {

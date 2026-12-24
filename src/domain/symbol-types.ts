@@ -59,16 +59,6 @@ export interface IndexedDefinition extends SymbolMatch {
   exported: boolean | null;
 }
 
-/**
- * Internal scoring shape used by `path-resolver` to rank document path
- * candidates against a user-supplied file pattern. Not part of any
- * public CLI interface.
- */
-export interface DocumentPathCandidate {
-  relativePath: string;
-  score: number;
-}
-
 // ── Source-import / source-export records ─────────────────────────
 // Owned here (not in language-parsers/) so any module — query, parser,
 // resolver — can reference them without going back through the parser

@@ -22,7 +22,7 @@ const DYNAMIC_IMPORT: u32 = 3
 const TYPE_IMPORT: u32 = 4
 /// Not an import: a string that holds the path of the file.
 const NAMES_FILE: u32 = 5
-/// `export * from` and `export * as name from`.
+/// `export * from`, `export * as name from`, `module.exports = require('x')` and `exports.name = require('x')`.
 const REEXPORT_ALL: u32 = 6
 /// `require` in a function, which does nothing while the file loads.
 const LATE_REQUIRE: u32 = 7
@@ -49,7 +49,7 @@ pub fn imports(p: project.Program, id: u32) -> Vec<Import> needs { std.sys.Fs } 
             .Import => STATIC_IMPORT,
             .Export => if nodes[ts.child(nodes, up, .Clause).to_u64()].kind is .NamedExports { REEXPORT } else { REEXPORT_ALL },
             .LiteralType => TYPE_IMPORT,
-            .Call => if nodes[ts.child(nodes, up, .Expr).to_u64()].kind is .ImportKeyword { DYNAMIC_IMPORT } else if in_function(u, up) { LATE_REQUIRE } else { REQUIRE },
+            .Call => if nodes[ts.child(nodes, up, .Expr).to_u64()].kind is .ImportKeyword { DYNAMIC_IMPORT } else if in_function(u, up) { LATE_REQUIRE } else if hands_on(u, up) { REEXPORT_ALL } else { REQUIRE },
             _ => REQUIRE,
         }
         let types = how == TYPE_IMPORT || only_types(u, up)
@@ -72,6 +72,24 @@ pub fn imports(p: project.Program, id: u32) -> Vec<Import> needs { std.sys.Fs } 
         out.push(Import { lo: nodes[i].lo + 1, hi: nodes[i].lo + 1 + ts.unquoted(raw).len().to_u32(), how, types, leads, target, probed: move probed })
     }
     out
+}
+
+/// Whether all a `require` returns is handed to other files: `module.exports = { name: require('x') }`.
+fn hands_on(u: project.Unit, call: u32) -> bool {
+    if ts.Language.of(u.path).types { return false }
+    let nodes = u.tree.nodes
+    let from = call
+    let at = u.bound.parent[call.to_u64()]
+    while at != 0 {
+        let kind = nodes[at.to_u64()].kind
+        if kind is .Assignment {
+            if nodes[at.to_u64()].flags != ts.OP_ASSIGN || ts.child(nodes, at, .Right) != from { return false }
+            if !(ts.given_out(u.source(), nodes[at.to_u64()].first) is .Nothing) { return true }
+        } else if !(kind is .Object | .PropertyAssignment | .SpreadAssignment | .Paren) { return false }
+        from = at
+        at = u.bound.parent[at.to_u64()]
+    }
+    false
 }
 
 fn in_function(u: project.Unit, id: u32) -> bool {

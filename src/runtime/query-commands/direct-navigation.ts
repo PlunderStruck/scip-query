@@ -9,7 +9,7 @@ import {
 } from '../../queries/navigation/code.js';
 import { resolveFile } from '../../symbols/target.js';
 import { outline, type OutlineNode } from '../../queries/navigation/outline.js';
-import { refs, type RefResult } from '../../queries/navigation/refs.js';
+import { possibleRefs, refs, type RefResult } from '../../queries/navigation/refs.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { nothingFits } from '../../symbols/symbol-lookup.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
@@ -64,29 +64,56 @@ function trimSignature(signature: string): string {
   return signature.length > maxLength ? `${signature.slice(0, maxLength - 3)}...` : signature;
 }
 
-const handleRefs = reportCommand<{ all: RefResult[]; rows: RefResult[] }>({
+interface References {
+  all: RefResult[];
+  rows: RefResult[];
+  possible: ReturnType<typeof possibleRefs>;
+}
+
+const handleRefs = reportCommand<References>({
   commandName: 'refs',
   query: ({ db, args, opts }) => {
     const all = refs(db, stringArg(args, 0));
-    return { all, rows: all.slice(0, numberOptionValue(opts, 'limit')) };
+    return {
+      all,
+      rows: all.slice(0, numberOptionValue(opts, 'limit')),
+      possible: possibleRefs(db, stringArg(args, 0)),
+    };
   },
-  emptyMessage: ({ all }, { db, args }) =>
-    all.length === 0 ? symbolResolutionEmptyMessage(db, stringArg(args, 0), 'No references found.') : undefined,
-  toJson: ({ all, rows }, { db, args }) => ({
+  emptyMessage: ({ all, possible }, { db, args }) =>
+    all.length + possible.length === 0
+      ? symbolResolutionEmptyMessage(db, stringArg(args, 0), 'No references found.')
+      : undefined,
+  toJson: ({ all, rows, possible }, { db, args }) => ({
     ...withSymbolResolutionJson(db, stringArg(args, 0), rows, 'references'),
     omitted: all.length - rows.length,
+    possible: linesFromOne(possible),
   }),
-  render: ({ all, rows }, { db, args }) => {
+  render: ({ all, rows, possible }, { db, args }) => {
     symbolResolutionBefore(db, stringArg(args, 0));
+    if (all.length === 0) console.log('Nothing uses it for certain.');
     render.groupedByFile(rows, referenceText);
     const omitted = all.length - rows.length;
     if (omitted > 0)
       console.log(`\n${count(omitted, 'more reference')} not shown; run again without --limit to see them.`);
+    printPossible(possible);
   },
   after: ({ all }, { db, args }) => {
     if (all.length === 0) failIfUnknown(db, stringArg(args, 0));
   },
 });
+
+/** More than this many lines with the same name say little about one method. */
+const MOST_POSSIBLE = 20;
+
+function printPossible(possible: References['possible']): void {
+  if (possible.length === 0) return;
+  const lines = count(possible.length, 'more line');
+  const what = `${lines} ${possible.length === 1 ? 'uses' : 'use'} the name on a value whose type is not known`;
+  if (possible.length > MOST_POSSIBLE) return console.log(`\n${what}.`);
+  console.log(`\n${what}, so it may be this one:`);
+  render.groupedByFile(possible, ({ line }) => `  line ${displayLine(line)}`);
+}
 
 const handleCode = reportCommand<CodeBatchResult>({
   commandName: 'code',

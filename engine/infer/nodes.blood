@@ -91,7 +91,10 @@ fn owner_node(p: project.Program, unit: u32, symbol: u32) -> u32 {
 
 /// Whether a node sits inside what `symbol` belongs to. A class can have an interface of the same name beside it.
 fn owns(p: project.Program, unit: u32, symbol: u32, id: u32) -> bool {
-    let first = symbol_of(p, project.Ref { unit, symbol }).first
+    let q = symbol_of(p, project.Ref { unit, symbol })
+    // Methods of a constructor function stand beside it.
+    if (q.flags & ts.MAKER) != 0 { return true }
+    let first = q.first
     let d = decl_of(p, unit, first)
     if d.next == 0 || node_of(p, unit, d.node).kind is .TypeParameter { return encloses(p, unit, owner_node(p, unit, symbol), id) }
     while first != 0 { let e = decl_of(p, unit, first); if encloses(p, unit, e.node, id) { return true }; first = e.next }
@@ -231,7 +234,7 @@ pub fn Checker.written(mut c: Checker, p: project.Program, unit: u32, id: u32, m
         .TupleMember => return c.written(p, unit, kid(p, unit, id, .Type), mapper),
         .ThisType => {
             let s = class_around(p, unit, id)
-            if s == 0 { return UNSURE }
+            if s == 0 { return if p.unit(unit).bound.script { c.this_type(p, unit, id) } else { UNSURE } }
             let known = c.mapped(mapper, unit, s)
             return if known != MISSING { known } else { c.make(.Self_, true, unit, s, 0) }
         }
@@ -290,6 +293,8 @@ fn Checker.written_now(mut c: Checker, p: project.Program, unit: u32, id: u32, n
             let out: Vec<u32> = []
             let at = n.first
             while at != 0 { out.push(c.written(p, unit, at, m)); at = node_of(p, unit, at).next }
+            // A comment can name what no type has. The other parts still hold.
+            if p.unit(unit).tree.commented { let sure: Vec<u32> = []; for t in out { if t != UNSURE { sure.push(t) } }; if sure.len() != 0 { out = move sure } }
             c.union(out)
         }
         .IntersectionType => {
@@ -412,7 +417,28 @@ pub fn Checker.refer(mut c: Checker, p: project.Program, r: project.Ref, move ar
         }
         at = d.next
     }
-    UNSURE
+    if (s.flags & ts.MAKER) != 0 { let filled = c.filled(p, r, args, m); return c.named(p.home(r), filled) }
+    if (s.flags & ts.VALUE) == 0 { return UNSURE }
+    // A comment can use the name of a value: of a class it holds, or for whatever type it has.
+    let t = c.value_of(p, r)
+    let made = c.made_by(p, t)
+    if made == MISSING { t } else { made }
+}
+
+/// What `new` makes of a class or a constructor function, or MISSING.
+fn Checker.made_by(mut c: Checker, p: project.Program, t0: u32) -> u32 {
+    let t = c.force(p, t0)
+    let n = c.at(t)
+    match n.is_ {
+        .Value => {
+            let r = project.Ref { unit: n.a, symbol: n.b }
+            if r.symbol != 0 && ((symbol_of(p, r).flags & ts.MAKER) != 0 || p.is_class(r.unit, r.symbol)) { return c.refer(p, r, [], 0) }
+        }
+        .Shape => { if p.unit(n.a).bound.owner(n.b) is .Some(o) { if !o.whole { return c.refer(p, project.Ref { unit: n.a, symbol: o.symbol }, [], 0) } } }
+        .Both => { let parts = c.taken(n.a); for i in 0..parts.len() { let made = c.made_by(p, parts[i]); if made != MISSING { return made } } }
+        _ => {}
+    }
+    MISSING
 }
 
 /// Type parameters of a class, interface, alias or function: their nodes, in order.
@@ -424,7 +450,8 @@ fn heading(p: project.Program, r: project.Ref) -> u32 {
     let first: u32 = 0
     while at != 0 {
         let d = decl_of(p, r.unit, at)
-        if node_of(p, r.unit, d.node).kind is .Class | .ClassExpression | .Interface | .TypeAlias {
+        let k = node_of(p, r.unit, d.node).kind
+        if k is .Class | .ClassExpression | .Interface | .TypeAlias || (k is .Function && (symbol_of(p, r).flags & ts.MAKER) != 0) {
             if first == 0 { first = d.node }
             if kid(p, r.unit, d.node, .TypeParam) != 0 { return d.node }
         }

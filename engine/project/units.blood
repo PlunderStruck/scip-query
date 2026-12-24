@@ -71,7 +71,7 @@ fn load_unit(root: str, older: str, job: Job) -> Unit needs { std.sys.Fs } {
 pub fn face_of(root: str, path: str) -> u64 needs { std.sys.Fs } {
     let prefixes = Prefixes.new(root)
     let u = load_unit(root, "", Job { path: path.clone(), prefix: prefixes.of(path), config: 0, library: false })
-    if u.missing { 0 } else { ts.face(u.source(), u.tree.root, u.bound, ts.Language.of(path).types) }
+    if u.missing { 0 } else { ts.face(u.source(), u.tree, u.bound, ts.Language.of(path).types) }
 }
 
 fn View.skips(v: View, file: str) -> bool { if v.only is .Some(only) { !only.contains(file) && !file.ends_with(".d.ts") } else { false } }

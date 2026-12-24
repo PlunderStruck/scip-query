@@ -7,7 +7,7 @@ import { deps } from '../../src/queries/navigation/deps.js';
 import { refs } from '../../src/queries/navigation/refs.js';
 import { installedPackages } from '../support/packages.js';
 import { type TestProject, withProject } from '../support/project.js';
-import { compareResolution } from '../support/resolution.js';
+import { compareResolution, engineReasons } from '../support/resolution.js';
 import { workspaces } from '../support/workspace.js';
 
 const linking =
@@ -48,7 +48,7 @@ test('imports of installed packages lead where the TypeScript compiler finds the
     fc.asyncProperty(installedPackages, ({ files, links }) =>
       withProject(
         files,
-        (db, { root }) => {
+        async (db, { root }) => {
           // As the compiler writes it. The other one keeps short names such as RUNNER~1.
           const real = realpathSync.native(root);
           const program = onDisk(real);
@@ -61,7 +61,7 @@ test('imports of installed packages lead where the TypeScript compiler finds the
           );
           const { compared, disagreements } = compareResolution(db, program, pathIn, (path) => right.has(path));
           names += compared;
-          expect(disagreements).toEqual([]);
+          expect(disagreements, disagreements.length ? await engineReasons(db, disagreements) : '').toEqual([]);
         },
         linking(links),
       ),

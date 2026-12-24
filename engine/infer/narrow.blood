@@ -83,6 +83,17 @@ fn starts_empty(u: view project.Unit, id: u32) -> u32 {
     if init.kind is .Array && init.first == 0 { s } else { 0 }
 }
 
+/// Whether something is put into a list here that takes anything: `list.push(…)` or `list[i] = …` after `const list = []`.
+fn is_being_filled(u: view project.Unit, id: u32) -> bool {
+    let nodes = u.tree.nodes
+    let at = u.bound.parent[id.to_u64()]
+    let n = nodes[at.to_u64()]
+    if n.first != id { return false }
+    let user = nodes[u.bound.parent[at.to_u64()].to_u64()]
+    let fills = if n.kind is .Access { user.kind is .Call && user.first == at && adds(u, ts.child(nodes, at, .Name)) } else { n.kind is .ElementAccess && user.kind is .Assignment && user.first == at && user.flags == ts.OP_ASSIGN }
+    fills && starts_empty(u, id) != 0
+}
+
 fn own_field(u: view project.Unit, id: u32, left: ts.Node) -> Option<OwnField> {
     let nodes = u.tree.nodes
     let at = u.bound.parent[id.to_u64()]

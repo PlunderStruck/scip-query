@@ -10,6 +10,7 @@ import { sourceRole } from '../../analysis/source-roles.js';
 import { getSourceLines, hasSuppressionCommentCategory } from '../../source/source-text.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { namedFilePairs, projectImports, type FileImport } from '../../storage/file-imports.js';
+import { looseNames } from '../../storage/loose-names.js';
 import { fileOccurrences } from '../../storage/scip-occurrences.js';
 import { nameInFile } from '../../symbols/symbol-parser.js';
 
@@ -235,7 +236,8 @@ export class ProjectUse {
     ).map((one) => {
       const home = this.#fileSymbols.get(one.file)!;
       const [, owner] = METHOD.exec(one.symbol.slice(home.length)) ?? [];
-      return Object.assign(one, { classId: owner === undefined ? undefined : ids.get(home + owner) });
+      const classId = owner === undefined ? undefined : (ids.get(home + owner) ?? ids.get(home + asFunction(owner)));
+      return Object.assign(one, { classId });
     });
   }
 
@@ -544,10 +546,14 @@ export class ProjectUse {
     );
   }
 
-  /** Whether it is named only to keep it out of something: `_unused`, or `omitted` in `{ omitted, ...rest }`. */
+  /**
+   * Whether it is there for another reason than to be used by its name: `_unused`, `omitted` in
+   * `{ omitted, ...rest }`, all that `module.exports = value` exports, or a type that a comment declares.
+   */
   #isLeftOut({ file, startLine, startChar, symbol, fileSymbol }: Named): boolean {
-    if (symbol.startsWith('_', fileSymbol.length)) return true;
+    if (symbol.startsWith('_', fileSymbol.length) || symbol === `${fileSymbol}exports.`) return true;
     const lines = getSourceLines(this.db, file);
+    if (/^\s*(?:\*|\/\*\*(?!.*\*\/))/.test((lines[startLine] ?? '').slice(0, startChar))) return true;
     const [first = '', ...rest] = lines.slice(startLine, startLine + 20);
     return /^[^{}=;()]*\.\.\.[\w$]+\s*\}/.test([first.slice(startChar), ...rest].join('\n'));
   }
@@ -566,9 +572,11 @@ export class ProjectUse {
     return type !== null && !/\b(?:extends|implements)\b/.test(type[1]!);
   }
 
-  /** Whether some other symbol of that name is needed, through which the method could be called. */
+  /** Whether some other symbol of that name is needed, or a member of an unknown owner, through which the method could be called. */
   #namedElsewhere(name: string, except: number): boolean {
+    this.#loose ??= looseNames(this.db);
     return (
+      this.#loose.has(name) ||
       this.db.get(
         `SELECT 1 FROM global_symbols g JOIN mentions m ON m.symbol_id = g.id AND m.role = 0
           WHERE g.display_name = ? COLLATE NOCASE AND g.id != ? LIMIT 1`,
@@ -577,7 +585,11 @@ export class ProjectUse {
       ) !== undefined
     );
   }
+  #loose?: ReadonlySet<string>;
 }
+
+/** `Name().` for the `Name#` of a class that is written as a constructor function. */
+const asFunction = (owner: string): string => `${owner.slice(0, -1)}().`;
 
 const NAME = String.raw`(?:[\w$+-]+|\`[^\`]+\`)`;
 /** `declare global` and `declare module 'other'` add to something else, and are not there to be used by name. */

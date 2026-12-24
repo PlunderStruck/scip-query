@@ -1,0 +1,466 @@
+namespace ts
+
+// Members that come by assignment. In JavaScript: functions that fill in `this`, methods put on a prototype, and
+// whatever a function or an object gets later on. In TypeScript: what a function gets beside its declaration.
+
+/// Whose `this` is meant in a function, or in the functions of an object literal.
+@derive(Copy)
+pub struct Owner {
+    node: u32
+    symbol: u32
+    /// `this` is the value itself, not what `new` makes of it.
+    whole: bool
+}
+
+/// `A.prototype = Object.create(B.prototype)`: `A`, and where `B` is written.
+@derive(Copy)
+pub struct Ancestor { symbol: u32, node: u32 }
+
+/// An assignment to a member, and whether the function that makes the object does it.
+@derive(Copy)
+pub struct Given { symbol: u32, node: u32, made: bool }
+
+/// What a member belongs to: a value, or whatever `new` makes of it.
+@derive(Copy)
+struct Holder { symbol: u32, made: bool }
+const NOBODY: Holder = Holder { symbol: 0, made: false }
+
+pub const PROTOTYPE: u64 = hash_name(b"prototype")
+const PROTO: u64 = hash_name(b"__proto__")
+
+/// Chains of names longer than this lead nowhere.
+const LONGEST_CHAIN: u32 = 24
+
+/// Whose `this` a function or an object literal has, when it is old-style JavaScript.
+pub fn Bound.owner(b: Bound, node: u32) -> Option<Owner> {
+    let lo: u64 = 0
+    let hi = b.owners.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if b.owners[mid].node < node { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < b.owners.len() && b.owners[lo].node == node { .Some(b.owners[lo]) } else { .None }
+}
+
+/// The declaration that has the members of what `symbol` names, or 0.
+pub fn Bound.holding(b: Bound, nodes: [Node], symbol: u32) -> u32 {
+    let at = b.symbols[symbol.to_u64()].first
+    while at != 0 {
+        let d = b.decls[at.to_u64()]
+        if nodes[d.node.to_u64()].kind is .Function | .VarDecl | .Class | .ClassExpression | .Assignment | .PropertyAssignment | .Method { return at }
+        at = d.next
+    }
+    0
+}
+
+/// Give the assignments to members their meaning, once every name has its own.
+fn Binder.old_members(mut b: Binder, s: Source) {
+    if b.sets.len() == 0 { return }
+    let sets = b.sets.clone()
+    if b.script {
+        b.owned = Vec.filled(s.nodes.len(), false)
+        for id in sets { b.build_on(s, id) }
+    }
+    for id in sets { if s.nodes[id.to_u64()].kind is .Assignment { b.put(s, id) } }
+    if b.script {
+        for id in sets { if s.nodes[id.to_u64()].kind is .Assignment { b.fill_in(s, id) } }
+        b.b.owners.sort_by { x, y => x.node.cmp(y.node) }
+        if b.makers { b.resolve_types() }
+    }
+}
+
+fn is_function_value(k: Kind) -> bool { k is .Arrow | .FunctionExpression }
+
+/// The value a declaration starts out with, past what else is assigned on the way and past `x ||`; or 0.
+fn Binder.start_of(b: Binder, s: Source, decl: u32) -> u32 {
+    let d = b.b.decls[decl.to_u64()]
+    let value = match s.nodes[d.node.to_u64()].kind {
+        .VarDecl | .PropertyAssignment => child(s.nodes, d.node, .Init),
+        .Assignment => last_value(s, d.node),
+        _ => 0,
+    }
+    if value == 0 { return 0 }
+    value = unwrapped(s, value)
+    if s.nodes[value.to_u64()].kind is .Assignment { value = last_value(s, value) }
+    let v = s.nodes[value.to_u64()]
+    if v.kind is .Binary && v.flags is OP_OR | OP_NULLISH { unwrapped(s, child(s.nodes, value, .Right)) } else { value }
+}
+
+/// `prototype` in `x = A.prototype` and `x = A.prototype = { … }`, or 0.
+fn Binder.prototype_behind(b: Binder, s: Source, decl: u32) -> u32 {
+    let d = b.b.decls[decl.to_u64()]
+    let at = match s.nodes[d.node.to_u64()].kind { .VarDecl => child(s.nodes, d.node, .Init), .Assignment => child(s.nodes, d.node, .Right), _ => 0 }
+    while at != 0 {
+        at = unwrapped(s, at)
+        let n = s.nodes[at.to_u64()]
+        if is_prototype(s, at) { return at }
+        if !(n.kind is .Assignment) { return 0 }
+        if is_prototype(s, n.first) { return n.first }
+        at = child(s.nodes, at, .Right)
+    }
+    0
+}
+
+fn is_prototype(s: Source, id: u32) -> bool { s.nodes[id.to_u64()].kind is .Access && key_name(s, child(s.nodes, id, .Name)) == PROTOTYPE }
+
+/// Whether a value is said to be of some type.
+fn is_cast(s: Source, id: u32) -> bool {
+    let at = id
+    loop {
+        let n = s.nodes[at.to_u64()]
+        if n.kind is .As | .TypeAssertion { return !std.slice.eq(written(s, child(s.nodes, at, .Type)), b"const") }
+        if !(n.kind is .Paren | .Satisfies | .NonNull) { return false }
+        at = child(s.nodes, at, .Expr)
+    }
+}
+
+/// What assigning to a member of `symbol` adds to.
+fn Binder.held_by(b: Binder, s: Source, symbol: u32, steps: u32) -> Holder {
+    if symbol == 0 || steps > LONGEST_CHAIN || (b.b.symbols[symbol.to_u64()].flags & ALIAS) != 0 { return NOBODY }
+    let decl = b.b.holding(s.nodes, symbol)
+    if decl == 0 { return NOBODY }
+    let d = b.b.decls[decl.to_u64()]
+    let n = s.nodes[d.node.to_u64()]
+    let same = Holder { symbol, made: false }
+    if n.kind is .Function { return same }
+    if !b.script {
+        let fixed = n.kind is .VarDecl && (b.b.symbols[symbol.to_u64()].flags & FIXED) != 0 && child(s.nodes, d.node, .Type) == 0
+        return if fixed && is_function_value(s.nodes[child(s.nodes, d.node, .Init).to_u64()].kind) { same } else { NOBODY }
+    }
+    if n.kind is .Class | .ClassExpression | .Method { return same }
+    if n.role is .Param || child(s.nodes, d.node, .Type) != 0 { return NOBODY }
+    let made = b.prototype_behind(s, decl)
+    if made != 0 { return b.holder(s, made, steps + 1) }
+    if n.kind is .VarDecl | .PropertyAssignment && is_cast(s, child(s.nodes, d.node, .Init)) { return NOBODY }
+    let value = b.start_of(s, decl)
+    match s.nodes[value.to_u64()].kind {
+        .Arrow | .FunctionExpression | .Object => same,
+        .ClassExpression => Holder { symbol: b.b.decls[b.b.of[value.to_u64()].to_u64()].symbol, made: false },
+        .Call => {
+            let callee = unwrapped(s, s.nodes[value.to_u64()].first)
+            if is_function_value(s.nodes[callee.to_u64()].kind) || std.slice.eq(written(s, callee), b"Object.create") { same } else { NOBODY }
+        }
+        _ => NOBODY,
+    }
+}
+
+/// What `id` in `id.member = …` stands for.
+fn Binder.holder(b: Binder, s: Source, given: u32, steps: u32) -> Holder {
+    let id = unwrapped(s, given)
+    let n = s.nodes[id.to_u64()]
+    if steps > LONGEST_CHAIN { return NOBODY }
+    if n.kind is .Ident { return b.held_by(s, b.b.of[id.to_u64()], steps + 1) }
+    if !(n.kind is .Access) || !b.script { return NOBODY }
+    let name = key_name(s, child(s.nodes, id, .Name))
+    if name == PROTOTYPE {
+        let h = b.holder(s, n.first, steps + 1)
+        return if h.symbol == 0 || h.made { NOBODY } else { Holder { symbol: h.symbol, made: true } }
+    }
+    if given_out(s, id) is .One { return b.held_by(s, b.exported_as(s, name), steps + 1) }
+    let h = b.holder(s, n.first, steps + 1)
+    if h.symbol == 0 { return NOBODY }
+    b.held_by(s, b.member(s, h, name), steps + 1)
+}
+
+/// What the file has exported as `name` with `exports.name = …`, or 0.
+fn Binder.exported_as(b: Binder, s: Source, name: u64) -> u32 {
+    for i in 0..b.b.exports.len() {
+        let e = b.b.exports[i]
+        if e.name != name || e.table != 0 { continue }
+        if e.via is .Local { return e.target }
+        if e.via is .All {
+            let value = match s.nodes[e.target.to_u64()].kind { .Assignment => last_value(s, e.target), .Shorthand => child(s.nodes, e.target, .Name), .PropertyAssignment => unwrapped(s, child(s.nodes, e.target, .Init)), _ => 0 }
+            if value != 0 && s.nodes[value.to_u64()].kind is .Ident { return b.b.of[value.to_u64()] }
+        }
+    }
+    0
+}
+
+/// The member called `name` that something is known to have, or 0.
+fn Binder.member(b: Binder, s: Source, h: Holder, name: u64) -> u32 {
+    let decl = b.b.holding(s.nodes, h.symbol)
+    let table = b.b.decls[decl.to_u64()].members
+    if table != 0 { let found = b.b.find(table, name, !h.made); if found != 0 { return found } }
+    if h.made { return 0 }
+    let value = b.start_of(s, decl)
+    if value != 0 && s.nodes[value.to_u64()].kind is .Object { b.b.find(b.b.of[value.to_u64()], name, false) } else { 0 }
+}
+
+fn Binder.members_of(mut b: Binder, s: Source, symbol: u32) -> u32 {
+    let decl = b.b.holding(s.nodes, symbol).to_u64()
+    if b.b.decls[decl].members == 0 {
+        let table = b.open(0, b.b.decls[decl].node)
+        b.close(table)
+        b.b.decls[decl].members = table
+    }
+    b.b.decls[decl].members
+}
+
+/// What the lasting names of members start with: `View#`, or `app.` for an object.
+fn Binder.holder_name(mut b: Binder, s: Source, h: Holder) -> Span {
+    if b.last_holder == h.symbol && b.last_made == h.made { return b.last_name }
+    let decl = b.b.holding(s.nodes, h.symbol)
+    let text = b.b.decls[decl.to_u64()].text
+    let named = text
+    let value = b.start_of(s, decl)
+    if text.exists() && text.len > 1 && !(s.nodes[value.to_u64()].kind is .Object | .Call && !h.made) {
+        let end = (text.at + text.len).to_u64()
+        let from = text.at.to_u64()
+        let cut: u64 = if b.b.names[end - 1] == '.' && b.b.names[end - 2] == ')' { 3 } else { 1 }
+        let at = b.b.names.len()
+        for i in from..end - cut { let c = b.b.names[i]; b.b.names.push(c) }
+        b.b.names.push('#')
+        named = Span { at: at.to_u32(), len: (b.b.names.len() - at).to_u32() }
+    }
+    b.last_holder = h.symbol
+    b.last_made = h.made
+    b.last_name = named
+    named
+}
+
+fn Binder.own(mut b: Binder, node: u32, symbol: u32, whole: bool) {
+    if node == 0 || b.owned[node.to_u64()] { return }
+    b.owned[node.to_u64()] = true
+    b.b.owners.push(Owner { node, symbol, whole })
+}
+
+/// Say that `new` makes things of a function.
+fn Binder.maker(mut b: Binder, s: Source, symbol: u32) {
+    if (b.b.symbols[symbol.to_u64()].flags & MAKER) != 0 { return }
+    let decl = b.b.holding(s.nodes, symbol)
+    let node = b.b.decls[decl.to_u64()].node
+    if s.nodes[node.to_u64()].kind is .Class | .ClassExpression { return }
+    b.b.symbols[symbol.to_u64()].flags |= MAKER | TYPE
+    b.makers = true
+    let _ = b.members_of(s, symbol)
+    let f = if s.nodes[node.to_u64()].kind is .Function { node } else { b.start_of(s, decl) }
+    if s.nodes[f.to_u64()].kind is .Function | .FunctionExpression { b.own(f, symbol, false) }
+}
+
+/// `A.prototype = { … }`, and what else says at once what `new A()` has.
+fn Binder.build_on(mut b: Binder, s: Source, id: u32) {
+    let n = s.nodes[id.to_u64()]
+    let to: u32 = 0
+    let value: u32 = 0
+    let more = false
+    if n.kind is .Assignment {
+        to = n.first
+        value = last_value(s, id)
+        if s.nodes[to.to_u64()].kind is .Access && key_name(s, child(s.nodes, to, .Name)) == PROTO { to = s.nodes[to.to_u64()].first }
+        if !is_prototype(s, to) { return }
+    } else {
+        to = child(s.nodes, id, .Arg)
+        value = s.nodes[to.to_u64()].next
+        if to == 0 || value == 0 { return }
+        let how = written(s, n.first)
+        more = std.slice.eq(how, b"Object.assign")
+        if how.len() >= 8 && std.slice.eq(how[how.len() - 8..], b"inherits") {
+            // `inherits(A, B)`
+            let h = b.holder(s, to, 0)
+            if h.symbol != 0 && !h.made { b.maker(s, h.symbol); b.b.ancestors.push(Ancestor { symbol: h.symbol, node: value }) }
+            return
+        }
+        if !is_prototype(s, to) { return }
+    }
+    let h = b.holder(s, to, 0)
+    if !h.made { return }
+    let v = s.nodes[value.to_u64()]
+    if v.kind is .Object {
+        b.maker(s, h.symbol)
+        b.adopt(s, value, h)
+        b.own(value, h.symbol, false)
+        return
+    }
+    if more { return }
+    let base: u32 = 0
+    if is_prototype(s, value) { base = v.first }
+    if v.kind is .New { base = v.first }
+    if v.kind is .Call && std.slice.eq(written(s, v.first), b"Object.create") { let from = child(s.nodes, value, .Arg); if from != 0 && is_prototype(s, from) { base = s.nodes[from.to_u64()].first } }
+    if base != 0 { b.maker(s, h.symbol); b.b.ancestors.push(Ancestor { symbol: h.symbol, node: base }) }
+}
+
+/// Make the members of an object literal those of what `new` makes.
+fn Binder.adopt(mut b: Binder, s: Source, object: u32, h: Holder) {
+    let table = b.members_of(s, h.symbol)
+    let from = b.b.of[object.to_u64()]
+    if from == table || from == 0 { return }
+    let owner = b.holder_name(s, h)
+    let at = b.b.tables[from.to_u64()].first
+    b.b.tables[from.to_u64()].first = 0
+    b.b.tables[from.to_u64()].last = 0
+    b.b.of[object.to_u64()] = table
+    while at != 0 {
+        let q = b.b.symbols[at.to_u64()]
+        let known = q.name != 0 && b.b.find(table, q.name, false) != 0
+        if q.name != 0 { b.b.unchain(at) }
+        if !known {
+            b.b.symbols[at.to_u64()].table = table
+            if q.name != 0 {
+                let slot = b.b.member_slot(table, q.name)
+                b.b.symbols[at.to_u64()].chain = b.b.slots[slot]
+                b.b.slots[slot] = at
+            }
+            b.b.symbols[at.to_u64()].sibling = 0
+            let last = b.b.tables[table.to_u64()].last
+            if last == 0 { b.b.tables[table.to_u64()].first = at } else { b.b.symbols[last.to_u64()].sibling = at }
+            b.b.tables[table.to_u64()].last = at
+        }
+        let decl = q.first
+        while decl != 0 {
+            let d = b.b.decls[decl.to_u64()]
+            let n = s.nodes[d.node.to_u64()]
+            let calls = n.kind is .Method || (n.kind is .PropertyAssignment && is_function_value(s.nodes[unwrapped(s, child(s.nodes, d.node, .Init)).to_u64()].kind))
+            if owner.exists() && d.name != 0 && !known {
+                let named = b.name(owner, written(s, d.name), if calls { .Method } else if n.kind is .Getter { .Getter } else if n.kind is .Setter { .Setter } else { .Term })
+                b.b.decls[decl.to_u64()].text = named
+            }
+            decl = d.next
+        }
+        at = q.sibling
+    }
+}
+
+/// Take a member out of the slot it is found in.
+fn Bound.unchain(mut b: Bound, id: u32) {
+    let q = b.symbols[id.to_u64()]
+    let slot = b.member_slot(q.table, q.name)
+    if b.slots[slot] == id { b.slots[slot] = q.chain; return }
+    let at = b.slots[slot]
+    while at != 0 {
+        if b.symbols[at.to_u64()].chain == id { b.symbols[at.to_u64()].chain = q.chain; return }
+        at = b.symbols[at.to_u64()].chain
+    }
+}
+
+/// `f.name = …`, `A.prototype.name = …`
+fn Binder.put(mut b: Binder, s: Source, id: u32) {
+    let left = s.nodes[s.nodes[id.to_u64()].first.to_u64()]
+    if s.nodes[left.first.to_u64()].kind is .This { return }
+    if left.kind is .ElementAccess {
+        // `f[name] = function () { this… }`
+        let value = last_value(s, id)
+        if !(s.nodes[value.to_u64()].kind is .FunctionExpression) { return }
+        let h = b.holder(s, left.first, 0)
+        if h.symbol != 0 { b.own(value, h.symbol, !h.made) }
+        return
+    }
+    let name = child(s.nodes, s.nodes[id.to_u64()].first, .Name)
+    let key = key_name(s, name)
+    if key == 0 || key == PROTOTYPE || key == PROTO { return }
+    let value = last_value(s, id)
+    let v = s.nodes[value.to_u64()]
+    if v.kind is .Unary && v.flags == OP_VOID { return }
+    if b.script && !(given_out(s, s.nodes[id.to_u64()].first) is .Nothing) {
+        // `this` in `exports.f = function () { … }` is what the file exports.
+        if v.kind is .FunctionExpression && !is_capital(s, name) && given_out(s, s.nodes[id.to_u64()].first) is .One { b.own(value, 0, true) }
+        return
+    }
+    let h = b.holder(s, left.first, 0)
+    if h.symbol == 0 || (!b.script && !b.beside(s, id, h.symbol)) { return }
+    let own = b.member(s, h, key)
+    if h.made { b.maker(s, h.symbol) }
+    if own == 0 { own = b.add(s, h, id, name, if is_function_value(v.kind) { .Method } else { .Term }) }
+    b.b.given.push(Given { symbol: own, node: id, made: false })
+    if !b.script || !(v.kind is .FunctionExpression) { return }
+    if h.made { b.own(value, h.symbol, false) } else if !is_capital(s, name) { b.own(value, h.symbol, true) }
+}
+
+/// Declare a member where it is assigned.
+fn Binder.add(mut b: Binder, s: Source, h: Holder, id: u32, name: u32, style: Style) -> u32 {
+    let table = b.members_of(s, h.symbol)
+    let owner = b.holder_name(s, h)
+    let named = b.name(owner, written(s, name), style)
+    let decl = b.declare(table, key_name(s, name), VALUE | MEMBER | (if h.made { 0 } else { ON_CLASS }), id, name, named)
+    b.b.decls[decl.to_u64()].symbol
+}
+
+fn is_capital(s: Source, name: u32) -> bool { let t = written(s, name); t.len() != 0 && t[0] >= 'A' && t[0] <= 'Z' }
+
+/// Whether an assignment stands in the same function as what it adds to.
+fn Binder.beside(b: Binder, s: Source, id: u32, symbol: u32) -> bool {
+    b.function_around(s, id) == b.function_around(s, b.b.decls[b.b.holding(s.nodes, symbol).to_u64()].node)
+}
+fn Binder.function_around(b: Binder, s: Source, id: u32) -> u32 {
+    let at = b.b.parent[id.to_u64()]
+    while at != 0 && !(s.nodes[at.to_u64()].kind is .Function | .FunctionExpression | .Arrow | .Method | .Getter | .Setter | .Constructor | .Module | .StaticBlock | .Property) { at = b.b.parent[at.to_u64()] }
+    at
+}
+
+/// `this.name = …`
+fn Binder.fill_in(mut b: Binder, s: Source, id: u32) {
+    let left = s.nodes[s.nodes[id.to_u64()].first.to_u64()]
+    if !(s.nodes[left.first.to_u64()].kind is .This) { return }
+    if !(left.kind is .Access) { return }
+    let name = child(s.nodes, s.nodes[id.to_u64()].first, .Name)
+    let key = key_name(s, name)
+    if key == 0 { return }
+    let f = b.function_around(s, id)
+    while s.nodes[f.to_u64()].kind is .Arrow { f = b.function_around(s, f) }
+    if f == 0 { return }
+    let object = b.object_around(s, f)
+    if !b.owned[f.to_u64()] && object != 0 && !b.owned[object.to_u64()] {
+        // A function of a plain object: the object itself.
+        let table = b.b.of[object.to_u64()]
+        let own = b.b.find(table, key, false)
+        if own == 0 {
+            let named = b.counted(s, id, NONE, written(s, name), key, 0)
+            let decl = b.declare(table, key, VALUE | MEMBER, id, name, named)
+            own = b.b.decls[decl.to_u64()].symbol
+        }
+        b.b.given.push(Given { symbol: own, node: id, made: false })
+        return
+    }
+    let h = NOBODY
+    let made = false
+    let asked = if b.owned[f.to_u64()] || object == 0 { f } else { object }
+    if b.owned[asked.to_u64()] {
+        for i in 0..b.b.owners.len() { let o = b.b.owners[i]; if o.node == asked { h = Holder { symbol: o.symbol, made: !o.whole } } }
+        if h.symbol != 0 && h.made { made = b.makes(s, f, h.symbol) }
+    } else {
+        let symbol = b.name_of_function(s, f)
+        if symbol == 0 { return }
+        b.maker(s, symbol)
+        h = Holder { symbol, made: true }
+        made = true
+    }
+    if h.symbol == 0 { return }
+    let own = b.member(s, h, key)
+    if own == 0 { own = b.add(s, h, id, name, .Term) }
+    b.b.given.push(Given { symbol: own, node: id, made })
+}
+
+/// Whether `f` is the function `new` runs.
+fn Binder.makes(b: Binder, s: Source, f: u32, symbol: u32) -> bool {
+    let decl = b.b.holding(s.nodes, symbol)
+    b.b.decls[decl.to_u64()].node == f || b.start_of(s, decl) == f
+}
+
+/// The object literal a function is a property of, or 0.
+fn Binder.object_around(b: Binder, s: Source, f: u32) -> u32 {
+    let up = b.b.parent[f.to_u64()]
+    if s.nodes[f.to_u64()].kind is .Method | .Getter | .Setter { return if s.nodes[up.to_u64()].kind is .Object { up } else { 0 } }
+    while s.nodes[up.to_u64()].kind is .Paren { up = b.b.parent[up.to_u64()] }
+    if s.nodes[up.to_u64()].kind is .PropertyAssignment && !is_capital(s, child(s.nodes, up, .Name)) { b.b.parent[up.to_u64()] } else { 0 }
+}
+
+/// What a function that fills in `this` is called by whoever runs it, or 0.
+fn Binder.name_of_function(b: Binder, s: Source, f: u32) -> u32 {
+    let k = s.nodes[f.to_u64()]
+    if k.kind is .Function { return b.b.decls[b.b.of[f.to_u64()].to_u64()].symbol }
+    if !(k.kind is .FunctionExpression) { return 0 }
+    let up = b.b.parent[f.to_u64()]
+    loop {
+        let n = s.nodes[up.to_u64()]
+        match n.kind {
+            .Paren => {}
+            .Assignment => { if n.flags != OP_ASSIGN { return 0 }; if b.b.of[up.to_u64()] != 0 { return b.b.decls[b.b.of[up.to_u64()].to_u64()].symbol } }
+            .VarDecl => {
+                if child(s.nodes, up, .Type) != 0 || !(s.nodes[child(s.nodes, up, .Name).to_u64()].kind is .Ident) || b.b.of[up.to_u64()] == 0 { return 0 }
+                return b.b.decls[b.b.of[up.to_u64()].to_u64()].symbol
+            }
+            .PropertyAssignment => return if b.b.of[up.to_u64()] == 0 { 0 } else { b.b.decls[b.b.of[up.to_u64()].to_u64()].symbol },
+            _ => return 0,
+        }
+        up = b.b.parent[up.to_u64()]
+    }
+}

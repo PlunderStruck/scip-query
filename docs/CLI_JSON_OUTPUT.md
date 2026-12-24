@@ -68,7 +68,7 @@ When a symbol does not exist, `result` still says so, with `"matched": null` and
 | Command           | `result`                                                                                                                                                                            |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `context`         | `{ matched, context }`. `context.kind` is `symbol`, `file` or `module`                                                                                                              |
-| `refs`            | `{ matched, resolved, references, omitted }`                                                                                                                                        |
+| `refs`            | `{ matched, resolved, references, omitted, possible }`. `possible` has the lines that call a method of that name on a value of unknown type: `[{ relativePath, line }]`             |
 | `code`            | `{ requested, matched, ambiguous, missing, entries, literalValues }`                                                                                                                |
 | `outline`         | A tree: `[{ symbol, shortName, startLine, endLine, signature, children }]`                                                                                                          |
 | `call-graph`      | `{ matched, resolved, callGraph: { callers, callees, coverage } }`                                                                                                                  |

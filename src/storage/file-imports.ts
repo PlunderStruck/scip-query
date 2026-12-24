@@ -1,7 +1,7 @@
 import { batches, type ScipDatabase } from './db.js';
 
 /**
- * `reexport-all`: `export * from`, with or without a name for the whole.
+ * `reexport-all`: `export * from` or `module.exports = require()`, with or without a name for the whole.
  * `late-require`: a `require` in a function, which does nothing while the file loads.
  */
 type ImportForm =

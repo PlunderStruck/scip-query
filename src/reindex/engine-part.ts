@@ -60,7 +60,7 @@ export async function documentsToRedo(
   return [...redo];
 }
 
-/** Documents with an import or a string whose last step is the name of one of these files. */
+/** Documents with an import or a string whose last step is the name of one of these files, or that put a path together. */
 function documentsNaming(index: Database.Database, files: readonly string[]): Set<string> {
   const found = new Set<string>();
   if (!files.length) return found;
@@ -68,11 +68,13 @@ function documentsNaming(index: Database.Database, files: readonly string[]): Se
   const rows = index
     .prepare(
       `SELECT d.relative_path, i.specifier FROM imports i JOIN documents d ON d.id = i.document_id
-        WHERE EXISTS (SELECT 1 FROM json_each(?) WHERE instr(i.specifier, value))`,
+        WHERE EXISTS (SELECT 1 FROM json_each(?) WHERE instr(i.specifier, value))
+           OR (i.form = ${PATH_STRING} AND i.specifier GLOB '*["''\`]*')`,
     )
     .raw()
     .iterate(JSON.stringify([...names])) as IterableIterator<[string, string]>;
-  for (const [document, specifier] of rows) if (names.has(stem(specifier))) found.add(document);
+  for (const [document, specifier] of rows)
+    if (names.has(stem(specifier)) || /["'`]/.test(specifier)) found.add(document);
   return found;
 }
 
