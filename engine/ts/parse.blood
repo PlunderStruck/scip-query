@@ -912,7 +912,7 @@ fn Parser.array_pattern(mut p: Parser) -> u32 {
     let list = Kids {}
     p.s.next()
     while !(p.s.tok is .RBracket | .End) {
-        if p.accept(.Comma) { continue }
+        if p.s.tok is .Comma { let hole = p.make(.Omitted, p.s.lo, Kids {}, 0); p.add(mut list, hole, .Member); p.s.next(); continue }
         let from = p.s.lo
         let kids = Kids {}
         let flags: u16 = if p.accept(.DotDotDot) { REST } else { 0 }

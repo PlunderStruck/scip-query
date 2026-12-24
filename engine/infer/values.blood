@@ -104,6 +104,7 @@ fn Checker.assigned_type(mut c: Checker, p: project.Program, r: project.Ref, sta
     for i in 0..c.facts[facts].assigned.len() { let a = c.facts[facts].assigned[i]; if a.symbol == r.symbol { values.push(a.value) } }
     if values.len() == 0 { return if c.is_empty_array(start) { start } else { UNSURE } }
     for i in 0..values.len() {
+        c.settle_around(p, r.unit, values[i])
         let t = c.type_of(p, r.unit, values[i])
         if t == UNSURE { return UNSURE }
         out.push(c.widen(t))
@@ -403,6 +404,11 @@ pub fn Checker.type_of(mut c: Checker, p: project.Program, unit: u32, id: u32) -
     if known != MISSING { return known }
     let guard = mix(key, 3)
     if c.busy.get(guard) == 1 { c.cut += 1; return UNSURE }
+    // Before this one counts as being worked out, or the outer call would find it so.
+    if n.kind is .Call | .New && c.call_ids.get(key) == MISSING && c.outer_first(p, unit, id) {
+        let settled = c.expression_types.get(key)
+        if settled != MISSING { return settled }
+    }
     if !c.enter() { return UNSURE }
     c.busy.put(guard, 1)
     let before = c.cut
@@ -441,8 +447,8 @@ fn Checker.expression_type(mut c: Checker, p: project.Program, unit: u32, id: u3
             let t0 = c.type_of(p, unit, n.first)
             let t1 = c.force(p, t0)
             let t = c.present(t1)
-            let k = c.type_of(p, unit, kid(p, unit, id, .Arg))
-            let v0 = c.indexed(p, t, k)
+            let named = c.symbol_key(p, unit, kid(p, unit, id, .Arg))
+            let v0 = if named != 0 { let q = c.property(p, t, named); c.type_of_prop(p, q) } else { let k = c.type_of(p, unit, kid(p, unit, id, .Arg)); c.indexed(p, t, k) }
             let v = c.chained(p, unit, n, t1, v0)
             c.narrowed(p, unit, id, v)
         }
@@ -477,9 +483,19 @@ fn Checker.expression_type(mut c: Checker, p: project.Program, unit: u32, id: u3
         .MetaProperty => { let r = c.known.meta; if r == NOWHERE { ANY } else { c.named(r, 0) } }
         .JsxElement | .JsxSelfClosing | .JsxFragment => c.element_type(p),
         .Spread => { let t = c.type_of(p, unit, n.first); c.element_of(p, t) }
-        .Yield => UNSURE,
+        .Omitted => UNDEFINED,
         _ => UNSURE,
     }
+}
+
+/// The name a member goes by when it is reached with `[Symbol.iterator]`, or 0.
+fn Checker.symbol_key(c: Checker, p: project.Program, unit: u32, id: u32) -> u64 {
+    let _ = c.cut
+    let t = words(p, unit, id)
+    if !(node_of(p, unit, id).kind is .Access) || t.len() < 8 || !std.slice.eq(t[0..7], b"Symbol.") { return 0 }
+    let named: Vec<u8> = [SYMBOL_MARK]
+    named.push_bytes(t)
+    ts.hash_name(named)
 }
 
 /// `a?.b` is undefined when `a` is, and so is whatever follows in the chain.
@@ -656,12 +672,18 @@ fn Checker.this_type(mut c: Checker, p: project.Program, unit: u32, id: u32) -> 
                         if n.kind is .StaticBlock || n.has(ts.STATIC) { return c.value_at(p, project.Ref { unit, symbol: s }, holder, 0) }
                         return c.make(.Self_, true, unit, s, 0)
                     }
-                } else if node_of(p, unit, holder).kind is .Object { return c.shape(p, unit, holder, 0) }
+                } else if node_of(p, unit, holder).kind is .Object { return c.this_in_object(p, unit, at, holder) }
             }
             .Function | .FunctionExpression => {
                 for q in kids(p, unit, at, .Param) { if is_this(p, unit, q) { return c.written(p, unit, kid(p, unit, q, .Type), 0) } }
                 let holder = up(p, unit, at)
-                if node_of(p, unit, holder).kind is .PropertyAssignment { return c.shape(p, unit, up(p, unit, holder), 0) }
+                let h = node_of(p, unit, holder)
+                if h.kind is .PropertyAssignment { return c.this_in_object(p, unit, at, up(p, unit, holder)) }
+                if n.kind is .Function { return UNSURE }
+                let given = c.this_given(p, unit, at)
+                if given != MISSING { return given }
+                // `button.press = function () { this… }`
+                if h.kind is .Assignment && node_of(p, unit, h.first).kind is .Access { return c.type_of(p, unit, node_of(p, unit, h.first).first) }
                 return UNSURE
             }
             _ => {}
@@ -670,6 +692,53 @@ fn Checker.this_type(mut c: Checker, p: project.Program, unit: u32, id: u32) -> 
         at = n_parent(p, unit, at)
     }
     UNSURE
+}
+
+/// The `this` parameter of the type a function is expected to have.
+fn Checker.this_given(mut c: Checker, p: project.Program, unit: u32, id: u32) -> u32 {
+    let sig = c.expected_signature(p, unit, id, false)
+    if sig is UNSURE | MISSING { return MISSING }
+    let s = c.at(sig)
+    if !(s.is_ is .Shape) { return MISSING }
+    for q in kids(p, s.a, s.b, .Param) { if is_this(p, s.a, q) { return c.written(p, s.a, kid(p, s.a, q, .Type), s.c) } }
+    MISSING
+}
+
+/// `this` in a function of an object literal: what the place asks for says it, or else the object itself.
+fn Checker.this_in_object(mut c: Checker, p: project.Program, unit: u32, id: u32, object: u32) -> u32 {
+    if node_of(p, unit, id).kind is .Method | .FunctionExpression {
+        let given = c.this_given(p, unit, id)
+        if given != MISSING { return given }
+    }
+    let nearest = c.expected(p, unit, object, false)
+    let wanted = nearest
+    let at = object
+    while wanted != MISSING {
+        let f = c.force(p, wanted)
+        let t = c.marked_this(p, f, 0)
+        if t != MISSING { return t }
+        let holder = up(p, unit, at)
+        if !(node_of(p, unit, holder).kind is .PropertyAssignment) { break }
+        at = up(p, unit, holder)
+        wanted = c.expected(p, unit, at, false)
+    }
+    if nearest is MISSING | ANY | UNKNOWN | UNSURE { return c.shape(p, unit, object, 0) }
+    let f = c.force(p, nearest)
+    c.present(f)
+}
+
+/// The `T` of a `ThisType<T>` among the parts of a type.
+fn Checker.marked_this(mut c: Checker, p: project.Program, t0: u32, depth: u64) -> u32 {
+    let t = c.force(p, t0)
+    let n = c.at(t)
+    if n.is_ is .Union | .Both && depth < 4 {
+        let options = c.taken(n.a)
+        for i in 0..options.len() { let m = c.marked_this(p, options[i], depth + 1); if m != MISSING { return m } }
+        return MISSING
+    }
+    let marker = c.known.this_type
+    if n.is_ is .Named && n.a == marker.unit && n.b == marker.symbol { return c.item(n.c, 0) }
+    MISSING
 }
 fn n_parent(p: project.Program, unit: u32, id: u32) -> u32 { up(p, unit, id) }
 
@@ -755,17 +824,23 @@ fn Checker.find_signatures(mut c: Checker, p: project.Program, t: u32, construct
             if out.len() == 0 { return whole }
         }
         .Named => {
+            // Overloads added by a later declaration are tried before those of an earlier one.
+            let sets: Vec<Vec<u32>> = []
             for r in c.each_place(p, n.a, n.b) {
                 let at = symbol_of(p, r).first
                 while at != 0 {
                     let d = decl_of(p, r.unit, at)
                     if node_of(p, r.unit, d.node).kind is .Interface {
                         let m = c.mapper_for(p, r.unit, r.symbol, d.node, n.c, t)
-                        c.member_signatures(p, r.unit, d.node, m, construct, mut out)
+                        let own: Vec<u32> = []
+                        c.member_signatures(p, r.unit, d.node, m, construct, mut own)
+                        if own.len() != 0 { sets.push(move own) }
                     }
                     at = d.next
                 }
             }
+            let i = sets.len()
+            while i > 0 { i -= 1; for s in sets[i] { out.push(s) } }
             if out.len() == 0 {
                 let bases = c.bases(p, n.a, n.b, n.c, t)
                 for i in 0..bases.len() { let more = c.signatures(p, bases[i], construct); for s in more { out.push(s) } }

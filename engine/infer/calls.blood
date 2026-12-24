@@ -43,10 +43,7 @@ pub fn Checker.resolve(mut c: Checker, p: project.Program, unit: u32, id: u32) -
     let key = pair(unit, id)
     let known = c.call_ids.get(key)
     if known != MISSING { return known }
-    // A call inside another's argument means what the outer one makes of it, so that one goes first.
-    let outer = outermost(p, unit, id)
-    if outer != id && c.call_ids.get(pair(unit, outer)) == MISSING {
-        let _ = c.type_of(p, unit, outer)
+    if c.outer_first(p, unit, id) {
         let settled = c.call_ids.get(key)
         if settled != MISSING { return settled }
     }
@@ -84,6 +81,14 @@ pub fn Checker.resolve(mut c: Checker, p: project.Program, unit: u32, id: u32) -
     c.leave()
     if c.cut != before && result == UNSURE { c.call_ids.put(key, MISSING) }
     call
+}
+
+/// A call inside another's argument means what the outer one makes of it, so that one goes first. Tells whether it had to.
+fn Checker.outer_first(mut c: Checker, p: project.Program, unit: u32, id: u32) -> bool {
+    let outer = outermost(p, unit, id)
+    if outer == id || c.call_ids.get(pair(unit, outer)) != MISSING { return false }
+    let _ = c.type_of(p, unit, outer)
+    true
 }
 
 /// The outermost call whose parameters say what is expected here.
@@ -134,6 +139,24 @@ fn Checker.depends(c: Checker, p: project.Program, unit: u32, id: u32) -> bool {
     }
 }
 
+/// Whether some argument of a call takes its own type from it.
+pub fn Checker.leans_on(c: Checker, p: project.Program, unit: u32, call: u32) -> bool {
+    for a in kids(p, unit, call, .Arg) { if c.depends(p, unit, a) { return true } }
+    false
+}
+
+/// Settle the calls a node is an argument of, from the outside in. Coming in from the middle would find them half done.
+fn Checker.settle_around(mut c: Checker, p: project.Program, unit: u32, id: u32) {
+    let around: Vec<u32> = []
+    let at = up(p, unit, id)
+    while at != 0 {
+        if node_of(p, unit, at).kind is .Call | .New && c.call_ids.get(pair(unit, at)) == MISSING && c.leans_on(p, unit, at) { around.push(at) }
+        at = up(p, unit, at)
+    }
+    let i = around.len()
+    while i > 0 { i -= 1; let _ = c.type_of(p, unit, around[i]) }
+}
+
 struct Argument { node: u32, spread: bool, waits: bool }
 
 fn Checker.call_arguments(c: Checker, p: project.Program, unit: u32, id: u32, n: ts.Node) -> Vec<Argument> {
@@ -171,6 +194,15 @@ fn sig_type_params(p: project.Program, s: Type) -> Vec<u32> {
     out
 }
 
+/// Drop what was worked out about the array literals in an argument.
+fn Checker.forget_lists(mut c: Checker, p: project.Program, unit: u32, id: u32) {
+    let n = node_of(p, unit, id)
+    if !(n.kind is .Array | .Object | .PropertyAssignment | .Paren | .Conditional | .Binary | .Spread | .SpreadAssignment | .Await | .As | .Satisfies) { return }
+    if n.kind is .Array | .Paren | .Conditional | .Binary { c.expression_types.put(pair(unit, id), MISSING) }
+    let at = n.first
+    while at != 0 { c.forget_lists(p, unit, at); at = node_of(p, unit, at).next }
+}
+
 /// Pick the first signature the arguments fit, and give what it returns.
 fn Checker.choose(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts.Node, call: u32, sigs: Vec<u32>) -> u32 {
     let args = c.call_arguments(p, unit, id, n)
@@ -188,6 +220,8 @@ fn Checker.choose(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts.
     let unclear = false
     for i in 0..fitting.len() {
         let last = i + 1 == fitting.len()
+        // What a list is depends on what the signature asks for.
+        if i != 0 { for a in args { c.forget_lists(p, unit, a.node) } }
         let v = c.attempt(p, unit, id, n, call, fitting[i], args, given, fitting.len() > 1)
         if v is .No && !last { continue }
         if v is .No && fitting.len() > 1 {

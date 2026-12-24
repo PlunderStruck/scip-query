@@ -166,3 +166,158 @@ fn Checker.explain_node(mut c: Checker, p: project.Program, unit: u32, id: u32, 
         _ => {}
     }
 }
+
+// Tracing what a name's type was lost to
+
+/// Whether some part of a type is not known.
+fn Checker.is_tainted(c: Checker, t: u32, depth: u64) -> bool {
+    if t == UNSURE || t == MISSING { return true }
+    if depth == 0 { return false }
+    let n = c.at(t)
+    let list = match n.is_ { .Named | .Later => n.c, .Union | .Both | .Tuple => n.a, _ => 0 }
+    for i in 0..c.size(list) { if c.is_tainted(c.item(list, i), depth - 1) { return true } }
+    // A parameter nobody filled in says as little.
+    n.is_ is .Param && depth == 4
+}
+
+/// The innermost expression that ends up unknown although everything it is made of is known.
+fn Checker.lost_at(mut c: Checker, p: project.Program, unit: u32, id: u32, depth: u64) -> (u32, u32) {
+    let here = (unit, id)
+    if id == 0 || depth > 60 { return here }
+    let n = node_of(p, unit, id)
+    let parts: Vec<u32> = []
+    match n.kind {
+        .Access | .ElementAccess | .NonNull | .Await | .Paren | .Spread | .As | .Satisfies | .Unary | .JsxExpression => parts.push(n.first),
+        .Call | .New => {
+            parts.push(n.first)
+            for a in kids(p, unit, id, .Arg) { parts.push(a) }
+        }
+        .Binary | .Array => { let at = n.first; while at != 0 { parts.push(at); at = node_of(p, unit, at).next } }
+        .Conditional => { parts.push(kid(p, unit, id, .Then)); parts.push(kid(p, unit, id, .Else)) }
+        .Arrow | .FunctionExpression | .Function | .Method => {
+            let body = kid(p, unit, id, .Body)
+            if body == 0 || kid(p, unit, id, .Type) != 0 { return here }
+            if !(node_of(p, unit, body).kind is .Block) { return c.lost_at(p, unit, body, depth + 1) }
+            let returns: Vec<u32> = []
+            find_returns(p, unit, body, .Return, mut returns)
+            for r in returns { parts.push(node_of(p, unit, r).first) }
+        }
+        .Ident => {
+            if p.path(unit, id, 0) is .Some(r) {
+                if r.symbol == 0 { return here }
+                let d = decl_of(p, r.unit, symbol_of(p, r).first)
+                return c.lost_in_declaration(p, r.unit, d.node, depth + 1)
+            }
+            return here
+        }
+        _ => return here,
+    }
+    for q in parts {
+        if q == 0 { continue }
+        let k = node_of(p, unit, q).kind
+        if k is .Arrow | .FunctionExpression {
+            if kid(p, unit, q, .Type) != 0 { continue }
+            let s = c.shape(p, unit, q, 0)
+            let r = c.returned(p, s)
+            if c.is_tainted(r, 4) { return c.lost_at(p, unit, q, depth + 1) }
+            continue
+        }
+        let t0 = c.type_of(p, unit, q)
+        let t = c.force(p, t0)
+        if c.is_tainted(t, 4) { return c.lost_at(p, unit, q, depth + 1) }
+    }
+    // A method called on something known: its declaration may be to blame.
+    if n.kind is .Call | .New {
+        let call = c.resolve(p, unit, id)
+        if call != MISSING && c.calls[call.to_u64()].sig > 1 {
+            let s = c.at(c.calls[call.to_u64()].sig)
+            if s.is_ is .Shape && kid(p, s.a, s.b, .Type) == 0 && kid(p, s.a, s.b, .Body) != 0 && !(s.a == unit && s.b == id) {
+                let r = c.returned(p, c.calls[call.to_u64()].sig)
+                if c.is_tainted(r, 4) { return c.lost_at(p, s.a, s.b, depth + 1) }
+            }
+        }
+    }
+    here
+}
+
+fn Checker.lost_in_declaration(mut c: Checker, p: project.Program, unit: u32, id: u32, depth: u64) -> (u32, u32) {
+    let n = node_of(p, unit, id)
+    let written = kid(p, unit, id, .Type)
+    if written != 0 { return (unit, written) }
+    match n.kind {
+        .VarDecl => {
+            let init = kid(p, unit, id, .Init)
+            if init != 0 { return c.lost_at(p, unit, init, depth) }
+            let loop_ = up(p, unit, up(p, unit, id))
+            if node_of(p, unit, loop_).kind is .ForOf { return c.lost_at(p, unit, kid(p, unit, loop_, .Expr), depth) }
+            (unit, id)
+        }
+        .BindingElement => {
+            let holder = up(p, unit, up(p, unit, id))
+            let t0 = c.pattern_type(p, unit, up(p, unit, id))
+            let t = c.force(p, t0)
+            if c.is_tainted(t, 4) { return c.lost_in_declaration(p, unit, holder, depth + 1) }
+            (unit, id)
+        }
+        .Parameter => {
+            let f = up(p, unit, id)
+            if !(node_of(p, unit, f).kind is .Arrow | .FunctionExpression | .Method) { return (unit, id) }
+            let at = up(p, unit, f)
+            while node_of(p, unit, at).kind is .Object | .PropertyAssignment | .Paren | .Array | .Conditional { at = up(p, unit, at) }
+            if node_of(p, unit, at).kind is .Call | .New {
+                let callee0 = c.type_of(p, unit, node_of(p, unit, at).first)
+                let callee = c.force(p, callee0)
+                if c.is_tainted(callee, 4) { return c.lost_at(p, unit, node_of(p, unit, at).first, depth + 1) }
+                if node_of(p, unit, node_of(p, unit, at).first).kind is .Access {
+                    let on = node_of(p, unit, node_of(p, unit, at).first).first
+                    let t0 = c.type_of(p, unit, on)
+                    let t = c.force(p, t0)
+                    if c.is_tainted(t, 4) { return c.lost_at(p, unit, on, depth + 1) }
+                }
+                for a in kids(p, unit, at, .Arg) {
+                    if a == f || node_of(p, unit, a).kind is .Arrow | .FunctionExpression | .Object { continue }
+                    let t0 = c.type_of(p, unit, a)
+                    let t = c.force(p, t0)
+                    if c.is_tainted(t, 4) { return c.lost_at(p, unit, a, depth + 1) }
+                }
+            }
+            (unit, at)
+        }
+        .PropertyAssignment => c.lost_at(p, unit, kid(p, unit, id, .Init), depth),
+        .Function => c.lost_at(p, unit, id, depth),
+        _ => (unit, id),
+    }
+}
+
+/// For a name nobody could explain, one line about where its type was lost.
+pub fn Checker.why(mut c: Checker, p: project.Program, unit: u32, line: u64, column: u64) -> str {
+    c.fuel = FUEL
+    c.depth = 0
+    let u = p.unit(unit)
+    let lines = project.Lines.of(u.src)
+    let at = if line < lines.starts.len() { lines.starts[line].to_u64() + column } else { return "?" }
+    let best: u32 = 0
+    for i in 1..u.tree.nodes.len() { let n = u.tree.nodes[i]; if n.lo.to_u64() == at && n.kind is .Ident | .PrivateIdent | .Str { best = i.to_u32() } }
+    if best == 0 { return "?" }
+    let holder = up(p, unit, best)
+    let start = match node_of(p, unit, holder).kind {
+        .Access | .ElementAccess => node_of(p, unit, holder).first,
+        .BindingElement => { let r = c.lost_in_declaration(p, unit, up(p, unit, up(p, unit, holder)), 0); return c.told_place(p, r) }
+        .JsxAttribute => { return "jsx ${c.told_place(p, (unit, up(p, unit, up(p, unit, holder))))}" }
+        .PropertyAssignment | .Shorthand | .Method => { return "key ${c.told_place(p, (unit, up(p, unit, up(p, unit, holder))))}" }
+        _ => { return "other ${c.told_place(p, (unit, holder))}" }
+    }
+    let t0 = c.type_of(p, unit, start)
+    let t = c.force(p, t0)
+    if !c.is_tainted(t, 3) { return "known ${c.show(p, t, 3)} ${c.told_place(p, (unit, start))}" }
+    let r = c.lost_at(p, unit, start, 0)
+    c.told_place(p, r)
+}
+
+fn Checker.told_place(mut c: Checker, p: project.Program, r: (u32, u32)) -> str {
+    let n = node_of(p, r.0, r.1)
+    let src = ts.text(p.unit(r.0).src, n)
+    let t0 = if n.kind is .Call | .Ident | .Access | .New | .Await | .Binary | .Conditional | .ElementAccess { c.type_of(p, r.0, r.1) } else { UNSURE }
+    let t = c.force(p, t0)
+    "${n.kind} ${p.unit(r.0).path}:${line_of(p, r.0, n.lo)} `${std.text.from_utf8_lossy(src[0..std.num.min(src.len(), 90)]).replace("\n", " ")}` : ${c.show(p, t, 3)}"
+}

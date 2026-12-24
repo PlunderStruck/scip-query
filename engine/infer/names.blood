@@ -4,6 +4,8 @@ namespace infer
 pub struct Told {
     unit: u32
     mentions: Vec<project.Mention>
+    /// Keys of object literals that follow a type and still have a life of their own.
+    kept: Vec<u32>
     /// Names whose owner's type is not known for certain.
     unsure: Vec<u32>
     /// How many steps it took, and whether it ran out of them.
@@ -20,22 +22,27 @@ pub fn Checker.members(mut c: Checker, p: project.Program, id: u32) -> Told {
     let started = std.perf.now_ns()
     c.fuel = FUEL
     c.depth = 0
-    let told = Told { unit: id, mentions: [], unsure: [], steps: 0, spent: false, took: 0, worst: 0, worst_steps: 0 }
-    let count = p.unit(id).tree.nodes.len()
-    for i in 1..count {
-        let before = c.fuel
-        c.member_at(p, mut told, id, i.to_u32())
-        if before - c.fuel > told.worst_steps { told.worst_steps = before - c.fuel; told.worst = i.to_u32() }
-    }
+    let told = Told { unit: id, mentions: [], kept: [], unsure: [], steps: 0, spent: false, took: 0, worst: 0, worst_steps: 0 }
+    c.members_in(p, mut told, id, p.unit(id).tree.root)
     told.steps = FUEL - c.fuel
     told.spent = c.fuel == 0
     told.took = std.perf.now_ns() - started
     told
 }
 
+/// Outer nodes come first: a call has to settle before anything inside its arguments is asked for.
+fn Checker.members_in(mut c: Checker, p: project.Program, mut told: Told, id: u32, node: u32) {
+    let before = c.fuel
+    c.member_at(p, mut told, id, node)
+    if before - c.fuel > told.worst_steps { told.worst_steps = before - c.fuel; told.worst = node }
+    let at = node_of(p, id, node).first
+    while at != 0 { c.members_in(p, mut told, id, at); at = node_of(p, id, at).next }
+}
+
 fn Checker.member_at(mut c: Checker, p: project.Program, mut told: Told, id: u32, node: u32) {
         let n = node_of(p, id, node)
         match n.kind {
+            .Call | .New => if c.leans_on(p, id, node) { let _ = c.type_of(p, id, node) },
             .Access => {
                 if p.path(id, node, 0) is .Some(_) { return }
                 let t = c.type_of(p, id, n.first)
@@ -121,6 +128,34 @@ fn in_literal(p: project.Program, r: project.Ref) -> bool {
     node_of(p, r.unit, up(p, r.unit, d.node)).kind is .Object
 }
 
+/// Whether the type of an object literal is still its own once it is where it goes: checked against another type, but not turned into it.
+fn Checker.keeps_its_type(mut c: Checker, p: project.Program, unit: u32, object: u32) -> bool {
+    let from = object
+    let at = up(p, unit, object)
+    while at != 0 {
+        let n = node_of(p, unit, at)
+        match n.kind {
+            .Satisfies => return true,
+            .Paren | .NonNull | .PropertyAssignment | .Object | .Array | .Conditional | .Binary | .Return | .Block | .If => {}
+            .As | .TypeAssertion => { if !says(p, unit, kid(p, unit, at, .Type), b"const") { return false } }
+            .Arrow | .FunctionExpression | .Method => { if kid(p, unit, at, .Type) != 0 { return false } }
+            .Call | .New => {
+                if !(node_of(p, unit, from).role is .Arg) { return false }
+                let call = c.resolve(p, unit, at)
+                if call == MISSING || c.calls[call.to_u64()].sig <= 1 || c.calls[call.to_u64()].guess.params.len() == 0 { return false }
+                let i: u64 = 0
+                for a in kids(p, unit, at, .Arg) { if a == from { break }; i += 1 }
+                let t = c.param_at(p, c.calls[call.to_u64()].sig, i)
+                return t != MISSING && c.at(t).open
+            }
+            _ => return false,
+        }
+        from = at
+        at = up(p, unit, at)
+    }
+    false
+}
+
 /// Keys of an object literal that something else gives a meaning to.
 fn Checker.tell_keys(mut c: Checker, p: project.Program, mut told: Told, id: u32) {
     let unit = told.unit
@@ -128,6 +163,7 @@ fn Checker.tell_keys(mut c: Checker, p: project.Program, mut told: Told, id: u32
     let wanted = c.expected(p, unit, id, false)
     if wanted == MISSING { return }
     let t = c.narrowed_by_literal(p, unit, id, wanted)
+    let kept = c.keeps_its_type(p, unit, id)
     let at = node_of(p, unit, id).first
     while at != 0 {
         let k = node_of(p, unit, at)
@@ -138,7 +174,7 @@ fn Checker.tell_keys(mut c: Checker, p: project.Program, mut told: Told, id: u32
         if k.kind is .Shorthand { if p.path(unit, name, 0) is .Some(r) { if !p.about(r.unit).library { shown = 0 } } }
         if shown != 0 && k.kind is .PropertyAssignment | .Method | .Getter | .Setter | .Shorthand {
             let prop = c.property(p, t, ts.key_name(p.unit(unit).source(), shown))
-            if prop == UNSURE_PROP { told.unsure.push(shown) } else if prop > ANY_PROP { c.note(p, mut told, prop, shown, true) }
+            if prop == UNSURE_PROP { told.unsure.push(shown) } else if prop > ANY_PROP { c.note(p, mut told, prop, shown, true); if kept { told.kept.push(shown) } }
         }
         at = k.next
     }

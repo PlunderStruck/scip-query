@@ -51,7 +51,7 @@ pub fn gather(p: project.Program, files: FileNames, told: infer.Told) -> Doc nee
     // Keys that follow something declared elsewhere declare nothing themselves.
     let follows: Vec<u32> = []
     for m in told.mentions {
-        if nodes[m.node.to_u64()].role is .Name && nodes[b.parent[b.parent[m.node.to_u64()].to_u64()].to_u64()].kind is .Object { follows.push(m.node) }
+        if nodes[m.node.to_u64()].role is .Name && nodes[b.parent[b.parent[m.node.to_u64()].to_u64()].to_u64()].kind is .Object && !told.kept.contains(m.node) { follows.push(m.node) }
         if !p.about(m.target.unit).library { mention(p, mut spots, id, m) }
     }
     follows.sort()
@@ -203,6 +203,13 @@ pub fn body_of(u: project.Unit, d: ts.Decl) -> (u32, u32) {
     }
 }
 
+/// Whether a list of names has a single one, whatever it skips.
+fn holds_one(nodes: Vec<ts.Node>, first: u32) -> bool {
+    let count: u64 = 0
+    let at = first
+    while at != 0 { if !(nodes[at.to_u64()].kind is .Omitted) { count += 1 }; at = nodes[at.to_u64()].next }
+    count <= 1
+}
 /// `const a = 1` is all about `a`; of `const a = 1, b = 2` only `a = 1` is.
 fn variable_body(u: project.Unit, node: u32) -> (u32, u32) {
     let nodes = u.tree.nodes
@@ -213,7 +220,7 @@ fn variable_body(u: project.Unit, node: u32) -> (u32, u32) {
         let up = u.bound.parent[at.to_u64()]
         let n = nodes[up.to_u64()]
         if !(n.kind is .VarDecl | .BindingElement | .ObjectPattern | .ArrayPattern | .VarList | .VarStatement) { break }
-        if n.kind is .ObjectPattern | .ArrayPattern | .VarList && nodes[n.first.to_u64()].next != 0 { only = false }
+        if n.kind is .ObjectPattern | .ArrayPattern | .VarList && !holds_one(nodes, n.first) { only = false }
         if only { whole = up }
         at = up
     }

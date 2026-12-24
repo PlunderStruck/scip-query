@@ -35,9 +35,26 @@ fn says(p: project.Program, unit: u32, id: u32, word: [u8]) -> bool {
 }
 
 /// The text a string literal or a property name stands for.
+/// In front of the name of a member such as `[Symbol.iterator]`.
+const SYMBOL_MARK: u8 = '@'
+
+/// Whether a member goes by a symbol rather than a text.
+fn Checker.is_symbol_key(c: Checker, text: u32) -> bool {
+    let r = c.texts[text.to_u64()]
+    r.len > 8 && c.letters[r.at.to_u64()] == SYMBOL_MARK
+}
+
 fn Checker.key_text(mut c: Checker, p: project.Program, unit: u32, id: u32) -> u32 {
     let n = node_of(p, unit, id)
-    if n.kind is .ComputedName { return if n.first != 0 && node_of(p, unit, n.first).kind is .Str | .TemplateFull | .Num { c.key_text(p, unit, n.first) } else { MISSING } }
+    if n.kind is .ComputedName {
+        if n.first == 0 { return MISSING }
+        if node_of(p, unit, n.first).kind is .Str | .TemplateFull | .Num { return c.key_text(p, unit, n.first) }
+        // `[Symbol.iterator]`, under the name `key_name` gives it.
+        if ts.key_name(p.unit(unit).source(), id) == 0 { return MISSING }
+        let named: Vec<u8> = [SYMBOL_MARK]
+        named.push_bytes(words(p, unit, n.first))
+        return c.text(named)
+    }
     let t = words(p, unit, id)
     if n.kind is .Str | .TemplateFull {
         if t.len() < 2 { return c.text(t) }
@@ -154,7 +171,8 @@ fn Checker.relevant(mut c: Checker, p: project.Program, unit: u32, id: u32, mapp
     }
     if out.len() == c.size(mapper) { mapper } else { c.list(out) }
 }
-fn is_type(k: ts.Kind) -> bool { k >= .TypeReference }
+/// Whether a node is all types, so that what it means depends only on the parameters it mentions.
+fn is_type(k: ts.Kind) -> bool { k >= .TypeReference || k is .MethodSignature | .CallSignature | .ConstructSignature }
 
 /// Whether a node can mean different things depending on parameters `mapper` says nothing about.
 fn Checker.still_open(mut c: Checker, p: project.Program, unit: u32, id: u32, mapper: u32) -> bool {
@@ -266,7 +284,11 @@ fn Checker.written_now(mut c: Checker, p: project.Program, unit: u32, id: u32, n
             c.both(out)
         }
         .OptionalType => { let t = c.written(p, unit, n.first, m); c.union_of(t, UNDEFINED) }
-        .TypeLiteral | .FunctionType | .ConstructorType => c.shape(p, unit, id, m),
+        .TypeLiteral | .FunctionType | .ConstructorType => {
+            let t = c.shape(p, unit, id, if n.first == 0 { 0 } else { m })
+            if n.first == 0 { c.node_types.put(mix(t.to_u64() + 1, EMPTY), 1) }
+            t
+        }
         .MappedType => c.mapped_type(p, unit, id, m),
         .TypeQuery => {
             let t = c.typeof_path(p, unit, kid(p, unit, id, .Name))

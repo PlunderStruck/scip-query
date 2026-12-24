@@ -272,7 +272,7 @@ pub fn Checker.keys(mut c: Checker, p: project.Program, given: u32) -> u32 {
     let list = c.names_of(p, t)
     if list == MISSING { return if n.open { c.make(.KeyOf, true, t, 0, 0) } else { UNSURE } }
     let out: Vec<u32> = []
-    for i in 0..c.size(list) { let id = c.item(list, i); out.push(c.make(.Text, false, id, 0, 0)) }
+    for i in 0..c.size(list) { let id = c.item(list, i); if !c.is_symbol_key(id) { out.push(c.make(.Text, false, id, 0, 0)) } }
     if n.is_ is .Tuple || c.is_array(n) { out.push(NUMBER) }
     let by_text = c.index_type(p, t, STRING)
     if by_text != MISSING { out.push(STRING); out.push(NUMBER) }

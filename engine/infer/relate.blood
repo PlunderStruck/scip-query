@@ -423,6 +423,8 @@ fn Checker.learn_now(mut c: Checker, p: project.Program, mut g: Guess, s0: u32, 
         if a.is_ is .Named {
             let from = c.base_named(p, s, b.a, b.b, 0)
             if from != 0 { c.learn_lists(p, mut g, c.at(from).c, b.c, into); return }
+            // Anything that can be gone through says what a list made from it holds.
+            if c.is_array(b) { let e = c.element_of(p, s); if e != UNSURE { c.learn(p, mut g, e, c.item(b.c, 0), into) }; return }
         }
     }
     if b.is_ is .Tuple {
@@ -450,7 +452,8 @@ fn Checker.learn_now(mut c: Checker, p: project.Program, mut g: Guess, s0: u32, 
         return
     }
     if b.is_ is .Shape && node_of(p, b.a, b.b).kind is .MappedType { c.learn_mapped(p, mut g, s, a, t, b, into); return }
-    if !(b.is_ is .Shape | .Named) { return }
+    // A method is a value of its own kind; its signatures are what counts.
+    if !(b.is_ is .Shape | .Named | .Value) { return }
     for round in 0..2 {
         let wanted = c.signatures(p, t, round == 1)
         if wanted.len() == 0 { continue }

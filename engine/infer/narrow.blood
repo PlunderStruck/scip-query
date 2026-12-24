@@ -446,6 +446,12 @@ fn Checker.instance_of(mut c: Checker, p: project.Program, maker: u32) -> u32 {
 }
 
 /// Keep the members of `t` that are `wanted`, or those that are not.
+fn Checker.holds_any(c: Checker, t: u32) -> bool {
+    let n = c.at(t)
+    if !(n.is_ is .Named) || n.c == 0 { return false }
+    for i in 0..c.size(n.c) { if c.item(n.c, i) == ANY { return true } }
+    false
+}
 fn Checker.keep(mut c: Checker, p: project.Program, t: u32, wanted: u32, sense: bool) -> u32 {
     if wanted == UNSURE { return if sense { UNSURE } else { t } }
     if t is UNKNOWN | ANY { return if sense { wanted } else { t } }
@@ -455,7 +461,9 @@ fn Checker.keep(mut c: Checker, p: project.Program, t: u32, wanted: u32, sense: 
         if options[i] == UNSURE { return UNSURE }
         let v = c.fits(p, options[i], wanted)
         if sense {
-            if v is .Yes || (v is .Maybe && options.len() > 1) { out.push(options[i]) }
+            // `any[]` fits everything a list can be, and says less than what was asked about.
+            if c.holds_any(options[i]) && c.fits(p, wanted, options[i]) is .Yes { out.push(wanted) }
+            else if v is .Yes || (v is .Maybe && options.len() > 1) { out.push(options[i]) }
             else if c.fits(p, wanted, options[i]) is .Yes { out.push(wanted) }
         } else if !(v is .Yes) { out.push(options[i]) }
     }

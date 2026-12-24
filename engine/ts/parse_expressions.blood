@@ -549,8 +549,8 @@ fn Parser.primary(mut p: Parser) -> u32 {
             p.s.next()
             let kids = Kids {}
             while !(p.s.tok is .RBracket | .End) {
-                if p.s.tok is .Comma { p.s.next(); continue }
                 let at = p.s.lo
+                if p.s.tok is .Comma { let hole = p.make(.Omitted, at, Kids {}, 0); p.add(mut kids, hole, .Arg); p.s.next(); continue }
                 let id = p.element()
                 p.add(mut kids, id, .Arg)
                 if !p.accept(.Comma) && !(p.s.tok is .RBracket) {

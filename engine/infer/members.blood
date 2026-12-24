@@ -315,6 +315,8 @@ fn Checker.named_property(mut c: Checker, p: project.Program, n: Type, name: u64
             at = d.next
         }
     }
+    // Overloads added by a later declaration are tried before those of an earlier one.
+    if parts.len() > 1 { parts.reverse() }
     if parts.len() != 0 { return c.group_prop(parts, .AllOf) }
     let bases = c.bases(p, n.a, n.b, n.c, receiver)
     let unsure = false

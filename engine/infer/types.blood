@@ -166,9 +166,11 @@ pub struct Known {
     array: project.Ref, readonly_array: project.Ref, promise: project.Ref, promise_like: project.Ref,
     string: project.Ref, number: project.Ref, boolean: project.Ref, bigint: project.Ref, symbol: project.Ref,
     function: project.Ref, object: project.Ref, regexp: project.Ref, map: project.Ref, set: project.Ref,
-    error: project.Ref, meta: project.Ref,
+    error: project.Ref, meta: project.Ref, this_type: project.Ref,
 }
 
+/// Marks a `{}` written out.
+const EMPTY: u64 = 0xE3917
 pub const NOWHERE: project.Ref = project.Ref { unit: 0xFFFFFFFF, symbol: 0 }
 
 pub fn Checker.new(p: project.Program) -> Checker {
@@ -184,7 +186,7 @@ pub fn Checker.new(p: project.Program) -> Checker {
             array: global(p, b"Array"), readonly_array: global(p, b"ReadonlyArray"), promise: global(p, b"Promise"), promise_like: global(p, b"PromiseLike"),
             string: global(p, b"String"), number: global(p, b"Number"), boolean: global(p, b"Boolean"), bigint: global(p, b"BigInt"), symbol: global(p, b"Symbol"),
             function: global(p, b"Function"), object: global(p, b"Object"), regexp: global(p, b"RegExp"), map: global(p, b"Map"), set: global(p, b"Set"),
-            error: global(p, b"Error"), meta: global(p, b"ImportMeta"),
+            error: global(p, b"Error"), meta: global(p, b"ImportMeta"), this_type: global(p, b"ThisType"),
         },
     }
     c.start()
@@ -415,6 +417,20 @@ pub fn Checker.both(mut c: Checker, ids: Vec<u32>) -> u32 {
             }
             return c.union(parts)
         }
+    }
+    // `T & {}` is T without null and undefined.
+    let solid = false
+    let nothing = false
+    for i in 0..out.len() {
+        let k = c.types[out[i].to_u64()].is_
+        if k is .Named | .Shape | .Tuple | .NonPrimitive { solid = true }
+        if k is .Undefined | .Null | .Void { nothing = true }
+    }
+    if solid && nothing { return NEVER }
+    if solid {
+        let kept: Vec<u32> = []
+        for i in 0..out.len() { if c.node_types.get(mix(out[i].to_u64() + 1, EMPTY)) == MISSING { kept.push(out[i]) } }
+        if kept.len() == 1 && c.types[kept[0].to_u64()].is_ is .Named | .Shape | .Tuple | .NonPrimitive { return kept[0] }
     }
     // Two primitives that cannot meet.
     let base: Is = .Unsure

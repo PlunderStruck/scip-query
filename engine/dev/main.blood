@@ -26,7 +26,7 @@ fn digest(root: str, path: str) -> Digest needs { std.sys.Fs } {
     Digest { path: path.clone(), bytes: data.len(), nodes: count, sum, errors: tree.errors }
 }
 
-/// Look inside the engine: `tree`, `trees`, `time`, `dump`, `mentions`, `members` or `explain`.
+/// Look inside the engine: `tree`, `trees`, `time`, `dump`, `mentions`, `members`, `explain`, `replay` or `why`.
 pub fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
     let mode = args[0].clone()
     let root = args[1].clone()
@@ -48,8 +48,8 @@ pub fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.t
     let list = std.sys.Fs.read_text(args[2])?
     let files: Vec<str> = list.lines()
     let t1 = std.perf.now_ns()
-    if mode == "explain" {
-        // explain <root> <list> <path>:<line>:<column>…, counted from 0
+    if mode == "explain" || mode == "replay" {
+        // explain <root> <list> <path>:<line>:<column>…, counted from 0; replay goes through the whole file first, as an index run does
         if true {
             let p = project.Program.load(root, files, "")
             p.link(true)
@@ -57,8 +57,34 @@ pub fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.t
                 let part = args[i].split(":")
                 let unit = p.paths.get_cloned(part[0]) ?? 0
                 let c = infer.Checker.new(p)
+                if mode == "replay" { let _ = c.members(p, unit) }
                 std.sys.Stdio.write_out("== ${args[i]}\n${c.explain(p, unit, std.num.parse_u64(part[1]) ?? 0, std.num.parse_u64(part[2]) ?? 0)}")?
             }
+        }
+        return
+    }
+    if mode == "why" {
+        // why <root> <list> <file of path:line:column>: where the type of each of those names was lost
+        let places: Vec<str> = std.sys.Fs.read_text(args[3])?.lines()
+        if true {
+            let p = project.Program.load(root, files, "")
+            p.link(true)
+            let by: Vec<Vec<str>> = []
+            for i in 0..files.len() { by.push([]) }
+            for one in places { let part = one.split(":"); if p.paths.get_cloned(part[0]) is .Some(unit) { by[unit.to_u64()].push(one.clone()) } }
+            let ids: Vec<u32> = []
+            for i in 0..files.len() { if by[i].len() != 0 { ids.push(i.to_u32()) } }
+            let told = std.tasks.par_map_dynamic(ids, 1) { id =>
+                let c = infer.Checker.new(p)
+                let _ = c.members(p, id)
+                let out = ""
+                for one in by[id.to_u64()] {
+                    let part = one.split(":")
+                    out.push("$one => ${c.why(p, id, std.num.parse_u64(part[1]) ?? 0, std.num.parse_u64(part[2]) ?? 0)}\n")
+                }
+                out
+            }
+            for t in told { std.sys.Stdio.write_out(t)? }
         }
         return
     }
