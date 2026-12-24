@@ -119,6 +119,13 @@ fn use_of(u: project.Unit, node: u32) -> u32 {
         _ => {}
     }
     if nodes[node.to_u64()].kind is .Ident && nodes[up.to_u64()].kind is .ExportAssignment { return EXPORTS }
+    if u.bound.common {
+        if nodes[up.to_u64()].kind is .VarDecl | .BindingElement && nodes[node.to_u64()].role is .Name | .PropertyName {
+            let d = u.bound.decls[u.bound.of[up.to_u64()].to_u64()]
+            if (u.bound.symbols[d.symbol.to_u64()].flags & ts.ALIAS) != 0 { return IMPORTS }
+        }
+        if hands_out(u, node) { return EXPORTS }
+    }
     while nodes[up.to_u64()].kind is .Paren | .NonNull || (nodes[up.to_u64()].kind is .Access && nodes[at.to_u64()].role is .Name) { at = up; up = u.bound.parent[at.to_u64()] }
     if !(nodes[at.to_u64()].role is .Expr | .Name) { return MENTIONS_IT }
     let called = nodes[at.to_u64()].role is .Expr
@@ -128,4 +135,27 @@ fn use_of(u: project.Unit, node: u32) -> u32 {
         .JsxOpening | .JsxSelfClosing => RENDERS,
         _ => MENTIONS_IT,
     }
+}
+
+/// Whether a name is only there to be exported: either `f` of `exports.f = f`, or `f` in `module.exports = { f }`.
+fn hands_out(u: project.Unit, node: u32) -> bool {
+    let nodes = u.tree.nodes
+    let at = node
+    let up = u.bound.parent[at.to_u64()]
+    let whole = false
+    if nodes[up.to_u64()].kind is .Access {
+        if !(nodes[at.to_u64()].role is .Name) { return false }
+        return nodes[u.bound.parent[up.to_u64()].to_u64()].kind is .Assignment && nodes[up.to_u64()].role is .Left && !(ts.given_out(u.source(), up) is .Nothing)
+    }
+    if nodes[up.to_u64()].kind is .Shorthand | .PropertyAssignment { whole = true; at = u.bound.parent[up.to_u64()]; up = u.bound.parent[at.to_u64()] }
+    while nodes[up.to_u64()].kind is .Paren | .Assignment {
+        if nodes[up.to_u64()].kind is .Assignment {
+            if !(nodes[at.to_u64()].role is .Right) { return false }
+            let gives = ts.given_out(u.source(), nodes[up.to_u64()].first)
+            if gives is .Whole || (gives is .One && !whole) { return true }
+        }
+        at = up
+        up = u.bound.parent[at.to_u64()]
+    }
+    false
 }

@@ -32,6 +32,7 @@ pub fn heading(p: project.Program, unit: u32, decl: u32, mut out: Vec<u8>) -> bo
             let l = nodes[list.to_u64()]
             if l.has(ts.CONST) { b"const " } else if l.has(ts.LET) { b"let " } else { b"var " }
         }
+        .Assignment | .PropertyAssignment | .ClassExpression if lasts(u, d) => b"",
         _ => return false,
     }
     out.push_bytes(word)
@@ -47,6 +48,12 @@ pub fn heading(p: project.Program, unit: u32, decl: u32, mut out: Vec<u8>) -> bo
             flat(u.src[from.to_u64()..stop.to_u64()], mut out)
         }
         .Module => flat(ts.text(u.src, nodes[d.name.to_u64()]), mut out),
+        .Assignment | .PropertyAssignment => {
+            let value = if n.kind is .Assignment { ts.last_value(u.source(), d.node) } else { ts.child(nodes, d.node, .Init) }
+            let inside = ts.child(nodes, value, .Body)
+            flat(u.src[n.lo.to_u64()..(if inside != 0 { nodes[inside.to_u64()].lo } else { n.hi }).to_u64()], mut out)
+        }
+        .ClassExpression => { out.push_bytes(b"class "); flat(ts.text(u.src, nodes[d.name.to_u64()]), mut out) }
         .BindingElement => flat(ts.text(u.src, nodes[d.name.to_u64()]), mut out),
         .VarDecl => {
             let init = ts.child(nodes, d.node, .Init)

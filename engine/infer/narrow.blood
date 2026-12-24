@@ -3,6 +3,10 @@ namespace infer
 @derive(Copy)
 struct Assigned { symbol: u32, value: u32, node: u32 }
 
+/// `this.name = value` somewhere in a class.
+@derive(Copy)
+struct OwnField { name: u64, class: u32, value: u32, made: bool }
+
 /// What one file's code says about its names, for narrowing.
 pub struct Facts {
     unit: u32
@@ -10,6 +14,7 @@ pub struct Facts {
     marks: Vec<u8>
     this_tested: bool
     assigned: Vec<Assigned>
+    fields: Vec<OwnField>
 }
 
 /// Index of a file's facts in `facts`.
@@ -18,7 +23,7 @@ fn Checker.facts_of(mut c: Checker, p: project.Program, unit: u32) -> u64 {
     let known = c.fact_ids.get(key)
     if known != MISSING { return known.to_u64() }
     let u = p.unit(unit)
-    let f = Facts { unit, marks: Vec.filled(u.bound.symbols.len(), 0), this_tested: false, assigned: [] }
+    let f = Facts { unit, marks: Vec.filled(u.bound.symbols.len(), 0), this_tested: false, assigned: [], fields: [] }
     for i in 1..u.tree.nodes.len() {
         let n = u.tree.nodes[i]
         match n.kind {
@@ -33,7 +38,10 @@ fn Checker.facts_of(mut c: Checker, p: project.Program, unit: u32) -> u64 {
                 if left.kind is .Ident {
                     let s = u.bound.of[n.first.to_u64()]
                     if s != 0 { f.marks[s.to_u64()] = f.marks[s.to_u64()] | 2; f.assigned.push(Assigned { symbol: s, value: left.next, node: i.to_u32() }) }
-                } else { note_names(u, n.first, mut f) }
+                } else {
+                    if left.kind is .Access && n.flags == ts.OP_ASSIGN && u.tree.nodes[left.first.to_u64()].kind is .This { if own_field(u, i.to_u32(), left) is .Some(o) { f.fields.push(o) } }
+                    note_names(u, n.first, mut f)
+                }
             }
             // `assert(x)` and `if (!x) return`-like helpers.
             .ExpressionStatement => { let e = u.tree.nodes[n.first.to_u64()]; if e.kind is .Call { note_names(u, n.first, mut f) } }
@@ -44,6 +52,23 @@ fn Checker.facts_of(mut c: Checker, p: project.Program, unit: u32) -> u64 {
     c.facts.push(move f)
     c.fact_ids.put(key, at.to_u32())
     at
+}
+
+fn own_field(u: view project.Unit, id: u32, left: ts.Node) -> Option<OwnField> {
+    let nodes = u.tree.nodes
+    let at = u.bound.parent[id.to_u64()]
+    while at != 0 {
+        let n = nodes[at.to_u64()]
+        if n.kind is .Function | .FunctionExpression | .Object { return .None }
+        if n.kind is .Method | .Constructor | .Getter | .Setter | .Property {
+            let up = u.bound.parent[at.to_u64()]
+            if n.has(ts.STATIC) || !(nodes[up.to_u64()].kind is .Class | .ClassExpression) { return .None }
+            let name = ts.key_name(ts.Source { src: u.src, nodes }, nodes[left.first.to_u64()].next)
+            return .Some(OwnField { name, class: up, value: left.next, made: n.kind is .Constructor })
+        }
+        at = u.bound.parent[at.to_u64()]
+    }
+    .None
 }
 
 fn note_names(u: view project.Unit, id: u32, mut f: Facts) {

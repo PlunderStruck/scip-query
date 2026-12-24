@@ -31,6 +31,7 @@ fn Checker.call_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n: 
         }
         return UNSURE
     }
+    if k.kind is .Ident && p.unit(unit).bound.common { if p.path(unit, id, 0) is .Some(r) { return c.value_of(p, r) } }
     if k.kind is .Ident && says(p, unit, callee, b"require") && p.path(unit, callee, 0) is .None { return UNSURE }
     let call = c.resolve(p, unit, id)
     if call == MISSING { return UNSURE }

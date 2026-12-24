@@ -17,6 +17,7 @@ fn At.inside(c: At, kind: Kind) -> At {
     inner.owner = false
     inner.top = false
     inner.outer = 0
+    inner.lasting = false
     inner
 }
 
@@ -30,6 +31,7 @@ fn At.under(c: At, name: Span) -> At {
     inner.top = false
     inner.outer = 0
     inner.names_of = NONE
+    inner.lasting = false
     inner
 }
 
@@ -111,9 +113,12 @@ fn Binder.visit(mut b: Binder, s: Source, id: u32, given: At) {
             b.rest(s, id, name, inner)
         }
         .Object => {
-            let named = b.counted(s, id, NONE, b"objectLiteral", 1, c.place)
+            let given = id == c.given_value
+            let named = if given { b.name(ROOT, b"exports", .Term) } else { b.counted(s, id, NONE, b"objectLiteral", 1, c.place) }
             let inner = c.under(named)
             inner.annotates = NONE
+            inner.lasting = given
+            inner.fields = 0
             inner.members = b.open(c.table, id)
             b.children(s, id, inner)
             b.close(inner.members)
@@ -130,7 +135,10 @@ fn Binder.visit(mut b: Binder, s: Source, id: u32, given: At) {
         .PropertyAssignment | .Shorthand => {
             let name = child(s.nodes, id, .Name)
             let raw = written(s, name)
-            let named = b.counted(s, id, NONE, raw, hash_name(raw), c.place)
+            let value = if n.kind is .Shorthand { 0 } else { unwrapped(s, child(s.nodes, id, .Init)) }
+            let v = s.nodes[value.to_u64()].kind
+            let named = if c.lasting && value != 0 && !(v is .Ident) && required_path(s, value) == 0 { b.name(c.of, raw, if v is .Arrow | .FunctionExpression { .Method } else { .Term }) }
+                else { b.counted(s, id, NONE, raw, hash_name(raw), c.place) }
             b.declare(c.members, key_name(s, name), VALUE | MEMBER, id, name, named)
             let inner = c.under(named)
             if n.kind is .Shorthand { b.mention(s, name, c.table, VALUE) }
@@ -214,8 +222,21 @@ fn Binder.visit(mut b: Binder, s: Source, id: u32, given: At) {
             if loads {
                 let path = child(s.nodes, id, .Arg)
                 if path != 0 && s.nodes[path.to_u64()].kind is .Str | .TemplateFull { b.specifier(s, path) }
+                if b.script && s.nodes[callee.to_u64()].kind is .Ident { b.b.common = true; b.b.is_module = true }
             }
             b.children(s, id, c.inside(n.kind))
+        }
+        .Assignment => {
+            let inner = c.inside(n.kind)
+            if !b.script || n.flags != OP_ASSIGN { b.children(s, id, inner); return }
+            let gives: Gives = if c.hoist == 0 { given_out(s, n.first) } else { .Nothing }
+            if !(gives is .Nothing) {
+                let value = last_value(s, id)
+                if gives is .Whole || s.nodes[value.to_u64()].kind is .ClassExpression { inner.given_value = value }
+                inner.given_name = child(s.nodes, n.first, .Name)
+            }
+            b.children(s, id, inner)
+            if gives is .Nothing { b.own_field(s, id, c) } else { b.give_out(s, id, gives) }
         }
         .Import => b.import_statement(s, id, n, c),
         .ImportEquals => b.import_equals(s, id, n, c),
@@ -293,21 +314,6 @@ fn Binder.variable(mut b: Binder, s: Source, id: u32, n: Node, given: At) {
     b.rest(s, id, name, inner)
 }
 
-/// `const x = require('y')` in JavaScript imports it.
-fn Binder.required(mut b: Binder, s: Source, init: u32, name: u32, wanted: u64) {
-    let n = s.nodes[init.to_u64()]
-    if !(n.kind is .Call) { return }
-    let callee = child(s.nodes, init, .Expr)
-    let path = child(s.nodes, init, .Arg)
-    if !(s.nodes[callee.to_u64()].kind is .Ident) || !std.slice.eq(written(s, callee), b"require") { return }
-    if path == 0 || !(s.nodes[path.to_u64()].kind is .Str) { return }
-    b.specifier(s, path)
-    let symbol = b.b.decls[b.b.decls.len() - 1].symbol
-    b.b.imports.push(Import { specifier: b.b.of[path.to_u64()], name: wanted, node: name })
-    b.b.symbols[symbol.to_u64()].flags |= ALIAS
-    b.b.symbols[symbol.to_u64()].source = b.b.imports.len().to_u32()
-}
-
 /// Names of a pattern, not the initializer of what holds it.
 fn Binder.pattern(mut b: Binder, s: Source, id: u32, c: At) {
     let inner = c.inside(s.nodes[id.to_u64()].kind)
@@ -327,6 +333,7 @@ fn Binder.binding_element(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
         named = b.name(c.names_of, written(s, name), .Term)
         let params = if c.names_in == c.hoist && c.names_in != c.table { c.params } else { 0 }
         b.local(s, id, name, c.names_in, params, (c.name_flags & ~FIXED) | exported(c.outer), named)
+        if b.script { b.required_piece(s, id, name) }
     } else if name != 0 { b.pattern(s, name, c) }
     let init = child(s.nodes, id, .Init)
     if init != 0 { b.visit(s, init, c.under(named)) }
@@ -406,6 +413,7 @@ fn Binder.function(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
     inner.params = 0
     if n.kind is .FunctionType | .ConstructorType { inner.annotates = c.annotates }
     if !(n.kind is .Constructor) { inner.members = 0 }
+    if n.kind is .Function | .FunctionExpression || (n.flags & STATIC) != 0 { inner.fields = 0 }
     if owner { inner.owner = true; inner.place = b.place(named); inner.body = child(s.nodes, id, .Body) }
     let at = n.first
     while at != 0 {
@@ -438,12 +446,13 @@ pub const CONSTRUCTOR: u64 = 3
 
 fn Binder.class(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
     let name = child(s.nodes, id, .Name)
-    let named = if name != 0 { b.name(c.of, written(s, name), .Type) } else { NONE }
+    let given = id == c.given_value
+    let named = if given { b.name(ROOT, written(s, if name != 0 { name } else { c.given_name }), .Type) } else if name != 0 { b.name(c.of, written(s, name), .Type) } else { NONE }
     let outside = c.table
     let decl: u32 = 0
     if n.kind is .ClassExpression {
         outside = b.open(c.table, id)
-        decl = b.declare(outside, key_name(s, name), VALUE | TYPE, id, name, named)
+        decl = b.declare(outside, key_name(s, name), VALUE | TYPE, id, if given && name == 0 { c.given_name } else { name }, named)
     } else {
         let flags = (if n.kind is .Class { VALUE | TYPE } else { TYPE }) | exported(n.flags)
         if name == 0 { decl = b.default_symbol(c.table, id, NONE) }
@@ -457,6 +466,7 @@ fn Binder.class(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
     inner.members = b.open(inner.table, id)
     b.close(inner.members)
     b.b.decls[decl.to_u64()].members = inner.members
+    if b.script { inner.fields = inner.members; inner.fields_of = named }
     if c.top && name != 0 && !(n.kind is .ClassExpression) { inner.owner = true; inner.place = b.place(named) }
     b.rest(s, id, name, inner)
     b.close(inner.table)

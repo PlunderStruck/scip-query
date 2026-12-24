@@ -1,0 +1,161 @@
+namespace ts
+
+// CommonJS: `module.exports`, `exports.f` and `require`, in JavaScript only.
+
+/// What an assignment hands to other files.
+@derive(Copy, Eq)
+@repr(u8)
+pub enum Gives { Nothing, Whole, One }
+
+const ROOT: Span = Span { at: 0, len: 0 }
+
+fn is_word(s: Source, id: u32, word: [u8]) -> bool { s.nodes[id.to_u64()].kind is .Ident && std.slice.eq(written(s, id), word) }
+
+/// `module.exports`
+pub fn is_whole(s: Source, id: u32) -> bool {
+    let n = s.nodes[id.to_u64()]
+    n.kind is .Access && is_word(s, n.first, b"module") && std.slice.eq(written(s, child(s.nodes, id, .Name)), b"exports")
+}
+
+/// What assigning to `id` hands out: all of `module.exports`, or the `f` of `exports.f`.
+pub fn given_out(s: Source, id: u32) -> Gives {
+    let n = s.nodes[id.to_u64()]
+    if !(n.kind is .Access) { return .Nothing }
+    if is_whole(s, id) { return .Whole }
+    if is_word(s, n.first, b"exports") || is_whole(s, n.first) { .One } else { .Nothing }
+}
+
+/// `x` in `a = b = x`.
+pub fn last_value(s: Source, id: u32) -> u32 {
+    let at = unwrapped(s, child(s.nodes, id, .Right))
+    while s.nodes[at.to_u64()].kind is .Assignment && s.nodes[at.to_u64()].flags == OP_ASSIGN { at = unwrapped(s, child(s.nodes, at, .Right)) }
+    at
+}
+
+/// The path in `require('x')`, or 0.
+pub fn required_path(s: Source, id: u32) -> u32 {
+    if id == 0 || !(s.nodes[id.to_u64()].kind is .Call) || !is_word(s, child(s.nodes, id, .Expr), b"require") { return 0 }
+    let path = child(s.nodes, id, .Arg)
+    if path != 0 && s.nodes[path.to_u64()].kind is .Str { path } else { 0 }
+}
+
+/// `require('x')` or `require('x').f`: the import it makes when `wanted` of it is given to `node`, or 0.
+fn Binder.loaded(mut b: Binder, s: Source, id: u32, node: u32, wanted: u64) -> u32 {
+    let name = wanted
+    let path = required_path(s, id)
+    if path == 0 && wanted == WHOLE && s.nodes[id.to_u64()].kind is .Access {
+        path = required_path(s, s.nodes[id.to_u64()].first)
+        name = key_name(s, child(s.nodes, id, .Name))
+    }
+    if path == 0 || name == 0 { return 0 }
+    b.specifier(s, path)
+    b.b.imports.push(Import { specifier: b.b.of[path.to_u64()], name, node })
+    b.b.imports.len().to_u32()
+}
+
+/// `const x = require('y')` imports it, and so does `const { a: x } = require('y')`. `name` was declared last.
+fn Binder.required(mut b: Binder, s: Source, init: u32, name: u32, wanted: u64) {
+    let source = b.loaded(s, init, name, wanted)
+    if source == 0 { return }
+    let symbol = b.b.decls[b.b.decls.len() - 1].symbol
+    b.b.symbols[symbol.to_u64()].flags |= ALIAS
+    b.b.symbols[symbol.to_u64()].source = source
+    b.b.of[name.to_u64()] = symbol
+}
+
+/// `const { a, b: c } = require('y')`
+fn Binder.required_piece(mut b: Binder, s: Source, id: u32, name: u32) {
+    let pattern = b.b.parent[id.to_u64()]
+    let holder = b.b.parent[pattern.to_u64()]
+    let n = s.nodes[id.to_u64()]
+    if !(s.nodes[pattern.to_u64()].kind is .ObjectPattern) || !(s.nodes[holder.to_u64()].kind is .VarDecl) || (n.flags & REST) != 0 { return }
+    let init = child(s.nodes, holder, .Init)
+    if required_path(s, init) == 0 || child(s.nodes, id, .Init) != 0 { return }
+    let key = child(s.nodes, id, .PropertyName)
+    let wanted = key_name(s, if key != 0 { key } else { name })
+    if wanted != 0 { b.required(s, init, name, wanted) }
+}
+
+/// Export `key` as whatever `value` names, if it is nothing but a name or a `require`.
+fn Binder.passes(mut b: Binder, s: Source, key: u64, node: u32, value: u32) -> bool {
+    if value == 0 { return false }
+    let source = b.loaded(s, value, node, WHOLE)
+    if source != 0 { b.export(0, key, .From, source); return true }
+    if !(s.nodes[value.to_u64()].kind is .Ident) || is_word(s, value, b"undefined") { return false }
+    b.export(0, key, .All, node)
+    true
+}
+
+/// `module.exports = …` and `exports.f = …`, once what stands in them is bound.
+fn Binder.give_out(mut b: Binder, s: Source, id: u32, gives: Gives) {
+    let value = last_value(s, id)
+    let v = s.nodes[value.to_u64()]
+    let left = child(s.nodes, id, .Left)
+    let name = child(s.nodes, left, .Name)
+    b.b.common = true
+    b.b.is_module = true
+    if gives is .Whole && v.kind is .Object { b.give_members(s, v.first); return }
+    // `exports.f = void 0` only makes room for what comes later.
+    if gives is .One && ((v.kind is .Unary && v.flags == OP_VOID) || is_word(s, value, b"undefined")) { return }
+    let key = if gives is .Whole { EQUALS } else { key_name(s, name) }
+    if key == 0 || b.passes(s, key, id, value) { return }
+    if v.kind is .ClassExpression {
+        b.export(0, key, .Local, b.b.decls[b.b.of[value.to_u64()].to_u64()].symbol)
+        return
+    }
+    let up = b.b.parent[id.to_u64()]
+    if s.nodes[up.to_u64()].kind is .VarDecl && s.nodes[child(s.nodes, up, .Name).to_u64()].kind is .Ident {
+        // `const f = exports.f = …`
+        b.export(0, key, .Local, b.b.decls[b.b.of[up.to_u64()].to_u64()].symbol)
+        return
+    }
+    if b.given == 0 { b.given = b.open(0, id); b.close(b.given) }
+    let callable = v.kind is .Arrow | .FunctionExpression
+    let own = if callable { child(s.nodes, value, .Name) } else { 0 }
+    let shown = if gives is .Whole && own != 0 { own } else { name }
+    let owner = if gives is .Whole { ROOT } else { b.name(ROOT, b"exports", .Term) }
+    let named = b.name(owner, written(s, shown), if callable { .Method } else { .Term })
+    let decl = b.declare(b.given, key, VALUE | MEMBER | EXPORTED, id, shown, named)
+    b.export(0, key, .Local, b.b.decls[decl.to_u64()].symbol)
+}
+
+/// `module.exports = { a, b: c, d() {}, ...require('./e') }`
+fn Binder.give_members(mut b: Binder, s: Source, first: u32) {
+    let at = first
+    while at != 0 {
+        let k = s.nodes[at.to_u64()]
+        if k.kind is .SpreadAssignment {
+            let source = b.loaded(s, unwrapped(s, k.first), at, WHOLE)
+            if source != 0 { b.export(0, 0, .Star, source) }
+        }
+        let key = key_name(s, child(s.nodes, at, .Name))
+        if key != 0 {
+            if k.kind is .Shorthand { b.export(0, key, .All, at) }
+            else if !(k.kind is .PropertyAssignment) || !b.passes(s, key, at, unwrapped(s, child(s.nodes, at, .Init))) {
+                b.export(0, key, .Local, b.b.decls[b.b.of[at.to_u64()].to_u64()].symbol)
+            }
+        }
+        at = k.next
+    }
+}
+
+/// `this.x = …` in a class declares `x`, unless the class says something about it itself.
+fn Binder.own_field(mut b: Binder, s: Source, id: u32, c: At) {
+    let left = child(s.nodes, id, .Left)
+    if c.fields == 0 || !(s.nodes[left.to_u64()].kind is .Access) || !(s.nodes[s.nodes[left.to_u64()].first.to_u64()].kind is .This) { return }
+    let name = child(s.nodes, left, .Name)
+    let key = key_name(s, name)
+    if key == 0 || b.b.find(c.fields, key, false) != 0 { return }
+    let at = s.nodes[b.b.tables[c.fields.to_u64()].node.to_u64()].first
+    while at != 0 {
+        if s.nodes[at.to_u64()].role is .Member && key_name(s, child(s.nodes, at, .Name)) == key { return }
+        at = s.nodes[at.to_u64()].next
+    }
+    let named = b.name(c.fields_of, written(s, name), .Term)
+    let _ = b.declare(c.fields, key, VALUE | MEMBER, id, name, named)
+}
+
+/// Where the name something is exported by is written.
+pub fn exported_name(s: Source, node: u32) -> u32 {
+    if s.nodes[node.to_u64()].kind is .Assignment { child(s.nodes, child(s.nodes, node, .Left), .Name) } else { child(s.nodes, node, .Name) }
+}

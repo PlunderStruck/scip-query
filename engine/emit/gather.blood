@@ -120,7 +120,7 @@ fn has(sorted: Vec<u32>, x: u32) -> bool {
 fn place_of(u: project.Unit, d: ts.Decl, n: ts.Node) -> (u32, u32) {
     let nodes = u.tree.nodes
     if d.name != 0 {
-        if n.kind is .ClassExpression | .FunctionExpression { return (0, 0) }
+        if n.kind is .FunctionExpression || (n.kind is .ClassExpression && !d.text.exists()) { return (0, 0) }
         let name = nodes[d.name.to_u64()]
         return if name.kind is .Ident | .PrivateIdent | .Str | .TemplateFull { (name.lo, name.hi) } else { (0, 0) }
     }
@@ -199,9 +199,14 @@ pub fn body_of(u: project.Unit, d: ts.Decl) -> (u32, u32) {
         .SourceFile => (n.lo, u.src.len().to_u32()),
         .Function | .Enum | .EnumMember | .TypeAlias | .Class | .Method | .Interface | .Property | .PropertySignature | .MethodSignature | .Getter | .Setter | .Constructor | .Module | .ExportAssignment => (n.lo, n.hi),
         .VarDecl | .BindingElement => variable_body(u, d.node),
+        // `exports.f = …`, and `f: …` in what `module.exports` is set to
+        .Assignment | .PropertyAssignment | .ClassExpression => if lasts(u, d) { (n.lo, n.hi) } else { (0, 0) },
         _ => (0, 0),
     }
 }
+
+/// Whether a value's name tells other files what it is, rather than only where it stands.
+pub fn lasts(u: project.Unit, d: ts.Decl) -> bool { d.text.exists() && u.bound.names[(d.text.at + d.text.len).to_u64() - 1] != ':' }
 
 /// Whether a list of names has a single one, whatever it skips.
 fn holds_one(nodes: Vec<ts.Node>, first: u32) -> bool {

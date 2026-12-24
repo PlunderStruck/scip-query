@@ -245,7 +245,7 @@ fn Reader.measure(mut r: Reader, u: project.Unit, lines: project.Lines, id: u32,
     if !named && tokens < NAMELESS_TOKENS && paths.cyclomatic < NAMELESS_PATHS { return }
     let up = u.bound.parent[id.to_u64()]
     let held = u.bound.of[id.to_u64()]
-    let decl = if held != 0 { held } else if nodes[up.to_u64()].kind is .VarDecl | .PropertyAssignment | .Property { u.bound.of[up.to_u64()] } else { 0 }
+    let decl = if held != 0 { held } else if nodes[up.to_u64()].kind is .VarDecl | .PropertyAssignment | .Property | .Assignment { u.bound.of[up.to_u64()] } else { 0 }
     let points: Vec<u8> = []
     if paths.cyclomatic > MANY_PATHS || paths.cognitive > HARD_TO_READ { points = paths.encoded(u, lines, n.lo) }
     let shape = shape_of(renamed(u, all, from, to, n))

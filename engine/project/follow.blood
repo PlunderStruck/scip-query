@@ -40,7 +40,7 @@ pub fn Program.imported(p: Program, unit: u32, source: u32, steps: u32) -> Optio
         if i.name == ts.DEFAULT_NAME { return .Some(value) }
         return p.static_member(value, i.name, steps)
     }
-    if i.name == ts.DEFAULT_NAME && p.about(m.unit).path.ends_with(".json") { return .Some(p.module_symbol(m)) }
+    if i.name == ts.DEFAULT_NAME && (p.unit(m.unit).bound.common || p.about(m.unit).path.ends_with(".json")) { return .Some(p.module_symbol(m)) }
     .None
 }
 
@@ -111,14 +111,14 @@ pub fn Program.exported_names(p: Program, m: Module, steps: u32, mut out: Vec<(u
         let e = b.exports[i]
         if e.table != m.table { continue }
         match e.via {
-            .Local => {}
+            .Local => { if b.common && e.name != ts.EQUALS { let name = b.decls[b.symbols[e.target.to_u64()].first.to_u64()].name; if name != 0 { out.push((m.unit, name)) } } }
             .Star => {
                 let slot = b.imports[e.target.to_u64() - 1].specifier.to_u64()
                 if slot < u.links.len() && u.links[slot].found() { p.exported_names(u.links[slot], steps + 1, mut out) }
             }
             _ => {
                 let node = if e.via is .From { b.imports[e.target.to_u64() - 1].node } else { e.target }
-                let name = ts.child(u.tree.nodes, node, .Name)
+                let name = ts.exported_name(u.source(), node)
                 if name == 0 || e.name == ts.DEFAULT_NAME || e.name == ts.EQUALS { continue }
                 if p.exported(m, e.name, steps + 1) is .Some(to) {
                     if to.symbol != 0 && (p.unit(to.unit).bound.symbols[to.symbol.to_u64()].flags & ts.VALUE) == 0 { continue }
@@ -164,8 +164,20 @@ fn Program.named_by(p: Program, unit: u32, node: u32, steps: u32) -> Option<Ref>
         let property = ts.child(nodes, node, .PropertyName)
         return p.path(unit, if property != 0 { property } else { ts.child(nodes, node, .Name) }, steps)
     }
-    p.path(unit, ts.unwrapped(u.source(), ts.child(nodes, node, .Expr)), steps)
+    // `module.exports = { x, y: z }` and `exports.x = y`
+    let value = match nodes[node.to_u64()].kind {
+        .Shorthand => ts.child(nodes, node, .Name),
+        .PropertyAssignment => ts.child(nodes, node, .Init),
+        .Assignment => ts.last_value(u.source(), node),
+        _ => ts.child(nodes, node, .Expr),
+    }
+    p.path(unit, ts.unwrapped(u.source(), value), steps)
 }
+
+/// What importing a module without naming anything gives.
+fn Program.whole_of(p: Program, m: Module, steps: u32) -> Ref { if p.exported(m, ts.EQUALS, steps) is .Some(value) { value } else { p.module_symbol(m) } }
+
+const EXPORTS: u64 = ts.hash_name(b"exports")
 
 /// What a name, or a chain of names through modules, namespaces and enums, stands for.
 pub fn Program.path(p: Program, unit: u32, node: u32, steps: u32) -> Option<Ref> {
@@ -177,11 +189,17 @@ pub fn Program.path(p: Program, unit: u32, node: u32, steps: u32) -> Option<Ref>
             let symbol = u.bound.of[node.to_u64()]
             if symbol != 0 { return p.follow(Ref { unit, symbol }, steps + 1) }
             let name = ts.hash_name(ts.text(u.src, n))
+            if u.bound.common && name == EXPORTS { return .Some(Ref { unit, symbol: 0 }) }
             if u.library { if p.in_merged_space(unit, node, name, steps) is .Some(found) { return .Some(found) } }
             if p.globals.get_view(name) is .Some(refs) { return .Some(refs[0]) }
             return .None
         }
+        .Call => {
+            if !u.bound.common { return .None }
+            if p.module_at(unit, ts.required_path(u.source(), node)) is .Some(m) { return .Some(p.whole_of(m, steps + 1)) }
+        }
         .QualifiedName | .Access => {
+            if u.bound.common && ts.is_whole(u.source(), node) { return .Some(p.whole_of(Module { unit, table: 0 }, steps + 1)) }
             if p.path(unit, n.first, steps + 1) is .Some(owner) {
                 return p.static_member(owner, ts.key_name(u.source(), ts.child(u.tree.nodes, node, .Name)), steps + 1)
             }
@@ -212,7 +230,13 @@ fn Program.in_merged_space(p: Program, unit: u32, node: u32, name: u64, steps: u
 pub fn Program.static_member(p: Program, owner: Ref, name: u64, steps: u32) -> Option<Ref> {
     if name == 0 { return .None }
     if owner.symbol == 0 { return p.exported(Module { unit: owner.unit, table: 0 }, name, steps) }
-    if (p.unit(owner.unit).bound.symbols[owner.symbol.to_u64()].flags & ts.SHARED) == 0 { return p.member_here(owner, name, steps) }
+    if (p.unit(owner.unit).bound.symbols[owner.symbol.to_u64()].flags & ts.SHARED) == 0 {
+        if p.member_here(owner, name, steps) is .Some(found) { return .Some(found) }
+        if !p.unit(owner.unit).bound.common || steps > MAX_STEPS { return .None }
+        // `module.exports = f` and `module.exports.g = …`
+        let own = Module { unit: owner.unit, table: 0 }
+        return if p.exported(own, ts.EQUALS, steps + 1) is .Some(whole) && whole == owner { p.exported(own, name, steps + 1) } else { .None }
+    }
     for place in p.places(owner) { if p.member_here(place, name, steps) is .Some(found) { return .Some(found) } }
     .None
 }

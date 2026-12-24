@@ -20,7 +20,7 @@ pub fn Program.mentions(p: Program, id: u32) -> Vec<Mention> {
                 if p.follow(own, 0) is .Some(target) { out.push(Mention { node, target }) }
                 // `const x = require('y')` declares `x` as well as importing it.
                 let s = b.symbols[own.symbol.to_u64()]
-                if (s.flags & ts.ALIAS) != 0 && nodes[b.decls[s.first.to_u64()].node.to_u64()].kind is .VarDecl | .BindingElement { out.push(Mention { node, target: own }) }
+                if (s.flags & ts.ALIAS) != 0 && !(n.role is .Name | .PropertyName && nodes[b.parent[i].to_u64()].kind is .VarDecl | .BindingElement) && nodes[b.decls[s.first.to_u64()].node.to_u64()].kind is .VarDecl | .BindingElement { out.push(Mention { node, target: own }) }
             }
             .Str | .TemplateFull => {
                 if ts.is_module_path(u.source(), b, node) && b.of[i].to_u64() < u.links.len() {
@@ -43,6 +43,11 @@ pub fn Program.mentions(p: Program, id: u32) -> Vec<Mention> {
                 if b.of[i] != 0 { if p.imported(id, b.of[i], 0) is .Some(target) { out.push(Mention { node: ts.child(nodes, node, .Name), target }) } }
             }
             .QualifiedName | .Access => {
+                if b.common {
+                    let up = b.parent[i]
+                    // Neither `module.exports` nor the `f` that `exports.f = …` declares names something else.
+                    if ts.is_whole(u.source(), node) || (nodes[up.to_u64()].kind is .Assignment && n.role is .Left && b.of[up.to_u64()] != 0) { continue }
+                }
                 if p.path(id, node, 0) is .Some(target) { out.push(Mention { node: ts.child(nodes, node, .Name), target }) }
             }
             .ImportType => {

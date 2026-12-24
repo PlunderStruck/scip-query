@@ -265,7 +265,7 @@ pub fn Checker.member_type(mut c: Checker, p: project.Program, unit: u32, symbol
             let written = kid(p, unit, d.node, .Type)
             if written != 0 { return c.written(p, unit, written, mapper) }
             let init = kid(p, unit, d.node, .Init)
-            if init == 0 { let t = c.set_in_constructor(p, unit, symbol); return c.swap(p, t, mapper) }
+            if init == 0 { let t = c.set_in_class(p, unit, symbol, up(p, unit, d.node)); return c.swap(p, t, mapper) }
             let t0 = c.type_of(p, unit, init)
             let t = if n.has(ts.READONLY) { t0 } else { c.widen(t0) }
             c.swap(p, t, mapper)
@@ -295,6 +295,12 @@ pub fn Checker.member_type(mut c: Checker, p: project.Program, unit: u32, symbol
             let w = c.settled(p, unit, name, t)
             c.swap(p, w, mapper)
         }
+        .Assignment => {
+            // `this.x = …` or `exports.x = …`
+            let class = p.unit(unit).bound.tables[s.table.to_u64()].node
+            let t = if node_of(p, unit, class).kind is .Class | .ClassExpression { c.set_in_class(p, unit, symbol, class) } else { let v = c.type_of(p, unit, ts.last_value(p.unit(unit).source(), d.node)); c.widen(v) }
+            c.swap(p, t, mapper)
+        }
         .EnumMember => c.make(.EnumMember, false, unit, symbol, 0),
         .VarDecl | .Function | .Class | .Enum | .Module | .BindingElement | .ExportAssignment | .ClassExpression | .ImportClause | .ImportSpecifier | .NamespaceImport | .ImportEquals =>
             c.value_of(p, project.Ref { unit, symbol }),
@@ -302,12 +308,25 @@ pub fn Checker.member_type(mut c: Checker, p: project.Program, unit: u32, symbol
     }
 }
 
-/// `this.x = value` in the constructor of a class that declares `x` bare.
-fn Checker.set_in_constructor(mut c: Checker, p: project.Program, unit: u32, symbol: u32) -> u32 {
-    let _ = p
-    let _ = unit
-    let _ = symbol
-    c.cut = c.cut
+/// What `this.x = …` gives a member that says no type itself. What the constructor assigns counts, unless that is nothing yet.
+fn Checker.set_in_class(mut c: Checker, p: project.Program, unit: u32, symbol: u32, class: u32) -> u32 {
+    let name = symbol_of(p, project.Ref { unit, symbol }).name
+    let facts = c.facts_of(p, unit)
+    let values: Vec<OwnField> = []
+    for i in 0..c.facts[facts].fields.len() { let f = c.facts[facts].fields[i]; if f.name == name && f.class == class { values.push(f) } }
+    for made in [true, false] {
+        let out: Vec<u32> = []
+        let given = false
+        for v in values {
+            if made && !v.made { continue }
+            let t = c.type_of(p, unit, v.value)
+            if t == UNSURE { return UNSURE }
+            if !(t is NULL | UNDEFINED) && !c.is_empty_array(t) { given = true }
+            let w = c.widen(t)
+            out.push(w)
+        }
+        if given { return c.union(out) }
+    }
     UNSURE
 }
 

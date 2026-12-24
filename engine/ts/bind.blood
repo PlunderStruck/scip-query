@@ -102,6 +102,8 @@ pub struct Bound {
     /// Names no scope of the file explains.
     free: Vec<Free>
     is_module: bool
+    /// It is JavaScript that uses `require` or `module.exports`.
+    common: bool
 }
 
 @derive(Copy)
@@ -124,6 +126,8 @@ pub struct Binder {
     script: bool
     /// `infer` parameters waiting for the branch that sees them.
     inferred: Vec<u32>
+    /// Table of what `exports.f = …` declares, or 0.
+    given: u32
 }
 
 /// Where a node stands, as its children see it.
@@ -153,6 +157,14 @@ pub struct At {
     outer: u16 = 0
     /// Value of `export default`, when it is a function.
     default_value: u32 = 0
+    /// Value assigned to `module.exports` or `exports.f`, and the node that names it.
+    given_value: u32 = 0
+    given_name: u32 = 0
+    /// Properties here are what the module exports, so they have lasting names.
+    lasting: bool = false
+    /// Members of the class `this` is an instance of, and its name; only in JavaScript.
+    fields: u32 = 0
+    fields_of: Span = Span { at: 0, len: 0xFFFFFFFF }
 }
 
 /// 64-bit hash of a name. Names are compared by it alone.
@@ -240,7 +252,7 @@ pub fn bind(src: [u8], tree: Tree, prefix: [u8], library: bool, script: bool) ->
             parent: Vec.filled(count, 0),
             of: Vec.filled(count, 0),
             imports: [], specifiers: [], exports: [], free: [],
-            is_module: false,
+            is_module: false, common: false,
         },
         mentions: Vec.with_capacity(count / 4 + 8),
         places: [],
@@ -249,6 +261,7 @@ pub fn bind(src: [u8], tree: Tree, prefix: [u8], library: bool, script: bool) ->
         library,
         script,
         inferred: [],
+        given: 0,
     }
     for id in 1..count {
         let at = tree.nodes[id].first
