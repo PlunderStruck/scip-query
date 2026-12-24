@@ -1,50 +1,84 @@
 ---
 name: scip-query
-description: Use code relationships, module structure, quality findings and change impact to plan and review changes alongside ordinary source-reading tools.
+description: Answer questions about how code fits together - who uses a symbol, what a change can break, what repeats, what is unused, what an edit did. Use before and after a change that reaches other files, and when text search returns too much or cannot tell two names apart.
 ---
 
-# SCIP Query
+# scip-query
 
-scip-query connects code locations through observed relationships and measured quality findings. Use ordinary search and file tools to read source. Use scip-query when the question concerns consumers, execution, value flow, dependencies, reuse or maintenance problems.
+`scip-query` resolves names and types in TypeScript and JavaScript the way the compiler does, and answers from that. Text search finds words. This finds uses: it tells two things with the same name apart, and follows a name through aliases, re-exports and inferred types.
 
-An owner is the implementation responsible for a rule or resource, established from behavior and consumers. A finding identifies concrete code with evidence of a possible problem. Candidates require confirmation; names, folders and matching text alone do not establish ownership or interchangeable behavior.
+Read files and search for text with your usual tools. Every command updates the index first, so there is nothing to start, wait for or refresh.
 
-## Choose the work
+## Which command
 
-| Situation                   | Analysis to use                                                                            | Workflow                    |
-| --------------------------- | ------------------------------------------------------------------------------------------ | --------------------------- |
-| Understand a subsystem      | `system --source`, then selected module dependencies or `evidence`                         | `$scip-explore`             |
-| Plan a substantial change   | `context <target>` for reuse candidates; incoming/outgoing execution and relevant handoffs | `$scip-plan`                |
-| Evaluate architecture       | Module dependencies, cycles and `architecture` for configured rules                        | `$scip-architecture-review` |
-| Clean up code               | `health` for complexity/duplication/dependencies; relevant specialist detectors            | `$scip-architecture-review` |
-| Check a feature's integrity | Live consumers and distinguishing behavior; relevant incomplete-implementation detectors   | `$scip-integrity-audit`     |
-| Review actual edits         | `review --base HEAD`, `diff-impact`, and architecture if dependencies changed              | This guide                  |
-| Install or repair the tool  | `status`, then the diagnosed operation                                                     | `$scip-setup`               |
+| You want to know                                             | Command                                               |
+| ------------------------------------------------------------ | ----------------------------------------------------- |
+| What the parts of this project or folder are                 | `scip-query system [folder]`                          |
+| What a file declares                                         | `scip-query outline <file>`                           |
+| Everything relevant before changing a symbol, file or folder | `scip-query context <target>`                         |
+| Every use of a symbol                                        | `scip-query refs <symbol>`                            |
+| What calls a function and what it calls                      | `scip-query call-graph <symbol>`                      |
+| Its users, their users, and so on                            | `scip-query affected <symbol>`                        |
+| What a file depends on, or what depends on it                | `scip-query deps <file>`, `scip-query rdeps <file>`   |
+| The source of several symbols or ranges at once              | `scip-query code <selectors...>`                      |
+| Whether something like this exists already                   | `scip-query similar <file or symbol>`                 |
+| What my changes did to complexity, repeated code and imports | `scip-query review`                                   |
+| Which files use what I changed                               | `scip-query diff-impact`                              |
+| Which files change together although no import connects them | `scip-query co-change [file]`                         |
+| What is worth fixing                                         | `scip-query health`                                   |
+| What nothing uses, and what can go with it                   | `scip-query dead [folder]`, `scip-query cleanup-plan` |
+| Which files import each other in a circle                    | `scip-query cycles`                                   |
+| Whether the project keeps its own dependency rules           | `scip-query architecture`                             |
 
-Load only the needed workflow. Simple local lookups need no workflow ceremony. These are task boundaries, not a command battery. Use the relevant section of the [command guide](references/command-guide.md) when a more specific question needs a specialist command.
+`scip-query <command> --help` lists the options. Ask the one question you have. Running every command is not a method.
 
-## Ask for relationships
+## Name a symbol
 
-Existing `file:line` locations are graph roots. Symbol lookup, `outline`, and `entrypoints` are useful when compiler identity, nesting or external roots are unclear. `code` and `inspect` are optional symbol-aware source tools; ordinary reads are usually sufficient for implementation details.
+- `parseConfig`, `Server.start`, `src/config.ts/parseConfig` or `src/config.ts:42` all work. So does a package's export: `react/useEffect`.
+- When a name fits several symbols, the answer says which one it took and lists the others. Ask again with the file if it took the wrong one.
+- A target nothing matches ends with exit code 1.
 
-For example, `scip-query evidence --at src/service.ts:42 --edge execution --direction incoming --depth 1 --max-edges 30` asks for caller evidence. Repeat `--at` or `--symbol` to batch participants. Use outgoing execution for callees, dataflow for value origins/destinations, runtime for handoffs and dependencies for imports. Select state, temporal, contract, identity or containment relationships only when they answer a concrete question. Execution and supported runtime handoffs establish reachability; other relationship families do not become call claims.
+## Around a change
 
-Before a substantial change, establish the existing central path, comparable features and reuse opportunities. A relationship query should settle an uncertainty about that path or the consequences of changing it. Read the relevant implementation with ordinary tools to verify decisions, errors, state changes and ordering.
+1. Before: `context` on what you are about to change. It shows the source, the users and what it uses.
+2. Before you write a helper: search for one that exists. After you wrote it: `similar <file>` shows whether it repeats something.
+3. After: `review` for what the edit did to functions, findings and imports, and `diff-impact` for the files that use what you changed. Both compare with `HEAD`. Add `--base <commit>` when the work is committed already.
+4. When files depend on each other in a new way: `architecture`.
 
-## Keep useful evidence
+Neither command runs anything. Run the project's own type check and tests too.
 
-Exact is directly observed; derived is deterministically computed; candidates need confirmation; unknown cannot support a stronger claim. Respect material stale, unsupported or incomplete results. A saved result is the complete output of its query, not proof that every possible relationship was analyzed. Missing or bounded evidence cannot establish absence.
+## What an answer means
 
-Prefer concise human output. Read saved results selectively using normal search/read tools. Use `--json --json-output <path>` when programmatic filtering helps. Do not paste large raw JSON or rerun an already answered query. Optional compatibility cursors are useful only when an omitted detail could change the decision; there is no requirement to drain every page or read every saved byte.
+- `refs`, `deps`, `call-graph` and the like are resolved uses. A name whose type cannot be worked out is missing, not guessed. This happens with values typed `any` and with some heavily generic library types.
+- No command sees a use that happens only by name while the program runs: a file a framework loads by its place, a method called through a computed name, a string in a config. Before you delete what `dead` or `cleanup-plan` lists, search for the name as text.
+- `similar` finds code with the same structure. Whether two functions mean the same is for you to judge.
+- A finding of `health` or `review` is a fact about the code, such as a complexity of 23 where the limit is 10. Whether it deserves a change is a judgment.
+- When an answer leaves something out, it says how much, and which option shows the rest.
 
-Source `health`, `review` and `system --source` use current files. Indexed relationships require a fresh index. Respect disabled watching and configured rebuild policy. Check `capabilities --matrix` only for uncertain support that matters to the question.
+Other languages work through their own indexers, with the commands that need only names and files. `scip-query status` says what this project's index covers.
 
-## Review changes
+## Findings
 
-After a nontrivial edit, run `scip-query review --base <commit>` and fresh `scip-query diff-impact` against the same base. Normally use HEAD before committing. Review includes new/untracked functions and repository peers; scope the displayed findings to the change when useful. Check `architecture` when module dependencies or policy changed. Use `health --indexed` only for a needed specialist question.
+Fix a finding, or accept it with a reason:
 
-Confirm findings with source and behavioral checks before fixing them. Preserve existing owners, authorization, errors, state identity, ordering, concurrency and cleanup. Do not lower thresholds, widen rules or suppress findings to make a report pass.
+```bash
+scip-query suppress complexity:src/parse.ts:parse --reason "One branch per token; splitting it hides the grammar"
+```
 
-CRAP combines complexity with actual test coverage. Use `scripts/record-review-coverage.mjs` with the real test command when this measure matters; missing or stale coverage is unavailable, never zero. See [review rules](../../docs/REVIEW.md).
+Commit the record this writes in `.scipquery/suppressions`. It holds until one of the files it is about changes. Then look again. Do not raise limits, widen architecture rules or suppress in order to get an empty report.
 
-Report changes, actual checks, justified retained findings and material limits. An empty report or passing mocked test alone does not establish correct behavior.
+`review --coverage <path>` and `health --coverage <path>` also find complex functions that tests barely reach. The path is the `coverage-final.json` that vitest, jest, nyc or c8 writes.
+
+## For programs
+
+`--json` prints the whole result, `--result-only` leaves out what surrounds it, and `--json-output <path>` writes it to a file. `review --check`, `health --check` and `architecture` exit with 1 when they find a violation.
+
+## Longer work
+
+| Task                                       | Skill                       |
+| ------------------------------------------ | --------------------------- |
+| Understand how something works             | `$scip-explore`             |
+| Plan a change across several files         | `$scip-plan`                |
+| Judge or improve the structure of the code | `$scip-architecture-review` |
+| Check that a feature does what it promises | `$scip-integrity-audit`     |
+| Install, repair or remove the tool         | `$scip-setup`               |

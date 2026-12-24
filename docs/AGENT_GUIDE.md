@@ -1,39 +1,94 @@
-# Agent guide
+# What to ask when
 
-Use ordinary search and file tools to read implementation details. Use scip-query to connect code locations through calls, value flow, runtime handoffs and dependencies, and to identify evidence of maintenance problems. The agent owns the plan, changes, tests and final judgment.
+`scip-query` answers questions about how TypeScript and JavaScript code fits together. It resolves names and types as the compiler does, so it knows that two functions called `parse` are different, and that a name imported under another name is the same.
 
-Load only the relevant [bundled skill](SKILLS.md). A local lookup needs no analysis ceremony.
+Every command brings the index up to date before it answers. There is nothing to start and nothing to refresh.
 
-## Explore and plan
+Read files and search for text with your usual tools. The [command reference](COMMAND_REFERENCE.md) lists every option.
 
-For an unfamiliar repository, `scip-query system --source` shows current TS/JS module groups and their dependencies, including groups without findings. Select a printed group or exact path for its files, export declarations and import sites. Directory membership does not establish business responsibility.
-
-Before a substantial change, trace the existing operation from its initiating surface through the shared owner to the observable outcome. Find comparable features and conventions. Document reuse, extension points, affected consumers, preserved behavior and verification in the plan. Reading implementation details with ordinary tools remains part of this investigation.
-
-Use `scip-query context <target>` for reuse and impact candidates. For a concrete relationship question, use exact locations already found in source:
+## I do not know this code
 
 ```bash
-scip-query evidence --at src/service.ts:42 --edge execution --direction incoming --depth 1 --max-edges 30
+scip-query system
+scip-query system src/payments
+scip-query outline src/payments/service.ts
 ```
 
-Incoming execution finds callers; outgoing execution finds callees. Dataflow follows values, runtime follows handoffs, and dependencies show static reliance. Select other families only when they answer the question. Candidate relationships require source confirmation. Static relationships do not prove that an invocation occurred.
+`system` shows the parts of the project and what depends on what. With a folder it shows the parts of that folder. `outline` shows what one file declares, with line ranges.
 
-`search`, `outline`, `entrypoints`, `code` and `inspect` remain optional when symbol identity, nesting, external roots or grouped source reads help. `code --bindings` and `inspect --bindings` explicitly add referenced literal values. Do not repeatedly read source that is already available.
+## I am about to change something
 
-## Review changes and maintenance findings
+```bash
+scip-query context chargeCard
+scip-query context src/payments/service.ts
+```
 
-Run appropriate behavioral checks, then use `scip-query review --base HEAD` for changed-function quality and `scip-query diff-impact` for downstream consumers. Check `scip-query architecture` when dependencies or configured policy changed. Use `scip-query health` for current-source complexity, duplication and dependency findings; use `health --indexed` only for a relevant specialist question.
+`context` is the one to start with. For a symbol, it prints the source, every place that uses it, what it uses, who is affected through those users, and how often the file changed lately. For a file, it prints what the file exports and who uses each export. It also takes a folder.
 
-Findings identify possible work; they do not authorize automatic refactors. Confirm the defect and preserve authorization, decisions, errors, state identity, ordering, concurrency and cleanup. Missing test coverage is unavailable, never measured zero. Keep justified suppression records with the change; do not lower thresholds or widen rules to clear a report.
+More on one point:
 
-## Read only useful output
+| Question                                                  | Command                                             |
+| --------------------------------------------------------- | --------------------------------------------------- |
+| Every use, with its kind: call, import, type, JSX         | `scip-query refs chargeCard`                        |
+| Callers and callees, with the line of each call           | `scip-query call-graph chargeCard`                  |
+| Who notices in the end, through any number of steps       | `scip-query affected chargeCard`                    |
+| The same for whole files                                  | `scip-query deps <file>`, `scip-query rdeps <file>` |
+| Files that past commits had to change along with this one | `scip-query co-change <file>`                       |
 
-Ordinary oversized results are saved once to a temporary file with a short preview and exact path. Search/read the file selectively. Small results stay inline. Redirect output to a chosen file when it needs to persist; temporary saved previews expire or can be reclaimed under storage pressure.
+`co-change` finds what no import shows: a schema and the code that repeats it, a command and its documentation.
 
-Use `--json --json-output <path>` for programmatic filtering. Explicit pagination remains a compatibility option; reconstruct explicit JSON pages before parsing them. There is no ordinary requirement to drain pages or read every saved byte. A saved result preserves the query's output, not proof of exhaustive analysis.
+## I am about to write a helper
 
-Respect actual omitted, stale, unsupported or unresolved evidence. An empty bounded result cannot establish absence. Use `evidence --detail` for full provider explanations when their limitations matter. Stop when the relevant facts are established or the remaining limitations are explicit.
+Search for one that exists. After you wrote yours, check it:
 
-## Tool problems
+```bash
+scip-query similar src/payments/format-amount.ts
+scip-query similar formatAmount formatPrice
+```
 
-Start with `scip-query status` or `scip-query doctor` for a reported installation/index issue. Respect disabled watchers and configured rebuild policy. Use the setup skill only for tool operations.
+The first shows functions elsewhere that resemble the ones in the file. The second puts two functions side by side.
+
+## I changed something
+
+```bash
+scip-query review
+scip-query diff-impact
+```
+
+`review` compares the working tree with `HEAD`: which functions became more complex, what now repeats other code, which imports lead nowhere, which circles are new, and which functions still do by hand what a new helper does. `diff-impact` lists the symbols you touched and the files that use them. Both take `--base <commit>`.
+
+Neither runs your code. Run the type check and the tests as well.
+
+If the project declares boundaries, `scip-query architecture` checks them.
+
+## I want to clean up
+
+```bash
+scip-query health
+scip-query dead
+scip-query cleanup-plan src/legacy --verify
+```
+
+`health` lists what is worth a look, such as complex functions, repeated code and broken imports. `dead` lists files and code that nothing uses. `cleanup-plan` goes on from there: what else can go once that is gone. With `--verify`, the TypeScript compiler checks that nothing left behind needs it. With `--patch`, you get a patch for `git apply`.
+
+Before you delete, search for the name as text. No command sees a use that exists only as a string: a route that a framework finds by its file name, a handler in a config file, a method called through a computed name. When a whole folder is used that way, tell the tool with [`entryRoots`](CONFIGURATION.md#code-that-something-outside-uses).
+
+## Name a symbol
+
+| You write               | It finds                                 |
+| ----------------------- | ---------------------------------------- |
+| `chargeCard`            | That name anywhere                       |
+| `Gateway.charge`        | A member of a class, interface or object |
+| `src/pay.ts/chargeCard` | The one in that file                     |
+| `src/pay.ts:42`         | What is declared or used on that line    |
+| `react/useEffect`       | Something a package exports              |
+
+When a name fits several symbols, the answer says which one it took and lists the others.
+
+## How sure an answer is
+
+- A use that is listed was resolved, not guessed from its name.
+- A use can be missing when its type cannot be worked out: a value typed `any`, or some heavily generic library types. Where it matters that nothing is missed, search for the name as text too.
+- An answer that leaves out rows says how many, and which option shows them. An answer from a command that failed is no answer: the exit code is 1.
+
+[How it works](HOW_IT_WORKS.md#how-accurate-it-is) has measurements.

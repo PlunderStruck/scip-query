@@ -1,40 +1,41 @@
-# Programmatic API
+# TypeScript API
 
-Public query commands are also available as TypeScript functions. The `queries` namespace exports cover the analysis commands, including the `top*` variants of `fan-in`, `fan-out`, and `coupling`, plus `similarAll` for the cross-codebase mode of `similar`. Operational CLI commands such as `setup`, `doctor`, and `watch` remain runtime commands rather than query-library exports.
+Everything a command answers is also available as a function.
 
-```typescript
-import { ScipDatabase, createGitignoreFilter } from 'scip-query';
-import {
-  health,
-  affected,
-  changeSurface,
-  diffImpact,
-  hotspots,
-  similar,
-  dead,
-  convergence,
-} from 'scip-query/queries';
+```ts
+import { ScipDatabase } from 'scip-query';
+import { affected, health, refs } from 'scip-query/queries';
+import { reindex } from 'scip-query/reindex';
+import { loadProjectConfig, resolveIndexStoragePaths } from 'scip-query/runtime';
 
-const filter = createGitignoreFilter('/path/to/project');
-const db = new ScipDatabase(
-  {
-    dbPath: '/path/to/index.db',
-    indexPath: '/path/to/index.scip',
-    projectRoot: '/path/to/project',
-  },
-  filter,
-);
+const projectRoot = process.cwd();
+const config = loadProjectConfig(projectRoot);
+const { dbPath } = resolveIndexStoragePaths(projectRoot, config);
 
-const report = health(db);
-console.log(`Score: ${report.score}/100`);
-console.log(`Actions: ${report.actions.length}`);
+await reindex({ projectRoot, outputDb: dbPath });
 
-const blast = affected(db, 'login', { maxDepth: 3 });
-const brief = changeSurface(db, 'auth.service.ts');
-const impact = diffImpact(db, { base: 'main' });
-
-const pairs = similar(db, 'myFunction', { minSimilarity: 0.5 });
-const recipe = convergence(db, 'funcA', 'funcB');
-
-db.close();
+const db = new ScipDatabase({ projectRoot, dbPath, ...config });
+try {
+  for (const { relativePath, line, use } of refs(db, 'parseConfig'))
+    console.log(`${relativePath}:${line + 1} ${use ?? ''}`);
+  console.log(affected(db, 'parseConfig', { maxDepth: 3 }).rows.length);
+  console.log((await health(db)).findings.length);
+} finally {
+  db.close();
+}
 ```
+
+- `reindex` brings the index up to date, or builds it. When nothing changed it returns at once. The functions that answer do not do this themselves.
+- A name is written as on the [command line](AGENT_GUIDE.md#name-a-symbol).
+- Lines are counted from zero here. The command line and its JSON count from one.
+- The functions read the project's files as well as the index, so ask after `reindex` and before the files change again.
+
+| Import                      | What is in it                                                  |
+| --------------------------- | -------------------------------------------------------------- |
+| `scip-query`                | `ScipDatabase`, and functions to read symbol names             |
+| `scip-query/queries`        | A function for each command that answers something             |
+| `scip-query/queries/<name>` | One of them, which loads faster                                |
+| `scip-query/reindex`        | `reindex` and the list of indexers                             |
+| `scip-query/runtime`        | The configuration, the place of the index, and `installSkills` |
+
+The types say what each function takes and gives. [How changes to them are handled](DEVELOPMENT.md#the-public-types).

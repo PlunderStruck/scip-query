@@ -44,7 +44,6 @@ const INDEXED_DOCUMENTS = createPerDbValue<ReadonlySet<string>>();
 const INDEXED_FINGERPRINTS = createPerDbValue<ReadonlyMap<string, string>>();
 
 /** Read one exact, safe in-project UTF-8 text file without compiler lookup. */
-// scip-query: ignore-wrapper — this boundary combines safe path resolution, bounded bytes, UTF-8 validation, and freshness.
 export function readRepositoryTextFile(db: ScipDatabase, candidatePath: string): RepositoryTextFile | null {
   const relativePath = normalizeSafeProjectRelativePath(candidatePath);
   let bytes: Buffer;

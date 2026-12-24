@@ -1,57 +1,57 @@
 ---
 name: scip-architecture-review
-description: Evaluate architecture and maintainability for coding agents. Find ambiguous owners, duplicated rules, leaked coordination, misleading boundaries, and dependency problems; justify changes from behavior and consumers.
+description: Judge the structure of a codebase or a change by the mistakes it invites - rules decided in two places, callers that must know too much, dependencies in the wrong direction - and propose what to change.
 ---
 
-# SCIP Architecture and Maintainability Review
+# Architecture review
 
-Load `$scip-query` for mechanics. Use ordinary file tools for implementation reads and scip-query for the relationships and findings that guide the investigation. This workflow covers first-use assessment, later design reassessment, and the structural consequences of changes. Use `$scip-integrity-audit` when the issue is whether a feature fulfills its promise.
+Good structure lets somebody change one behavior correctly without having to discover and edit several other places. That is the measure here. File size, folder names and a clean report are not. `$scip-query` has the full table of commands.
 
-Choose from the shared guide's [architecture and dependency commands](../scip-query/references/command-guide.md#architecture-and-dependencies), [simplification and cleanup commands](../scip-query/references/command-guide.md#simplification-and-cleanup), or [framework investigations](../scip-query/references/command-guide.md#framework-investigations) when a concrete concern calls for that analysis. Each row explains its question, index requirement and limits.
+## Look around
 
-A module assigns responsibility to a group of code, such as storing documents or calculating eligibility. Its interface is the operations and rules consumers must understand: inputs, results, errors, effects, and ordering. A dependency exists when one implementation relies on another's behavior or representation.
+1. `scip-query system` shows the parts of the project and what depends on what. `scip-query system <folder>` goes into one.
+2. `scip-query architecture` checks the rules the project wrote down in `.scipquery.json`. Without rules, it has nothing to check.
+3. `scip-query cycles` shows files that import each other in a circle.
+4. `scip-query co-change` shows files that commits keep changing together although no import connects them. Each pair is a rule that lives in two places, or a coincidence. Read the commits to tell.
+5. `scip-query health` and `scip-query similar` show complex functions and repeated code.
 
-Maintainability is the ability to change required behavior correctly without unnecessary discovery, duplicated decisions, or coordinated edits. Evaluate mistakes the structure would invite an agent to make and the facts it must discover to avoid them. File size, folder names, interface counts, and clean dependency rules do not establish design quality.
+These find places to look at. None of them says that a design is good or bad.
 
-## Orient without inventing owners
+## Look for these
 
-Run `scip-query system --source` for current TS/JS module groups and imports, including groups without findings. It needs no index or architecture configuration. Group IDs distinguish declared boundaries from provisional directories. Read coverage and missing configuration before claiming whole-repository visibility.
+| Problem                               | What shows it                                                                 | What would make it right                                  |
+| ------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Two owners of one rule                | Two live paths decide the same thing on their own, and a fix reached only one | They answer to different contracts, versions or platforms |
+| Callers do the work                   | Several callers repeat the same preparation, order of calls or cleanup        | The caller owns the larger operation                      |
+| An interface that leaks               | Callers must know a format, an order or a setting that belongs inside         | They need that control                                    |
+| Unrelated things in one place         | Parts with their own state, users and reasons to change                       | They share a lifetime or a rule                           |
+| Dependencies that point the wrong way | A rule of the business imports how it is delivered; a circle prevents a split | One part coordinates the others on purpose                |
+| Machinery nobody needs                | A wrapper, registry or copy that must be updated along with what it wraps     | It keeps out something that really changes on its own     |
 
-Use a printed group selector to investigate its files, dependencies, consumers, source interface evidence, findings, and limits. Use `health` for ranked cleanup candidates when useful and `architecture` for declared policy. Neither substitutes for behavior.
+A module is deep when callers get a lot of behavior for little they have to know. Look at what the callers must know, not at how many functions there are.
 
-For a large review, record groups inventoried, relationships investigated, concerns confirmed/rejected, and unresolved scopes. Follow important cross-group relations as well as directory children. A structural inventory of all files is not a behavioral review of all modules.
+## Make the case
 
-## Evaluate maintenance consequences
+Read the implementation and its users: `scip-query context <target>` gives both. Then complete this sentence:
 
-| Concern                                    | Evidence to seek                                                                        | Counterevidence                                                        |
-| ------------------------------------------ | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Unclear owner or competing implementations | One rule is independently decided in live paths; fixes or thresholds disagree           | Different contracts, versions, platforms, or compatibility obligations |
-| Caller coordination                        | Consumers repeat preparation, transaction, ordering, or cleanup for one responsibility  | The consumer owns the broader operation or transaction                 |
-| Weak interface                             | Consumers require internal formats or undocumented ordering                             | Required control, performance, or interoperability                     |
-| Mixed responsibilities                     | Operations have separate state, consumers, dependencies, and reasons to change          | A shared lifecycle, invariant, or public capability                    |
-| Dependency direction                       | Independent policy imports delivery mechanisms; a cycle obstructs a required separation | Deliberate orchestration or a grouping-only cycle without a file cycle |
-| Unnecessary mechanisms                     | Copies, wrappers, registries, or pipelines require several updates for one decision     | An adapter isolates a real change boundary or distinct contract        |
+> When an agent changes X, it must also discover or change Y because Z. This proposal removes that obligation by …
 
-A deep module provides useful behavior while exposing relatively little implementation knowledge to callers. Examine required knowledge and coordination. One argument with dozens of interacting settings does not establish depth; adding implementation lines does not improve it.
+If you cannot complete it, you have a preference and not a problem.
 
-Read relevant implementations AND consumers. State: “When an agent changes X, it must also discover/change Y because Z; this proposal removes that obligation by …”. Name the strongest example that could invalidate the proposal. Similar syntax or names do not establish interchangeable behavior.
+Then argue against yourself. Look for the strongest reason the present design is right, and read the code that would show it. Similar code is not the same rule. Keeping the design is a valid result.
 
-For recurring bugs, trace mechanisms to a specific violated rule, test competing explanations, and investigate predicted instances elsewhere. A missed predicted instance does not by itself disprove the diagnosis or establish absence.
+## Propose
 
-## Preserve justified decisions
+For each problem: the code and its users, the mistake it invites, what speaks against the change, the new owner and what callers will see, what stays the same, what gets deleted, and the test that would notice a wrong move. Prefer the change that removes the most. Compare alternatives when they would treat callers or state differently.
 
-A configured boundary maps files to a named policy group. An allowed-dependency row states which groups it may depend on; missing rows remain unknown. Record reasons for important directions in design documentation, not only current imports.
+Two symptoms of one scattered rule are one problem. When the same bug keeps coming back, name the rule that keeps being broken and look for other places that break it.
 
-Use existing `.scipquery.json` controls for membership, allowed directions, and relevant cycle/coverage constraints. Do not automatically bless all current edges, raise size limits, or widen allowances to clear a report. Counts locate candidates; they are not universal design laws.
+Plan larger changes with `$scip-plan`. After a change, `scip-query review`, `scip-query diff-impact` and `scip-query architecture` show what it did.
 
-Later reassess responsibilities and allowances from present behavior and realistic changes. Report policy compliance separately from whether the policy still serves the project.
+## Rules in `.scipquery.json`
 
-## Recommend or implement
+Boundaries give folders a name, and `allowedDependencies` says which may use which. Write down the reason for a direction where people will read it. Do not copy today's imports into the rules, and do not widen a rule to silence a violation. When a rule no longer serves the project, say so and change it on purpose.
 
-Record exact code/consumers, the maintenance mistake invited, supporting evidence and limits, counterevidence, proposed owner/interface, preserved behavior, what disappears, and checks exposing a mistaken change.
+## Report
 
-Combine symptoms of the same scattered rule. Compare alternative shapes when they materially change consumers or state ownership; do not require several designs for a trivial edit.
-
-For larger simplifications read [design checks](references/design-checks.md) and use `$scip-plan`. Carry authorized fixes through migration, retirement, behavioral checks, current-source review, and fresh impact analysis. Review-only work stops at an evidence-backed assessment.
-
-The result is supported decisions and specific unknowns, not a grade. Retaining the design is valid when a concern does not survive investigation.
+Findings with evidence, and what you could not settle. No grade.

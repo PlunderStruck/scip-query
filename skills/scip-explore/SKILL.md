@@ -1,34 +1,34 @@
 ---
 name: scip-explore
-description: Understand existing implementation paths, callers, consumers and dependencies with targeted relationship queries and ordinary source reads.
+description: Understand how existing code works, from what starts it to the result somebody sees, before answering a question about it or changing it.
 ---
 
-# SCIP Explore
+# Explore
 
-Load `$scip-query` for mechanics when the question crosses code locations or module boundaries. Use ordinary search and file tools for a local lookup or implementation read.
+The aim is to know what really happens, from what starts an operation to the result its user sees, and to stop as soon as the question is answered. `$scip-query` has the full table of commands.
 
-A repository system is cooperating code and resources that turns an initiating input into observable results. Establish only the parts whose behavior could change the requested answer or edit. For substantial work, keep concise notes on established facts and remaining questions; a formal evidence ledger is not required.
+## Find the live path
 
-## Find the existing path
+1. **Start from what you have.** A file, a name, an error message, a route. Search for the text. In an unknown project, `scip-query system` shows the parts and which depends on which, and `scip-query system <folder>` goes one level down.
+2. **Look at the piece.** `scip-query context <symbol>` gives its source, its users and what it uses in one answer. `scip-query outline <file>` shows what a long file holds.
+3. **Go towards the start.** `scip-query call-graph <symbol>` lists the callers with their lines. Repeat until you reach the entry: a command, a route, an event, an export.
+4. **Go towards the effect.** Follow the calls outward to what is written, sent or returned. Read those functions. Relations say what is connected, not what a condition decides.
+5. **Cross the gaps by hand.** Queues, events, registries and frameworks connect code by a name or a file's place. Search for that name as text to find the other side.
 
-Start with locations named by the request or found through ordinary search. Use `system --source` when module structure is unknown, `entrypoints` when the initiating surface is unclear, and `context <target>` when existing reuse or impact candidates matter. Avoid repeating source through another command once its behavior is established.
+When two implementations could be the one, compare who calls them: `scip-query refs` on each. The newer file or the better name proves nothing.
 
-When several implementations appear relevant, compare their entry surfaces, incoming execution, runtime connections and consumers. Path, recency and result order do not establish the live implementation. Keep distinct paths separate until routing or behavior resolves which serves the request.
+## Read for what matters
 
-Before planning new behavior, find a comparable working feature and the central path it uses. Identify the existing owners and extension points. Use `$scip-plan` to document this flow and the reuse decisions before implementation.
+While reading, note what a change could break: who is allowed to do this, which input is refused, what is written and in which order, what is returned when it fails, what runs at the same time, who cleans up.
 
-## Resolve relationships and behavior
+To compare how several callers use something, read them together: `scip-query code callerA callerB src/api.ts:40-80`.
 
-Choose the relationship that answers the next concrete question: incoming execution for callers; outgoing execution for callees; runtime for producer/consumer handoffs; dataflow for value transfer; dependencies for module reliance. Batch related roots. Use another family only when its meaning matches the missing fact. The [command guide](../scip-query/references/command-guide.md#exploration) covers specialist choices.
+Before you plan something new, find a feature that already does something like it and trace that one. It shows the shared code to extend and the habits to follow.
 
-Read implementations and relevant invocations with ordinary tools to verify predicates, arguments and effects. Preserve the decisions that matter: authorization, precedence, bounds, transformations, state writes, returned defaults, notifications, owner lifetime, concurrency, errors and recovery. Follow queued work to its consumer when completion depends on it.
+## Stop
 
-Read saved results selectively. Expand a graph or recover omitted details only when they could change the conclusion. A bounded call list cannot establish what every caller passes, and a local slice cannot establish whole-program value history. Do not treat missing or unsupported relationships as proof of absence.
+Stop when you can say what starts it, what decides, what it changes and what comes back, or when you know exactly what you cannot find out. Do not read every file in a list, and do not run a command whose answer would change nothing.
 
-Stop when the relevant behavior and consequences are established or the remaining limitation is explicit. Do not collect unrelated symbols, read every file in a result or run every available analysis.
+## Answer
 
-## Explain what matters
-
-Connect the initiating surface, existing owners, decisions, effects and observed result in the order needed to understand them. Cite exact files/lines or symbols. Preserve material alternative outcomes and uncertainty without adding a routine coverage footer or a transcript of the exploration.
-
-Read [the information model](references/information-model.md) only for uncertain relationship support. The [external evidence protocol](references/external-evidence.md) applies only when an explicit runner supplies `SCIP_EXPLORE_EVIDENCE_DIR` and `SCIP_EXPLORE_LEDGER`; its checkpoint machinery is not the ordinary workflow. Use [delegated exploration](references/delegated-exploration.md) only when delegation and that checkpoint protocol are explicitly requested.
+Explain it in the order it happens. Give a file and line for each claim that matters. Say what you read, what you only infer, and what you could not settle.

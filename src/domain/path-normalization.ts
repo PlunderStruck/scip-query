@@ -12,7 +12,6 @@ type ProjectFileFailure =
 export class UnsafeProjectPathError extends Error {
   readonly code = 'SCIP_QUERY_UNSAFE_PROJECT_PATH';
 
-  // scip-query: ignore-wrapper — the constructor owns the stable unsafe-path error identity and diagnostic contract.
   constructor(
     readonly relativePath: string,
     readonly reason: ProjectFileFailure,
@@ -22,17 +21,10 @@ export class UnsafeProjectPathError extends Error {
   }
 }
 
-// scip-query: ignore-wrapper — names the cross-module path-equivalence contract:
-// project-relative paths compare after separator and leading-dot normalization.
 function normalizeRelativePath(path: string): string {
   return path.replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
-// scip-query: ignore-wrapper — single-line but expresses the project-wide
-// "always forward-slash paths" contract; replacing call sites would scatter
-// the convention. Distinct from normalizeRelativePath above: this does not
-// strip a leading "./" (some callers compare paths where that segment is
-// significant).
 export function normalizePathSeparators(path: string): string {
   return path.replace(/\\/g, '/');
 }

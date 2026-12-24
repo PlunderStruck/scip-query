@@ -33,7 +33,6 @@ interface BoundedProcessOptions {
   outputLimitBehavior?: 'terminate' | 'truncate-tail';
 }
 
-// scip-query: ignore-stale -- Explicit process result contract preserves timeout and truncation invariants.
 export interface BoundedProcessResult {
   status: number | null;
   signal: NodeJS.Signals | null;
@@ -126,7 +125,7 @@ export function runBoundedProcess(opts: BoundedProcessOptions): Promise<BoundedP
     const ownsProcessGroup = hostPlatform() !== 'win32';
     let child: ChildProcessWithoutNullStreams;
     try {
-      // scip-query: process-lifetime-reviewed -- this central runner owns the
+      // This central runner owns the
       // deadline, bounded drains, TERM-to-KILL escalation, and close/reap wait.
       child = spawn(opts.command, [...(opts.args ?? [])], {
         cwd: opts.cwd,

@@ -249,9 +249,13 @@ export function lookupName(raw: string): string | null {
   return plainName(last) || null;
 }
 
+/** What the engine calls an object or type that has no name. */
+const UNNAMED = /^(?:object|type)Literal\$?\d*$/;
+
 function shortDescriptorName(desc: ScipDescriptor): string {
   const name = desc.suffix === 'namespace' ? stripSourceExtension(desc.name) : desc.name;
   if (!name) return '';
+  if (UNNAMED.test(name)) return '{…}';
   return desc.suffix === 'method' ? `${name}()` : name;
 }
 

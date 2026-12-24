@@ -2,15 +2,79 @@
 
 All notable changes to `scip-query` are documented here. This file starts at 0.11.0; everything below covers behavior changes made since the 0.10.12 release.
 
-## [Unreleased]
+## [0.27.0] - Unreleased
 
-- `review` reports the files that changed in repositories above the source file
-  or byte limit. Each revision was bounded separately, so adding a file could
-  list unchanged files as changes and omit real ones.
-- `file:line` selectors resolve a constant to that constant. They previously
-  returned the references of the whole module and labeled them exact.
-- `health` and `review` resolve stylesheets and other assets imported through
-  path aliases instead of reporting them as broken dependencies.
+This version replaces most of the tool. It has 28 commands instead of 81, a new indexing engine, and answers in tenths of a second where it took minutes. Please read [what you may have to change](#what-you-may-have-to-change).
+
+### Indexing
+
+- TypeScript and JavaScript are indexed by an engine of our own, written in [Blood](https://blood-lang.org), instead of `scip-typescript`. A full index of a project with 17,000 files took 11 minutes and takes 4 seconds.
+- After an edit, only the files that can notice it are indexed again. That usually takes a tenth of a second.
+- Nothing has to run in the background anymore. Each command first compares the files with the index and brings it up to date.
+- The engine comes ready to run for Linux (glibc and musl), macOS and Windows, on x64 and ARM. Installing compiles nothing, and the package has far fewer dependencies.
+- Imports are resolved by the rules of the installed compiler version, with `exports`, `imports`, `typesVersions`, `moduleSuffixes`, self references and assets. An import of a package of the same repository leads to its source, built or not, installed or not.
+- CommonJS is understood: `require`, `module.exports`, `exports.name`.
+- Broken, cut off and extremely nested files no longer stop the indexing.
+- A process that is killed at any moment leaves the old index whole. Several processes can index and ask at once. On Windows, a new index now takes its place while others still read the old one.
+
+### Answers
+
+- Names lead to the declaration the TypeScript compiler finds in more than 99.8% of cases in Vue and VS Code. Many callers, methods and uses that were missing or assigned to the wrong function are now right.
+- `review` no longer leaves out changed files in projects with more than 10,000 files, and no longer reports files that nobody changed.
+- `src/file.ts:42` finds the constant declared on that line. It used to answer for the whole file.
+- `health` and `review` no longer call imports of stylesheets and other assets broken.
+- `cleanup-plan` finds everything that can go once the unused code is gone, checks it with the compiler (`--verify`) and prints a patch (`--patch`). It no longer suggests the public methods of classes, what frameworks load by name, or what the configured `entryRoots` use.
+- `dead` lists code that only tests use separately.
+- `outline` nests declarations as the file does.
+- `diff-impact` lists every changed declaration, and changed code that belongs to none.
+- `similar` finds repeated code in every kind of function and component. It takes a file, a symbol, or two symbols to compare.
+- `system` draws the parts of a project from its folders and packages, with or without architecture rules.
+- `co-change` says how often two files changed together, and names couplings declared as intended.
+- `architecture` follows folders and simple patterns, and does not demand a boundary for tests.
+- Python and Rust projects get better entry points, and fewer false findings in `dead`.
+
+### Speed
+
+Times of whole commands in a project with 17,000 files, before and after: `dead` 45 s and 1.6 s, `health` 44 s and 0.8 s, `similar` 113 s and 1.7 s, `affected` 93 s and 0.2 s, `cleanup-plan` 55 s and 1.8 s, `architecture` 27 s and 0.7 s. `context` could hang and takes 0.4 s.
+
+### What you may have to change
+
+**Commands.** These are gone. Where another command answers the question, it is named:
+
+| Gone                                                                                                                                                                                                         | Use                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `inspect`, `members`, `methods`, `hierarchy`, `evidence`, `dependence-slice`                                                                                                                                 | `context`, `outline`, `refs`, `call-graph`, `code`                                        |
+| `imports`, `imported-by`, `fan-in`, `fan-out`, `coupling`, `dependency-depth`, `bottlenecks`, `hotspots`, `surface`, `change-surface`                                                                        | `deps`, `rdeps`, `affected`, `context`, `system`                                          |
+| `search`, `files`, `entrypoints`, `entry-map`, `by-kind`, `kind-counts`, `stats`                                                                                                                             | your editor or `git grep`, `system`, `status`                                             |
+| `duplicate-bodies`, `recent-duplicates`, `similar-files`, `similar-signatures`, `react-component-duplicates`, `react-hook-candidates`, `vue-component-duplicates`, `vue-composable-candidates`, `twin-drift` | `similar`                                                                                 |
+| `complexity`, `not-implemented`, `react-large-component-pressure`, `vue-large-view-pressure`                                                                                                                 | `health`                                                                                  |
+| `incomplete-migration`, `drift`, `doc-drift`                                                                                                                                                                 | `review`                                                                                  |
+| `passthrough-candidates`, `locality-candidates`, `slice-cohesion`, `decorative-checkers`, `redundant-reexports`, `unused-imports`, `unused-params`, `test-quality`                                           | nothing: they were wrong too often. ESLint and `tsc` report unused imports and parameters |
+| `check-deps`, `capabilities`                                                                                                                                                                                 | `doctor`                                                                                  |
+| `watch`, `augment-sources`, `augment-vue`, `session`                                                                                                                                                         | nothing: not needed anymore                                                               |
+
+**Options.** Gone are `--output-page-size`, `--output-cursor`, `--agent-output`, `--raw-json`, `--no-session`, `--help-all`, `reindex --reemit`, `cycles --imports-only` and `--max-depth`, `call-graph --full`, `co-change --full`, `dead --include-tests`, `--include-members`, `--only-dead` and `--only-internal`, `cleanup-plan --min-loc` and `--max-depth`, `--max-files` and `--include-references` of `review`, `health` and `system`, `system --source`, `setup --no-parsers`, `suppress --check` and `--file`, `install-skills --all`. Commands print everything that matters without them. `co-change`, `similar` and others say how much they leave out.
+
+**JSON.** The wrapper has `schemaVersion` 2, with the fields `kind`, `schemaVersion`, `producer`, `command`, `args`, `options` and `result`. Lines count from one everywhere. Several results have a new shape. [JSON output](docs/CLI_JSON_OUTPUT.md) describes them.
+
+**Exit codes.** A command that cannot find its target exits with 1.
+
+**Configuration.** `watch`, `semantic`, `locality`, `coverageContracts` and `docs` do nothing anymore. `config-validate` names them. `SCIP_QUERY_PROFILE` and `SCIP_QUERY_SESSION` are gone. The baseline file and the couplings of `architecture` are gone: `declaredCouplings` belongs to `co-change`.
+
+**Agents.** `setup-agent` writes a new, shorter block into `AGENTS.md`. Run it once after the update. The hook that checks the architecture when an agent stops is only installed where the project keeps its rules already, and stays silent when the index is not up to date.
+
+**The TypeScript API.** It has one function for each command. `ProjectIndex`, `symbols`, `graphEvidence`, `testQuality`, `stats`, `dependenceSlice`, `createGitignoreFilter`, `checkArchitectureBaseline`, `ScipDatabase.db` and the types for receipts, claims, bindings and sessions are gone. [TypeScript API](docs/API.md) shows how to use the rest.
+
+### Smaller changes
+
+- `scip-query --help` groups the commands by what they are for, and `--help` of a command shows examples.
+- Commands work from any folder of the project.
+- The daily check for a new version runs in the background and can be turned off with `SCIP_QUERY_UPDATE_CHECK=0`.
+- `suppress` refuses a finding that does not exist and records the reason in a file of its own.
+- `uninstall` removes exactly what `setup` wrote.
+- `cleanup-plan --verify` takes `clj-kondo` from the `PATH` only, never from the project.
+- Coverage reports in the usual formats work as they are. The coverage recorder is gone.
+- The tests are new. They generate programs, projects, edits and command lines, and compare the answers with the TypeScript compiler. A TLA+ model covers the protocol for sharing the index.
 
 ## [0.26.0] - 2026-09-11
 

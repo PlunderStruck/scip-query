@@ -1,20 +1,50 @@
 ---
 name: scip-setup
-description: Install, diagnose, index, watch, repair, or clean up scip-query for a repository. Use for setup, freshness, cache ownership, worktrees, watcher behavior, and operational failures—not ordinary code exploration.
+description: Install, check, repair or remove scip-query in a project. Use when a command fails, the index seems wrong, a language is missing, or somebody wants the tool set up or gone.
 ---
 
-# SCIP Setup
+# Set up and repair
 
-Load `$scip-query` for shared mechanics. The [tool-operations command guide](../scip-query/references/command-guide.md#tool-operations) distinguishes configuration, indexing, augmentation, watcher control, skill installation, suppression records and removal. Use its prerequisites and effects to select the specific operation needed.
+Queries need no setup. The first one builds the index, and every later one updates it, usually in well under a second. Nothing runs in the background.
 
-Use this skill when the exploration surface itself is unavailable, stale, slow, or consuming unexpected disk or CPU. An operational diagnosis identifies the concrete state transition that prevented a checkout-local index from becoming or remaining fresh; it does not infer failure from elapsed time alone.
+## Set up a project
 
-1. Run `scip-query status` to inspect the active checkout, index generation, freshness, watcher, and cache ownership.
-2. Run `scip-query doctor` when status reports an inconsistency or a command fails. Treat each reported repair as a separate action.
-3. Run `scip-query setup` for first-time project installation or an explicitly requested repair. Setup establishes the index, generated agent guidance, skill links, and watcher lifecycle; quality analysis is a separate `scip-query health` operation.
-4. Run `scip-query watch` only when the repository needs a long-lived incremental watcher and setup did not establish one.
-5. Use the exact recovery command printed by status or doctor. Do not delete caches, force a full rebuild, or reinstall globally merely because an index is stale; first identify whether configuration, project membership, toolchain identity, or an ordinary changed file caused the transition.
+```bash
+scip-query setup --yes
+```
 
-Each worktree owns its mutable generation and may reuse an immutable baseline from a related checkout. A full rebuild is justified when configuration, toolchain identity, or project membership invalidates the prior compiler graph. Ordinary edits should use the incremental path. The bundled TypeScript compiler and incremental emitter share declaration-based identifiers for anonymous types and inferred object properties. Upgrading an index from the older numbered identifiers requires one clean build; those generations cannot be mixed. If rebuild policy forbids recovery, the previous accepted generation remains intact but stale. Follow the printed recovery command without weakening resource policy. Cache cleanup must retain active checkout generations and remove only records whose owning roots are gone or whose retention window has expired.
+This installs the skills for the user, writes a short block about scip-query into the project's `AGENTS.md` and `CLAUDE.md`, builds the index, and says what is missing. Without `--yes` it asks first. `--no-skills` leaves the user's skills alone. `--install-missing` also installs indexers for other languages.
 
-After a repair, prove the requested outcome directly: status is fresh, a supported source edit updates incrementally, an unsupported subset recovers through a clean build or preserves the accepted generation with an explicit stale-state reason, simultaneous worktrees remain isolated, deleted worktree caches age out, or repeated cleanup reaches a disk plateau. Do not run `health` as proof of index freshness and do not run exploration commands as a substitute for lifecycle diagnostics.
+One step at a time: `scip-query install-skills`, `scip-query setup-agent`, `scip-query init` for a `.scipquery.json`, `scip-query reindex`.
+
+TypeScript and JavaScript need nothing else. Other languages need the indexer that `scip-query doctor` names.
+
+## When something is wrong
+
+1. `scip-query status` says whether the index is up to date, when it was updated, which languages it covers and what it leaves out.
+2. `scip-query doctor` checks the configuration, the indexers and the index, and names the fix for each problem.
+3. `scip-query config-validate` checks `.scipquery.json` and the recorded suppressions.
+
+| What you see                            | What to do                                                                                              |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| A file is not in the index              | git may ignore it, or no file of its language was detected. `scip-query status` says what is left out.  |
+| An import counts as broken but works    | Check `paths` and `baseUrl` in the tsconfig nearest to the file, and whether packages are installed.    |
+| A language is missing                   | `scip-query doctor` names its indexer. `scip-query reindex --install-missing` installs it.              |
+| "Another process is updating the index" | It waits by itself. A process that was killed does not leave a lock behind.                             |
+| An answer contradicts the code          | `scip-query reindex --force`, then ask again. If it still does, it is a bug: report it with an example. |
+
+An ordinary edit, a branch switch or an install of packages never needs a rebuild by hand.
+
+## Where things are
+
+- The index: `~/.cache/scip-query/projects/<id>/`, or `$XDG_CACHE_HOME/scip-query`. Each folder and each git worktree has its own. A new worktree starts from a copy. Deleting it is safe, and the next command builds a new one.
+- `SCIP_QUERY_CACHE_DIR` names another folder for one project, and `dbPath` in `.scipquery.json` another file.
+- In the project: `.scipquery.json` and `.scipquery/suppressions/`. Commit both.
+
+## Remove it
+
+```bash
+scip-query uninstall --dry-run
+```
+
+`--project` removes what it wrote into `AGENTS.md` and `CLAUDE.md`, and `--global` the skills. Anything that somebody else wrote stays.

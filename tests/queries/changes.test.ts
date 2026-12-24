@@ -112,6 +112,11 @@ test('co-change lists the files that commits keep changing together', async () =
               const partners = FILES.filter((other) => other !== file && together(file, other).length > 1);
               const found = coChange(db, file);
               expect(found.commits).toBe(changes(file));
+              const first = coChange(db, file, { limit: 1 });
+              expect([first.pairs, first.omitted]).toEqual([
+                found.pairs.slice(0, 1),
+                Math.max(0, found.pairs.length - 1),
+              ]);
               expect(found.pairs.map((pair) => [...pair.files, pair.together].join(' ')).sort()).toEqual(
                 partners.map((other) => [...[file, other].sort(), together(file, other).length].join(' ')).sort(),
               );

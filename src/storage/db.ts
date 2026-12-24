@@ -48,8 +48,6 @@ export class ScipDatabase {
   private readonly connection: Database.Database;
   private readonly statements = new Map<string, Database.Statement<unknown[]>>();
 
-  // scip-query: ignore-wrapper — public storage boundary; callers construct
-  // ScipDatabase, not better-sqlite3 connections plus pragma setup.
   constructor(config: ScipQueryConfig) {
     this.config = config;
     this.connection = openIndexForReading(config.dbPath);

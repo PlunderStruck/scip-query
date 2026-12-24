@@ -13,7 +13,6 @@ import { matchesPathGlob } from '../../domain/path-glob.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { importsFrom } from '../../storage/file-imports.js';
 
-// scip-query: ignore-stale -- Architecture finding shape is consumed by the aggregate architecture report.
 export interface TestBoundaryViolation {
   testFile: string;
   /** Boundary of the code this test covers, or null when no subject was found. */

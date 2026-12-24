@@ -25,9 +25,6 @@ const MAX_CARGO_MANIFEST_DEPTH = 6;
 
 const rustLibrarySurfaceCache = createPerDbValue<RustLibrarySurface>();
 
-// scip-query: ignore-wrapper — this is the public policy boundary consumed by
-// file-classifier; target ownership, definition lookup, and Rust visibility
-// must agree before a symbol is treated as externally live.
 export function isRustPublicLibrarySymbol(db: ScipDatabase, symbol: string, relativePath: string): boolean {
   if (!relativePath.endsWith('.rs')) return false;
   if (!isRustLibrarySourceFile(getRustLibrarySurface(db), relativePath)) return false;

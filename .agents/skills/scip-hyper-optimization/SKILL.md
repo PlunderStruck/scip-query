@@ -7,7 +7,7 @@ description: Optimize performance scientifically with current scip-query evidenc
 
 This project-local skill restores the last standalone hyper-optimization method from commit `bb02f016` and adapts its retired command names to the current scip-query interface.
 
-Use it to make a command, indexer, watcher, workflow, or service faster without changing its observable result. A hyper-optimization campaign is a bounded engineering program that improves runtime, peak memory, or computational work against repeatable measurements. What distinguishes it from general refactoring is that measurements and output identity decide whether a change survives.
+Use it to make a command, the indexer, a workflow, or a service faster without changing its observable result. A hyper-optimization campaign is a bounded engineering program that improves runtime, peak memory, or computational work against repeatable measurements. What distinguishes it from general refactoring is that measurements and output identity decide whether a change survives.
 
 ## Choose the scale
 
@@ -42,25 +42,27 @@ An output contract is the externally observable result and safety behavior that 
 
 ## Current repository controls
 
-Use current scip-query controls for repository evidence:
+Use scip-query for repository evidence:
 
 ```bash
 scip-query status
-scip-query entrypoints reindex
-scip-query evidence --symbol <symbol> --edge execution --direction outgoing --depth 2 --max-edges 80
-scip-query inspect --symbol <symbol> --view behavior
-scip-query code <symbol-or-range>
+scip-query context src/reindex/index.ts
+scip-query call-graph <symbol>
+scip-query affected <symbol>
+scip-query review
 scip-query diff-impact
 scip-query architecture
 ```
 
-Use the repository benchmark scripts listed by `npm run`; do not revive the removed `scip-query bench` or `work-audit` commands. For index/watch work, the existing focused harness is:
+Measure the whole command, on public projects of different sizes, such as Express, Vue and VS Code. Take the best of several runs, and measure a full index, an edited file, and no change separately.
+
+The engine reports its own stages:
 
 ```bash
-npm run bench:edit-latency
+vendor/engine/scip-engine-linux-x64 look time <root> <list>
 ```
 
-For process-internal measurements, reuse `src/instrumentation/profile.ts`. Enable it with `SCIP_QUERY_PROFILE=1` and write JSONL with `SCIP_QUERY_PROFILE_OUT=<path>`. Add `profileSpan` or `profileAsyncSpan` only where the existing hierarchy lacks a decision-relevant boundary.
+`<list>` is a file with the paths to index, one on each line. For the TypeScript side, use `node --cpu-prof dist/cli.js <command>`.
 
 ## Campaign workflow
 
@@ -78,7 +80,7 @@ This stage is complete only when the starting value can be reproduced without de
 
 ### 2. Trace the current pipeline
 
-Locate the external root, project explicit execution, temporal, state, data, ownership, and dependency relationships needed by the output contract, then read only the named behavioral gaps. Record option resolution, locks, fingerprints, cache reads, compiler processes, conversions, validation, atomic publication, cleanup, and recovery.
+Find where the command starts, follow its calls, and read the code on the way. Record option resolution, locks, fingerprints, cache reads, compiler processes, conversions, validation, atomic publication, cleanup, and recovery.
 
 This stage is complete only when every major pipeline step can be represented by a profile span and the safety-critical ordering is explicit.
 

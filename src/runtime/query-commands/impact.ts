@@ -168,7 +168,7 @@ export const impactCommandDescriptors: CommandDescriptor[] = [
 
 const LINK_NAMES = { dependency: '  [one depends on the other]', declared: '  [declared]' };
 
-function coChangeSections({ file, commits, pairs }: queries.CoChange): ReportSection[] {
+function coChangeSections({ file, commits, pairs, omitted }: queries.CoChange): ReportSection[] {
   if (commits === null) return [{ rows: ['No git history.'] }];
   const rows = pairs.flatMap(({ files: [first, second], changes, together, last, link }) => {
     const names =
@@ -181,7 +181,12 @@ function coChangeSections({ file, commits, pairs }: queries.CoChange): ReportSec
   return [
     {
       title: file === null ? 'CHANGED TOGETHER, BUT NOT CONNECTED' : `CHANGED TOGETHER WITH ${file}`,
-      rows: rows.length > 0 ? rows : [`  nothing in ${count(commits, 'commit')}`],
+      rows:
+        rows.length === 0
+          ? [`  nothing in ${count(commits, 'commit')}`]
+          : omitted > 0
+            ? [...rows, `  … ${omitted} more; use --limit`]
+            : rows,
     },
     { rows: [`From the last ${count(commits, 'commit')}${file === null ? '' : ' to this file'}, strongest first.`] },
   ];

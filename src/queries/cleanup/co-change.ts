@@ -21,6 +21,8 @@ export interface CoChange {
   commits: number | null;
   /** Strongest first. */
   pairs: CoChangePair[];
+  /** Further pairs that `limit` left out. */
+  omitted: number;
 }
 
 export interface CoChangeOptions {
@@ -54,7 +56,7 @@ export function coChange(db: ScipDatabase, asked?: string, options: CoChangeOpti
   const root = db.config.projectRoot;
   const file = asked === undefined ? null : projectFileExists(root, asked) ? asked : resolveFile(db, asked);
   const commits = latestCommits(root, COMMITS, file ?? undefined);
-  if (!commits) return { file, commits: null, pairs: [] };
+  if (!commits) return { file, commits: null, pairs: [], omitted: 0 };
 
   const present = new Map<string, boolean>();
   const isPresent = (name: string): boolean => {
@@ -76,13 +78,11 @@ export function coChange(db: ScipDatabase, asked?: string, options: CoChangeOpti
     .sort((left, right) => right.weight - left.weight || right.together - left.together);
 
   const linkBetween = linkFinder(db);
-  const pairs: CoChangePair[] = [];
-  for (const pair of candidates) {
-    if (pairs.length >= limit) break;
-    const link = linkBetween(...pair.files);
-    if (link === null || file !== null || options.includeLinked) pairs.push({ ...pair, link });
-  }
-  return { file, commits: commits.length, pairs };
+  const found = candidates
+    .map((pair) => ({ ...pair, link: linkBetween(...pair.files) }))
+    .filter(({ link }) => link === null || file !== null || options.includeLinked);
+  const pairs = found.slice(0, limit);
+  return { file, commits: commits.length, pairs, omitted: found.length - pairs.length };
 }
 
 /** Pairs whose names already say that they change together. */

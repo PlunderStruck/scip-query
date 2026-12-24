@@ -29,8 +29,6 @@ interface ResolvedProjectFile {
 export class InputTooLargeError extends Error {
   readonly code = 'SCIP_QUERY_INPUT_TOO_LARGE';
 
-  // scip-query: ignore-similar — typed boundary errors intentionally share
-  // Error initialization shape; their fields and callers enforce different contracts.
   constructor(
     readonly inputKind: string,
     readonly inputPath: string,

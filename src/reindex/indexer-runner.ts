@@ -154,9 +154,6 @@ async function runIndexerPool(
   return attempts.map(({ result }) => retryResults.get(result.language) ?? result);
 }
 
-// scip-query: ignore-extract — this is the per-indexer backup/run/restore
-// safety sequence; the default-output recovery has to remain in one visible
-// try/finally block.
 async function runPreparedIndexer(
   run: PreparedIndexerRun,
   projectRoot: string,
@@ -230,8 +227,6 @@ function isTransientErrorCode(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
   return code === 'EAGAIN' || code === 'ENOMEM' || code === 'EMFILE' || code === 'ENFILE' || code === 'ETXTBSY';
 }
-
-// scip-query: ignore-twin — indexer scheduling and Rust request scheduling have different failure policy.
 
 const LONGEST_DETAIL = 300;
 

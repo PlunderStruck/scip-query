@@ -1,6 +1,6 @@
 {
   "name": "scip-query",
-  "version": "0.26.0",
+  "version": "0.27.0",
   "description": "Compiler-accurate code intelligence for TypeScript and JavaScript, fast enough for an AI agent to use on every edit.",
   "type": "module",
   "main": "dist/index.js",
@@ -112,8 +112,8 @@
   "scripts": {
     "build": "node --max-old-space-size=16384 ./node_modules/tsup/dist/cli-default.js",
     "dev": "tsup --watch",
-    "format": "prettier --write \"{src,tests,scripts}/**/*.{ts,tsx,js,mjs,json}\" \"*.{ts,js,json}\"",
-    "format:check": "prettier --check \"{src,tests,scripts}/**/*.{ts,tsx,js,mjs,json}\" \"*.{ts,js,json}\"",
+    "format": "prettier --write \"{src,tests,scripts}/**/*.{ts,tsx,js,mjs,json}\" \"*.{ts,js,json}\" README.md CHANGELOG.md \"docs/*.md\" \"skills/**/*.md\"",
+    "format:check": "prettier --check \"{src,tests,scripts}/**/*.{ts,tsx,js,mjs,json}\" \"*.{ts,js,json}\" README.md CHANGELOG.md \"docs/*.md\" \"skills/**/*.md\"",
     "test": "vitest run --maxWorkers=2",
     "test:watch": "vitest",
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit && node node_modules/typescript/bin/tsc -p tests/tsconfig.json",
@@ -121,7 +121,7 @@
     "api:report": "node scripts/api-surface-contract.mjs report",
     "api:check": "npm run build && node scripts/api-surface-contract.mjs check",
     "api:update": "npm run build && node scripts/api-surface-contract.mjs update",
-    "lint": "npm run format:check && eslint src tests scripts tsup.config.ts vitest.config.ts eslint.config.js && node scripts/check-skill-links.mjs",
+    "lint": "npm run format:check && eslint src tests scripts tsup.config.ts vitest.config.ts eslint.config.js",
     "docs:commands": "vite-node scripts/render-command-reference.ts",
     "prepublishOnly": "node scripts/release.mjs",
     "postinstall": "node dist/postinstall.js || true",

@@ -56,7 +56,7 @@ export function detectCheckers(root: string): ProjectChecker[] {
       readErrors: readTextErrors,
     });
   if (['pyproject.toml', 'setup.py', 'requirements.txt'].some(has)) checkers.push(...pythonChecker());
-  if (['deps.edn', 'project.clj', 'bb.edn', 'shadow-cljs.edn'].some(has)) checkers.push(...clojureChecker(root));
+  if (['deps.edn', 'project.clj', 'bb.edn', 'shadow-cljs.edn'].some(has)) checkers.push(...clojureChecker());
   for (const manifest of cargoManifests(root))
     checkers.push({
       label: `cargo check --quiet --manifest-path ${manifest}`,
@@ -92,13 +92,17 @@ function pythonChecker(): ProjectChecker[] {
   ];
 }
 
-function clojureChecker(root: string): ProjectChecker[] {
-  const local = join(root, 'node_modules', '.bin', 'clj-kondo');
-  const binary = existsSync(local) ? local : binaryAvailable('clj-kondo') ? 'clj-kondo' : undefined;
-  if (!binary) return [];
+function clojureChecker(): ProjectChecker[] {
+  if (!binaryAvailable('clj-kondo')) return [];
   const args = ['--lint', '.', '--config', '{:output {:format :json}}'];
   return [
-    { label: 'clj-kondo --lint .', binary, args, covers: ['.clj', '.cljs', '.cljc'], readErrors: readKondoErrors },
+    {
+      label: 'clj-kondo --lint .',
+      binary: 'clj-kondo',
+      args,
+      covers: ['.clj', '.cljs', '.cljc'],
+      readErrors: readKondoErrors,
+    },
   ];
 }
 
