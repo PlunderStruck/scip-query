@@ -8,11 +8,11 @@
  */
 import { existsSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { projectFileExists, readProjectFileText } from '../source/primitives/project-file-boundary.js';
+import { projectFileExists, readProjectFileText } from '../source/project-file-boundary.js';
 import type { ScipDatabase } from '../storage/db.js';
 import { createPerDbValue } from '../storage/per-db-cache.js';
 import { getDefinitionsForFile } from '../symbols/definition-catalog.js';
-import { getSourceLines } from '../source/primitives/source-text.js';
+import { getSourceLines } from '../source/source-text.js';
 
 interface RustLibrarySurface {
   rootFiles: Set<string>;
@@ -41,7 +41,7 @@ function getRustLibrarySurface(db: ScipDatabase): RustLibrarySurface {
   return rustLibrarySurfaceCache.get(db, () => deriveRustLibrarySurface(db.config.projectRoot));
 }
 
-export function deriveRustLibrarySurface(projectRoot: string): RustLibrarySurface {
+function deriveRustLibrarySurface(projectRoot: string): RustLibrarySurface {
   const rootFiles = new Set<string>();
   const sourcePrefixes = new Set<string>();
 
@@ -68,14 +68,14 @@ export function deriveRustLibrarySurface(projectRoot: string): RustLibrarySurfac
   return { rootFiles, sourcePrefixes: [...sourcePrefixes].sort() };
 }
 
-export function isRustLibrarySourceFile(surface: RustLibrarySurface, relativePath: string): boolean {
+function isRustLibrarySourceFile(surface: RustLibrarySurface, relativePath: string): boolean {
   if (!relativePath.endsWith('.rs')) return false;
   if (surface.rootFiles.has(relativePath)) return true;
   if (isCargoNonLibraryTargetPath(relativePath)) return false;
   return surface.sourcePrefixes.some((prefix) => relativePath.startsWith(prefix));
 }
 
-export function isExternallyPublicRustDeclaration(sourceLine: string): boolean {
+function isExternallyPublicRustDeclaration(sourceLine: string): boolean {
   return /^\s*pub\s+(?!\()/.test(sourceLine);
 }
 

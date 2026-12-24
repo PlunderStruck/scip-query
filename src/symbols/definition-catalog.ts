@@ -3,10 +3,10 @@
  * straight from the index. Parameters, keys of object literals and members of
  * inline types belong to a declaration and are none themselves.
  */
+import { batches } from '../storage/db.js';
 import type { ScipDatabase } from '../storage/db.js';
 import type { IndexedDefinition, SymbolMatch } from '../domain/types.js';
 import { createPerDbCache } from '../storage/per-db-cache.js';
-import { SQLITE_PARAM_BATCH_SIZE } from '../storage/scip-mentions.js';
 import { isFunctionLikeSymbol, leafName, leafSuffix, parentTypeName } from './symbol-parser.js';
 
 interface DefinitionRow extends Required<SymbolMatch> {
@@ -55,8 +55,7 @@ export function definitionsWhere(
 export function getDefinitionsForSymbols(db: ScipDatabase, symbols: readonly string[]): IndexedDefinition[] {
   const wanted = [...new Set(symbols)];
   const found: IndexedDefinition[] = [];
-  for (let start = 0; start < wanted.length; start += SQLITE_PARAM_BATCH_SIZE) {
-    const batch = wanted.slice(start, start + SQLITE_PARAM_BATCH_SIZE);
+  for (const batch of batches(wanted)) {
     found.push(...definitionsWhere(db, `gs.symbol IN (${batch.map(() => '?').join(',')})`, ...batch));
   }
   return found;

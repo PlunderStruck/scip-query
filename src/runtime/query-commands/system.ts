@@ -1,3 +1,4 @@
+import { count } from '../../domain/wording.js';
 import { system, type SystemLink } from '../../queries/navigation/system.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
 import { option } from '../command-kit/command-spec-builders.js';
@@ -23,9 +24,9 @@ export const systemCommandDescriptor: CommandDescriptor = sectionedQueryCommand(
       const kind = basis === 'boundaries' ? 'declared boundaries' : 'folders';
       return [
         {
-          title: `${of ?? 'The project'}: ${files} code file(s) in ${parts.length} part(s), by ${kind}. Numbers after a name count dependent file pairs.`,
+          title: `${of ?? 'The project'}: ${count(files, 'code file')} in ${count(parts.length, 'part')}, by ${kind}. Numbers after a name count dependent file pairs.`,
           rows: parts.flatMap(({ name, files: size, dependsOn, usedBy }) => [
-            `  ${name}  ${size} file(s)`,
+            `  ${name}  ${count(size, 'file')}`,
             ...linkRow('depends on', dependsOn, limit),
             ...linkRow('used by', usedBy, limit),
           ]),

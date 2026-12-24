@@ -6,7 +6,7 @@
  */
 import { entryPoints, type EntryReason } from '../../analysis/entry-points.js';
 import { sourceRole } from '../../analysis/source-roles.js';
-import { getSourceLines, hasSuppressionCommentCategory } from '../../source/primitives/source-text.js';
+import { getSourceLines, hasSuppressionCommentCategory } from '../../source/source-text.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { namedFilePairs, projectImports, type FileImport } from '../../storage/file-imports.js';
 import { fileOccurrences } from '../../storage/scip-occurrences.js';

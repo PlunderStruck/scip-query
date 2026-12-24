@@ -5,11 +5,7 @@ import { isRustPublicLibrarySymbol } from '../../analysis/rust-package-surface.j
 import { isUsedImplicitly } from '../../analysis/rust-implicit-use.js';
 import { sourceRole } from '../../analysis/source-roles.js';
 import type { IndexedDefinition } from '../../domain/types.js';
-import {
-  getSourceLines,
-  hasSuppressionCommentCategory,
-  readSourceTextUncached,
-} from '../../source/primitives/source-text.js';
+import { getSourceLines, hasSuppressionCommentCategory, readSourceTextUncached } from '../../source/source-text.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { definitionsWhere } from '../../symbols/definition-catalog.js';
 import {

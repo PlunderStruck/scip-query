@@ -1,3 +1,4 @@
+import { count } from '../../domain/wording.js';
 import * as queries from '../../queries/index.js';
 import type { ContextEdge, ContextExport, FileContext, ModuleContext, SymbolContext } from '../../queries/index.js';
 import { nameInFile } from '../../domain/scip-symbol.js';
@@ -5,7 +6,7 @@ import { option, parsePositiveInteger } from '../command-kit/command-spec-builde
 import { numberOptionValue, rowLimit, stringArg, stringOptionValue } from '../command-kit/command-execution.js';
 import { linesFromOne } from '../command-kit/json-output.js';
 import { sectionedQueryCommand } from '../command-kit/query-command-builders.js';
-import { displayLine, displayPathRange, type ReportSection } from '../render.js';
+import { displayLine, displayPathRange, type ReportSection } from '../command-kit/render.js';
 import { symbolResolutionBefore, symbolResolutionEmptyMessage, withSymbolResolutionJson } from './symbol-resolution.js';
 
 /** Source lines printed before the reader is pointed at the file; JSON output has all of them. */
@@ -20,11 +21,11 @@ function symbolSections(context: SymbolContext, limit: number): ReportSection[] 
       title: `${context.name}  ${displayPathRange(context.file, context.startLine, context.endLine)}`,
       rows: [
         ...lines.slice(0, SOURCE_LINES).map((line, index) => `${displayLine(context.startLine + index)}  ${line}`),
-        ...(cut > 0 ? [`… ${cut} more line(s) in ${context.file}`] : []),
+        ...(cut > 0 ? [`… ${count(cut, 'more line')} in ${context.file}`] : []),
       ],
     },
     {
-      title: `USED BY  ${context.callers.length} place(s) in ${direct.size} file(s)`,
+      title: `USED BY  ${count(context.callers.length, 'place')} in ${count(direct.size, 'file')}`,
       rows: capped(context.callers, limit, (edge) => edgeRow(edge, edge.file)),
     },
     {
@@ -83,7 +84,7 @@ function moduleSections(context: ModuleContext, limit: number): ReportSection[] 
 }
 
 function exportRow({ name, startLine, usedBy, signature }: ContextExport): string {
-  return `  ${displayLine(startLine)}  ${name}  used by ${usedBy.length} file(s)${signature ? `  ${signature}` : ''}`;
+  return `  ${displayLine(startLine)}  ${name}  used by ${count(usedBy.length, 'file')}${signature ? `  ${signature}` : ''}`;
 }
 
 function historySection(history: SymbolContext['history']): ReportSection {
@@ -92,8 +93,8 @@ function historySection(history: SymbolContext['history']): ReportSection {
   return {
     title: 'HISTORY OF THE FILE',
     rows: [
-      `  ${history.changes} recent commit(s), ${history.fixChanges} of them fixes, last on ${last}`,
-      ...history.partners.map(({ file, together }) => `  changed together ${together} time(s): ${file}`),
+      `  ${count(history.changes, 'recent commit')}, ${history.fixChanges} of them fixes, last on ${last}`,
+      ...history.partners.map(({ file, together }) => `  changed together ${count(together, 'time')}: ${file}`),
     ],
   };
 }

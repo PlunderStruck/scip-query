@@ -165,8 +165,8 @@ export interface ArchitectureConfig {
    */
   requireCompletePolicy?: boolean;
   /**
-   * Require every indexed, non-ignored file to belong to exactly one declared
-   * boundary. Unmapped and ambiguously mapped files otherwise remain visible
+   * Require every indexed, non-ignored file but tests to belong to exactly one
+   * declared boundary. Unmapped and ambiguously mapped files otherwise remain visible
    * coverage facts without being policy violations.
    */
   requireCompleteCoverage?: boolean;

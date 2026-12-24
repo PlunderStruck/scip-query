@@ -12,7 +12,7 @@ const PATH_STRING = 5;
 const TO_PACKAGE = 1;
 
 /** Hash of what other files can learn from each of these; 0 for one that cannot be read. */
-export type ReadFaces = (paths: readonly string[]) => Promise<number[]>;
+type ReadFaces = (paths: readonly string[]) => Promise<number[]>;
 
 /**
  * The documents whose rows can differ after an edit, or null when only a new

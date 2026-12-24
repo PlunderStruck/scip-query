@@ -6,7 +6,7 @@ import { indexInputMatcher } from '../domain/project-input.js';
 import type { RefreshTrigger, SupportedLanguage } from '../domain/types.js';
 import { hardenOwnedCacheTreeIfOwned } from '../platform/cache-layout.js';
 import { listProjectFiles } from '../platform/project-listing.js';
-import { readProjectFileText } from '../source/primitives/project-file-boundary.js';
+import { readProjectFileText } from '../source/project-file-boundary.js';
 import {
   INDEX_FORMAT,
   type IndexedFile,

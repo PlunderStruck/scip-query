@@ -42,7 +42,7 @@ export default defineConfig(() => {
       entry: {
         'cli-main': 'src/runtime/cli-main.ts',
         'update-check': 'src/runtime/update-check.ts',
-        postinstall: 'src/runtime/postinstall.ts',
+        postinstall: 'src/runtime/setup/postinstall.ts',
       },
       format: ['esm'],
       sourcemap: true,

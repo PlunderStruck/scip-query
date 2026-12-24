@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isRecordObject } from '../domain/record-validation.js';
-import { cliVersion } from '../platform/cli-version.js';
+import { cliVersion } from '../platform/package.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -61,7 +61,7 @@ export function writeLastCheck(folder: string, last: LastCheck): boolean {
   }
 }
 
-export function isNewerVersion(candidate: string, current: string): boolean {
+function isNewerVersion(candidate: string, current: string): boolean {
   const [one, other] = [versionParts(candidate), versionParts(current)];
   if (!one || !other) return false;
   const at = one.findIndex((part, index) => part !== other[index]);

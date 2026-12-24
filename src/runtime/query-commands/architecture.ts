@@ -1,6 +1,6 @@
+import { count } from '../../domain/wording.js';
 import * as queries from '../../queries/index.js';
 import type { ArchitectureFileEdge, ArchitectureReport } from '../../queries/graph/architecture.js';
-import { count } from '../../queries/health/findings.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
 import { booleanOptionValue, reportCommand, stringOptionValue } from '../command-kit/command-execution.js';
 import { option, withJsonOptions } from '../command-kit/command-spec-builders.js';

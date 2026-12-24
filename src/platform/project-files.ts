@@ -5,10 +5,10 @@ import {
   normalizeSafeProjectRelativePath,
   UnsafeProjectPathError,
 } from '../domain/path-normalization.js';
-import { assertNonNegativeByteLimit, readFileDescriptorBytes } from '../filesystem/bounded-file.js';
+import { assertNonNegativeByteLimit, readFileDescriptorBytes } from './bounded-file.js';
 import { cachedCanonicalProjectRoot } from './project-listing.js';
 
-export const DEFAULT_PROJECT_SOURCE_LIMIT_BYTES = 64 * 1024 * 1024;
+const DEFAULT_PROJECT_SOURCE_LIMIT_BYTES = 64 * 1024 * 1024;
 
 /**
  * A project-file proof identifies one existing regular file whose canonical

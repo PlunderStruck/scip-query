@@ -1,10 +1,6 @@
 import type { ScipDatabase } from '../../storage/db.js';
 import { findFirstSymbolMatch, librarySymbols } from '../../symbols/symbol-lookup.js';
-import {
-  symbolReferences,
-  type NamedSymbol,
-  type SymbolReference,
-} from '../../symbols/references/symbol-references.js';
+import { symbolReferences, type NamedSymbol, type SymbolReference } from '../../symbols/symbol-references.js';
 import { isFunctionLikeSymbol, nameInFile } from '../../symbols/symbol-parser.js';
 
 export interface RefResult {

@@ -1,4 +1,4 @@
-export const EXPLORATION_BENCHMARK_SCHEMA_VERSION = 1;
+const EXPLORATION_BENCHMARK_SCHEMA_VERSION = 1;
 
 const CALL_SURFACES = new Set(['scip-query', 'native-search', 'native-read', 'other']);
 const CALL_KINDS = new Set(['query', 'continuation', 'status', 'other']);
@@ -53,7 +53,7 @@ export function validateExplorationBenchmarkDefinition(value) {
   };
 }
 
-export function validateExplorationTrial(value) {
+function validateExplorationTrial(value) {
   const trial = record(value, 'exploration trial');
   requiredString(trial.benchmarkId, 'trial benchmarkId');
   const calls = array(trial.calls, 'trial calls').map((call, index) => {

@@ -1,7 +1,8 @@
+import { count } from '../../domain/wording.js';
 import { health } from '../../queries/health/health.js';
 import { review, type FunctionChange, type ReviewReport } from '../../queries/health/review.js';
 import { FINDING_RULES, type Finding, type FindingRule } from '../../queries/health/finding.js';
-import { COMPLEXITY_LIMITS, count } from '../../queries/health/findings.js';
+import { COMPLEXITY_LIMITS } from '../../queries/health/findings.js';
 import type { LeftOut, SourceSelection } from '../../queries/health/health.js';
 import type { SuppressionDecision } from '../../queries/health/suppressions.js';
 import { isUnnamed, type FunctionRow } from '../../storage/function-rows.js';

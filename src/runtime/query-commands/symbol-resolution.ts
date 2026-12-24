@@ -3,7 +3,7 @@ import { librarySymbols, nearestNames, nothingFits, resolveSymbol } from '../../
 import { lookupName, nameInFile } from '../../symbols/symbol-parser.js';
 import type { SymbolMatch, SymbolResolution } from '../../domain/types.js';
 import { linesFromOne } from '../command-kit/json-output.js';
-import { displayLine } from '../render.js';
+import { displayLine } from '../command-kit/render.js';
 
 /** A result for other programs, after the symbol that the name was taken for and the others it could have meant. */
 export function withSymbolResolutionJson(

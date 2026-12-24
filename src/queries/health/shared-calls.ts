@@ -1,7 +1,7 @@
 import type { SymbolMatch } from '../../domain/types.js';
 import type { ScipDatabase } from '../../storage/db.js';
-import { isInvocation } from '../../symbols/graph/calls.js';
-import { documentUses, symbolReferences } from '../../symbols/references/symbol-references.js';
+import { isInvocation } from '../../symbols/calls.js';
+import { documentUses, symbolReferences } from '../../symbols/symbol-references.js';
 
 /** A function that calls much of what another one calls. */
 export interface SharedCalls {

@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -7,13 +6,6 @@ interface GitWorktreeRecord {
   path: string;
   bare: boolean;
   prunable: boolean;
-}
-
-/** Which checkout a result was read from, and the commit it stood on. */
-export interface GitWorktreeContext {
-  worktreeId: string;
-  headCommit?: string;
-  treeOid?: string;
 }
 
 const GIT_OBJECT_ID = /^[0-9a-f]{40,64}$/;
@@ -29,30 +21,13 @@ export function resolveGitCommit(projectRoot: string, revision: string): string 
   return commit;
 }
 
-/** Undefined outside a Git checkout. A repository without commits has no commit or tree. */
-export function resolveGitWorktreeContext(projectRoot: string): GitWorktreeContext | undefined {
-  const folders = ['rev-parse', '--show-toplevel', '--absolute-git-dir'];
-  const output = runGit(projectRoot, [...folders, 'HEAD', 'HEAD^{tree}']) ?? runGit(projectRoot, folders);
-  if (!output) return undefined;
-  const [root, gitDir, headCommit, treeOid] = output.split('\n');
-  if (!root || !gitDir) return undefined;
-  return {
-    worktreeId: createHash('sha256')
-      .update(`worktree\0${canonicalPath(root)}\0${canonicalPath(gitDir)}`)
-      .digest('hex')
-      .slice(0, 24),
-    ...(headCommit && { headCommit }),
-    ...(treeOid && { treeOid }),
-  };
-}
-
 export function listGitWorktrees(projectRoot: string): GitWorktreeRecord[] {
   const output = runGit(projectRoot, ['worktree', 'list', '--porcelain', '-z']);
   return output === undefined ? [] : parseGitWorktreeList(output);
 }
 
 /** Records are separated by an empty field; each starts with its path. */
-export function parseGitWorktreeList(output: string): GitWorktreeRecord[] {
+function parseGitWorktreeList(output: string): GitWorktreeRecord[] {
   return output
     .split('\0\0')
     .map((record) => record.split('\0'))

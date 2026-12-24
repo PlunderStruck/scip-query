@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import type { CleanupPlan } from '../../queries/cleanup/cleanup-plan.js';
-import { readSourceTextUncached } from '../../source/primitives/source-text.js';
+import { readSourceTextUncached } from '../../source/source-text.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { danglingNames, type DanglingName } from './name-check.js';
 import { checkWithTools, detectCheckers, type CheckerOutcome } from './project-checkers.js';

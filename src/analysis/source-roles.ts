@@ -1,6 +1,6 @@
 import type { ArchitectureConfig } from '../domain/config-types.js';
 import { matchesPathGlob } from '../domain/path-glob.js';
-import { classifyFile } from '../source/primitives/file-kind.js';
+import { classifyFile } from '../source/file-kind.js';
 
 export interface SourceSelection {
   /** Only files at or below this path. A folder that is left out by default counts when named here. */

@@ -1,11 +1,11 @@
 import { posix } from 'node:path';
 import { changedTogether, latestCommits, type ChangedTogether } from '../../analysis/git-history.js';
 import { isGenerated } from '../../analysis/source-roles.js';
-import { classifyFile } from '../../source/primitives/file-kind.js';
-import { projectFileExists } from '../../source/primitives/project-file-boundary.js';
+import { classifyFile } from '../../source/file-kind.js';
+import { projectFileExists } from '../../source/project-file-boundary.js';
 import type { ScipDatabase } from '../../storage/db.js';
-import { fileDependencies } from '../../symbols/graph/file-dep-graph.js';
-import { resolveFile } from '../internal/file-resolution.js';
+import { fileDependencies } from '../../symbols/file-dep-graph.js';
+import { resolveFile } from '../../symbols/target.js';
 
 /** Why two files are known to belong together, or null when only the history says so. */
 export type KnownLink = 'dependency' | 'declared' | null;

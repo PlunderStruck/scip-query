@@ -4,11 +4,11 @@ import {
   readRepositoryTextFile,
   type RepositoryTextFile,
   type SourceObservationFreshness,
-} from '../../source/primitives/repository-text.js';
-import { UnsafeProjectPathError } from '../../source/primitives/project-file-boundary.js';
+} from '../../source/repository-text.js';
+import { UnsafeProjectPathError } from '../../source/project-file-boundary.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { getDefinitionsForFile } from '../../symbols/definition-catalog.js';
-import { calleeRows, type CalleeRow } from '../../symbols/graph/calls.js';
+import { calleeRows, type CalleeRow } from '../../symbols/calls.js';
 import { nearestNames, resolveSymbol } from '../../symbols/symbol-lookup.js';
 import { leafName, nameInFile } from '../../symbols/symbol-parser.js';
 import { literalValues, type LiteralValue } from './literal-values.js';

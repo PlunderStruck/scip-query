@@ -1,4 +1,4 @@
-import { render } from '../render.js';
+import { render } from './render.js';
 import type { CommandDescriptor } from './command-descriptor-types.js';
 import {
   reportCommand,

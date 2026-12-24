@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { projectFileExists, readProjectFileText } from '../source/primitives/project-file-boundary.js';
+import { projectFileExists, readProjectFileText } from '../source/project-file-boundary.js';
 import type { ScipDatabase } from '../storage/db.js';
 import { createPerDbCache } from '../storage/per-db-cache.js';
 

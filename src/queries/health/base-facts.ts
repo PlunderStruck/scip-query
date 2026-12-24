@@ -4,7 +4,7 @@ import { isEngineSource, pathPerLine, runEngineOnFiles } from '../../platform/en
 import { splitGitPaths, withoutOutput } from '../../platform/project-listing.js';
 import { importOf, type FileImport } from '../../storage/file-imports.js';
 import type { FunctionRow } from '../../storage/function-rows.js';
-import { readBaseContents } from '../impact/base-content.js';
+import { readBaseContents } from '../../analysis/base-content.js';
 
 /** Files that differ between a commit and the working tree. */
 interface Changes {

@@ -7,9 +7,8 @@ import {
   type CalleeRow,
   type CallEvidence,
   type CallerRow,
-} from '../../symbols/graph/calls.js';
+} from '../../symbols/calls.js';
 import { nameInFile } from '../../symbols/symbol-parser.js';
-import { uniqueSymbolFileRows } from '../query-utils.js';
 
 export interface CallGraphEvidenceRow {
   symbol: string;
@@ -55,7 +54,7 @@ export function callGraph(db: ScipDatabase, symbolPattern: string): CallGraphRes
   const callers = callerRows(db, [target])
     .get(target.symbolId)!
     .filter((caller) => caller.invokes || passable);
-  const callees = uniqueSymbolFileRows(
+  const callees = distinct(
     calleeRows(db, [target])
       .get(target.symbolId)!
       .sort((left, right) => Number(isExact(right.source)) - Number(isExact(left.source))),
@@ -103,3 +102,14 @@ function calleeEvidenceRow({ symbol, file, source, line, kind }: CalleeRow): Cal
 }
 
 const isExact = (source: CallEvidence): boolean => calleeEvidenceStrength(source) === 'exact';
+
+/** One row for each symbol of a file, the first of them. */
+function distinct<T extends { symbol: string; file: string }>(rows: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return rows.filter(({ symbol, file }) => {
+    const key = `${symbol}|${file}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}

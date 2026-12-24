@@ -1,7 +1,8 @@
+import { count } from '../../domain/wording.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { findFirstSymbolMatch } from '../../symbols/symbol-lookup.js';
-import { dispatchDeclarations } from '../../symbols/graph/dispatch-declarations.js';
-import { symbolReferences } from '../../symbols/references/symbol-references.js';
+import { dispatchDeclarations } from '../../symbols/dispatch-declarations.js';
+import { symbolReferences } from '../../symbols/symbol-references.js';
 import type { SymbolMatch } from '../../domain/types.js';
 import { nameInFile } from '../../symbols/symbol-parser.js';
 
@@ -106,7 +107,7 @@ function impactClosure(
   const reasons =
     frontier.length > 0
       ? [
-          `${frontier.length} symbol(s) at depth ${maxDepth} may have further consumers; raise --max-depth or use --full.`,
+          `${count(frontier.length, 'symbol')} at depth ${maxDepth} may have further consumers; raise --max-depth or use --full.`,
         ]
       : ['Every consumer in the index has been followed.'];
   return {

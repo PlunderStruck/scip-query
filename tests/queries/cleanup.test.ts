@@ -37,8 +37,10 @@ function running({ files, units, calls, imports }: IndexedProgram): Set<Unit> {
 
 test('cleanup-plan removes exactly what never runs, and the rest still compiles', async () => {
   await checkPrograms((program) => {
-    const { db, units, files } = program;
+    const { db, project, units, files } = program;
     const live = running(program);
+    // Settings that name a file do not run it.
+    project.write({ '.scipquery.json': JSON.stringify({ named: Object.keys(files) }) });
     const plan = cleanupPlan(db);
     const goneFiles = new Set(plan.files.map(({ file }) => file));
     const gone = units.filter(

@@ -1,5 +1,4 @@
-import type { ScipDatabase } from './db.js';
-import { SQLITE_PARAM_BATCH_SIZE } from './scip-mentions.js';
+import { batches, type ScipDatabase } from './db.js';
 
 /**
  * `reexport-all`: `export * from`, with or without a name for the whole.
@@ -48,14 +47,14 @@ const DESTINATIONS: readonly ImportDestination[] = ['file', 'package', 'asset', 
 
 /** Imports the given files write. */
 export function importsFrom(db: ScipDatabase, files: readonly string[]): FileImport[] {
-  return batches(files).flatMap((batch) =>
+  return [...batches(files)].flatMap((batch) =>
     readImports(db, `d.relative_path IN (${batch.map(() => '?').join(',')})`, batch),
   );
 }
 
 /** Imports that lead to the given files. */
 export function importsInto(db: ScipDatabase, files: readonly string[]): FileImport[] {
-  return batches(files).flatMap((batch) =>
+  return [...batches(files)].flatMap((batch) =>
     readImports(
       db,
       `i.target_id IN (SELECT symbol_id FROM documents WHERE relative_path IN (${batch.map(() => '?').join(',')}))`,
@@ -140,10 +139,3 @@ export const importOf = ({ file, line, form, typesOnly, leads, target, specifier
   target,
   specifier,
 });
-
-function batches(files: readonly string[]): string[][] {
-  const result: string[][] = [];
-  for (let offset = 0; offset < files.length; offset += SQLITE_PARAM_BATCH_SIZE)
-    result.push(files.slice(offset, offset + SQLITE_PARAM_BATCH_SIZE));
-  return result;
-}

@@ -1,10 +1,11 @@
+import { count, percent } from '../../domain/wording.js';
 import type { ArchitectureConfig } from '../../domain/config-types.js';
 import type { FileImport } from '../../storage/file-imports.js';
 import { FUNCTION_TRAITS, type ComplexityPoint, type FunctionRow } from '../../storage/function-rows.js';
-import { analyzeArchitectureGraph, type ArchitectureReport } from '../graph/architecture.js';
+import { analyzeArchitectureGraph, testFiles, type ArchitectureReport } from '../graph/architecture.js';
 import { importGraph, type DependencyCycle } from '../graph/cycles.js';
 import { nameInFile } from '../../symbols/symbol-parser.js';
-import { architectureBoundaryForFile } from '../internal/architecture-policy.js';
+import { architectureBoundaryForFile } from '../../domain/architecture-config.js';
 import { LEAST_COPIED_TOKENS, type Copy } from './copies.js';
 import type { FunctionCoverage } from './coverage.js';
 import type { Finding, FindingSite } from './finding.js';
@@ -115,9 +116,6 @@ export const sameCallsFinding = (row: FunctionRow, others: readonly SharedCalls[
   ),
 });
 
-/** Never 100% unless there is no difference. */
-export const percent = (share: number): string => `${share === 1 ? 100 : Math.min(99, Math.round(share * 100))}%`;
-
 export function groupByShape(functions: Iterable<FunctionRow>): Map<number, FunctionRow[]> {
   const groups = new Map<number, FunctionRow[]>();
   for (const row of functions) {
@@ -179,7 +177,7 @@ export function riskFindings(functions: Iterable<readonly [FunctionRow, Function
   );
 }
 
-/** Violations of the rules the project declares for its own architecture. */
+/** What `architecture` reports about code that ships, for all files and imports of a project. */
 export function architectureFindings(
   files: readonly string[],
   imports: readonly FileImport[],
@@ -188,10 +186,12 @@ export function architectureFindings(
   if (!config || config.boundaries.length === 0) return [];
   const report = analyzeArchitectureGraph(importGraph(imports), files, config);
   const owners = new Map(files.map((file) => [file, architectureBoundaryForFile(config, file)]));
+  const tests = testFiles(files, config);
   const sitesBetween = (
     crosses: (from: string, to: string) => boolean,
   ): { sites: FindingSite[]; details: string[] } => {
     const crossing = imports.filter(({ file, target }) => {
+      if (tests.has(file) || tests.has(target ?? '')) return false;
       const from = owners.get(file);
       const to = target && owners.get(target);
       return from && to && from !== to && crosses(from, to);
@@ -275,6 +275,3 @@ const architectureFinding = (id: string, summary: string): Finding => ({
   score: 1,
   details: [],
 });
-
-export const count = (amount: number, noun: string, plural = `${noun}s`): string =>
-  `${amount} ${amount === 1 ? noun : plural}`;

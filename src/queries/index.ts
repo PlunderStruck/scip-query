@@ -10,7 +10,7 @@ export { affected } from './graph/affected.js';
 export { cleanupPlan } from './cleanup/cleanup-plan.js';
 export { coChange } from './cleanup/co-change.js';
 export { repositoryContext } from './impact/context.js';
-export { createBaseContentReader, readBaseContents } from './impact/base-content.js';
+export { createBaseContentReader, readBaseContents } from '../analysis/base-content.js';
 export { diffImpact, diffImpactPlan } from './impact/diff-impact.js';
 export { codeBatch } from './navigation/code.js';
 
@@ -56,7 +56,7 @@ export type {
   RepositoryContext,
   SymbolContext,
 } from './impact/context.js';
-export type { BaseContentReader, BaseContentResult, BaseContentsLookupOptions } from './impact/base-content.js';
+export type { BaseContentReader, BaseContentResult, BaseContentsLookupOptions } from '../analysis/base-content.js';
 export type { DiffImpactPlan, DiffImpactResult } from './impact/diff-impact.js';
 export { health } from './health/health.js';
 export type { HealthOptions, HealthReport } from './health/health.js';

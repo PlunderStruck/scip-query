@@ -1,10 +1,11 @@
+import { count } from '../../domain/wording.js';
 import * as queries from '../../queries/index.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
 import { option, withJsonOptions } from '../command-kit/command-spec-builders.js';
 import { booleanOptionValue, reportCommand, stringArg, stringOptionValue } from '../command-kit/command-execution.js';
 import { linesFromOne } from '../command-kit/json-output.js';
 import { nameInFile } from '../../domain/scip-symbol.js';
-import { displayLine } from '../render.js';
+import { displayLine } from '../command-kit/render.js';
 import { sectionedQueryCommand } from '../command-kit/query-command-builders.js';
 import {
   failIfUnknown,
@@ -27,7 +28,7 @@ const handleCycles = reportCommand({
     const others = found.filter(({ kind }) => kind !== 'load');
     console.log(
       load.length > 0
-        ? `${load.length} circle(s) of files that import each other while modules load:`
+        ? `${count(load.length, 'circle')} of files that import each other while modules load:`
         : 'No files import each other in a circle while modules load.',
     );
     for (const cycle of load) printCycle(cycle, full);

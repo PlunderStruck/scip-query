@@ -2,7 +2,7 @@ import type { ScipDatabase } from '../storage/db.js';
 import type { SymbolMatch } from '../domain/types.js';
 import { createPerDbCache } from '../storage/per-db-cache.js';
 import { chunkOccurrences, documentChunks, type ScipOccurrence } from '../storage/scip-occurrences.js';
-import { getSourceText } from '../source/primitives/source-text.js';
+import { getSourceText } from '../source/source-text.js';
 
 type SourcePosition = Pick<ScipOccurrence, 'startLine' | 'startChar'>;
 

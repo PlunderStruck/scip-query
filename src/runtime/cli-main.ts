@@ -1,13 +1,13 @@
 import { Help, program } from 'commander';
-import { cliVersion } from '../platform/cli-version.js';
+import { cliVersion } from '../platform/package.js';
 import { enterProjectListingCache } from '../platform/project-listing.js';
 import { installTerminalConsoleSanitizer, sanitizeTerminalText } from '../platform/terminal-output.js';
 import { JSON_FILE_OPTION } from './command-kit/command-spec-builders.js';
-import { activateCliProjectContext, resolveCliProjectContext } from './cli-context.js';
+import { activateCliProjectContext, resolveCliProjectContext } from './project/cli-context.js';
 import { loadInvocationCommandDescriptors } from './commands/invocation-command-descriptors.js';
 import { renderRootCommandHelp } from './commands/command-panels.js';
 import { registerCommandDescriptors } from './commands/command-registry.js';
-import { bringIndexUpToDate } from './index-refresh.js';
+import { bringIndexUpToDate } from './project/index-refresh.js';
 import { announceUpdate } from './update-notice.js';
 
 /** Commands that manage the project's setup rather than answer questions about its code. */

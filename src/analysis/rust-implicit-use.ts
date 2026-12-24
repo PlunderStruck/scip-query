@@ -1,5 +1,5 @@
 /** Rust code that runs without a call the index could show: through a trait, a macro, an attribute, the linker or a test. */
-import { getSourceText } from '../source/primitives/source-text.js';
+import { getSourceText } from '../source/source-text.js';
 import type { ScipDatabase } from '../storage/db.js';
 import { createPerDbCache } from '../storage/per-db-cache.js';
 

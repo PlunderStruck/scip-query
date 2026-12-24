@@ -1,17 +1,22 @@
-import type { ChangedLineRange } from '../internal/change-analysis-types.js';
-export type { ChangedLineRange };
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { ScipDatabase } from '../../storage/db.js';
 import type { IndexedDefinition } from '../../domain/types.js';
 import { getDefinitionsForFile } from '../../symbols/definition-catalog.js';
-import { referencingFiles } from '../../symbols/references/symbol-references.js';
+import { referencingFiles } from '../../symbols/symbol-references.js';
 import { isCallableSymbol, isModuleLikeSymbol, nameInFile } from '../../symbols/symbol-parser.js';
-import { createBaseContentReader } from './base-content.js';
-import { rangesByFile } from '../internal/diff-ranges.js';
+import { createBaseContentReader } from '../../analysis/base-content.js';
+import { groupBy } from '../../domain/group-by.js';
 import { resolveGitCommit } from '../../platform/git-worktree.js';
 import { readProjectFileText } from '../../platform/project-files.js';
+
+/** Lines of one file that a diff adds or changes, or the line a removal leaves behind. */
+export interface ChangedLineRange {
+  file: string;
+  startLine: number;
+  endLine: number;
+}
 
 export interface DiffImpactResult {
   changedFiles: string[];
@@ -70,7 +75,7 @@ export interface RenamedFile {
 export function diffImpact(db: ScipDatabase, opts: { base?: string } = {}): DiffImpactResult {
   const plan = diffImpactPlan(db, opts);
   const candidates = plan.changedFiles.flatMap((file) => getDefinitionsForFile(db, file)).filter(isDiffImpactCandidate);
-  const ranges = rangesByFile(plan.changedRanges);
+  const ranges = groupBy(plan.changedRanges, ({ file }) => file);
   const definitions = candidates
     .filter((definition) => definitionTouchesChangedRange(definition, ranges))
     .sort((left, right) => left.relativePath.localeCompare(right.relativePath) || left.startLine - right.startLine);

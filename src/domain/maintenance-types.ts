@@ -1,5 +1,5 @@
 /** What made an index update run. */
-export type RefreshTriggerKind = 'manual-cli' | 'setup' | 'query' | 'unknown';
+type RefreshTriggerKind = 'manual-cli' | 'setup' | 'query' | 'unknown';
 
 export interface RefreshTrigger {
   kind: RefreshTriggerKind;

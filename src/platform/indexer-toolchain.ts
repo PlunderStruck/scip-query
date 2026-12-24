@@ -205,7 +205,7 @@ function identifyProjectLocalIndexer(
 /**
  * Resolve an indexer binary, preferring a project-local executable when present.
  */
-export function resolveIndexerBinaryForProject(
+function resolveIndexerBinaryForProject(
   toolchain: IndexerToolchain,
   projectRoot: string,
   opts: { trustProjectTools?: boolean } = {},

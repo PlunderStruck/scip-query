@@ -1,6 +1,6 @@
+import { batches } from '../../storage/db.js';
 import { groupBy } from '../../domain/group-by.js';
 import { resolveGitCommit } from '../../platform/git-worktree.js';
-import { SQLITE_PARAM_BATCH_SIZE } from '../../storage/scip-mentions.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { projectImports, type FileImport } from '../../storage/file-imports.js';
 import {
@@ -87,26 +87,24 @@ export function review(db: ScipDatabase, { base = 'HEAD', coverage, ...selection
     before.functions.filter(({ file }) => scope.has(file)),
     functionsIn(db, files),
   );
-  const documents = present.filter((file) => scope.covers(file));
   const isChanged = new Set(files);
   const touchesChange = ({ sites }: Finding): boolean =>
     sites.length === 0 || sites.some(({ file }) => isChanged.has(file));
-  const compared = (rule: (list: readonly FileImport[], covered: readonly string[]) => Finding[]): ReviewFinding[] =>
-    comparedFindings(
-      rule(
-        oldImports,
-        before.files.filter((file) => scope.covers(file)),
-      ),
-      rule(imports, documents),
-    ).filter((finding) => finding.change !== 'same' || touchesChange(finding));
+  const compared = (former: readonly Finding[], now: readonly Finding[]): ReviewFinding[] =>
+    comparedFindings(former, now).filter((finding) => finding.change !== 'same' || touchesChange(finding));
   const findings = [
     ...complexityChanges(db, functions),
     ...unfinishedChanges(functions),
     ...duplicationChanges(db, functions, scope),
     ...alreadyThere(db, functions, scope),
-    ...compared(brokenImportFindings).map((finding) => withFormerTarget(finding, oldImports)),
+    ...compared(brokenImportFindings(oldImports), brokenImportFindings(imports)).map((finding) =>
+      withFormerTarget(finding, oldImports),
+    ),
     ...cycleChanges(oldImports, imports),
-    ...compared((list, covered) => architectureFindings(covered, list, architecture)),
+    ...compared(
+      architectureFindings(before.files, before.imports, architecture),
+      architectureFindings(present, everyImport, architecture),
+    ),
     ...riskFindings(coverage ? testedFunctions(db, files, coverage) : []).map((finding) => ({
       ...finding,
       change: 'same' as const,
@@ -276,8 +274,7 @@ function alreadyThere(db: ScipDatabase, functions: readonly FunctionChange[], sc
 function functionsShaped(db: ScipDatabase, like: readonly FunctionRow[]): FunctionRow[] {
   const shapes = [...new Set(like.map(({ shape }) => shape))];
   const rows: FunctionRow[] = [];
-  for (let offset = 0; offset < shapes.length; offset += SQLITE_PARAM_BATCH_SIZE) {
-    const batch = shapes.slice(offset, offset + SQLITE_PARAM_BATCH_SIZE);
+  for (const batch of batches(shapes)) {
     rows.push(...functionsWhere(db, `f.shape_hash IN (${batch.map(() => '?').join(',')})`, ...batch));
   }
   return rows;

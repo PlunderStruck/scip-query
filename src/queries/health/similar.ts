@@ -1,11 +1,11 @@
 import type { SymbolMatch } from '../../domain/types.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { functionsIn, isUnnamed, type FunctionRow } from '../../storage/function-rows.js';
-import { getSourceLines } from '../../source/primitives/source-text.js';
+import { getSourceLines } from '../../source/source-text.js';
 import { getDefinitionsForFile } from '../../symbols/definition-catalog.js';
 import { resolveSymbol } from '../../symbols/symbol-lookup.js';
 import { nameInFile } from '../../symbols/symbol-parser.js';
-import { resolveTarget } from '../internal/file-resolution.js';
+import { resolveTarget } from '../../symbols/target.js';
 import { alikeness, closestCopies, copyGroups, NEAR_COPY, type Copy, type CopyGroup } from './copies.js';
 import { callsOf, functionsWithSameCalls, type SharedCalls } from './shared-calls.js';
 import { SourceScope, type SourceSelection } from '../../analysis/source-roles.js';

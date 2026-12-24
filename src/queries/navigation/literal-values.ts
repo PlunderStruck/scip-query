@@ -1,4 +1,4 @@
-import { getSourceLines } from '../../source/primitives/source-text.js';
+import { getSourceLines } from '../../source/source-text.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { chunkOccurrences, documentChunks } from '../../storage/scip-occurrences.js';
 import { getDefinitionsForSymbols } from '../../symbols/definition-catalog.js';

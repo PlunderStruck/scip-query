@@ -1,7 +1,7 @@
+import { batches } from './db.js';
 import type { ScipDatabase } from './db.js';
 import { createPerDbCache, createPerDbValue } from './per-db-cache.js';
 import { decodeOccurrences, type OccurrenceSpan, type StoredOccurrence } from './occurrence-blobs.js';
-import { SQLITE_PARAM_BATCH_SIZE } from './scip-mentions.js';
 
 /** One compiler-bound token. Columns count UTF-16 units. */
 export interface ScipOccurrence extends OccurrenceSpan {
@@ -23,8 +23,7 @@ const DECODED_CHUNKS = createPerDbCache<number, readonly ScipOccurrence[] | null
 /** Chunks whose occurrences mention any requested symbol outside its definition. */
 export function referenceChunks(db: ScipDatabase, symbolIds: readonly number[]): OccurrenceChunk[] {
   const chunks = new Map<number, OccurrenceChunk>();
-  for (let offset = 0; offset < symbolIds.length; offset += SQLITE_PARAM_BATCH_SIZE) {
-    const ids = symbolIds.slice(offset, offset + SQLITE_PARAM_BATCH_SIZE);
+  for (const ids of batches(symbolIds)) {
     const rows = db.all<OccurrenceChunk>(
       `SELECT DISTINCT c.id AS chunkId, c.document_id AS documentId,
               d.relative_path AS relativePath
@@ -49,8 +48,7 @@ interface ReferencingDocument {
 /** Files that mention any requested symbol outside its definition. */
 export function referencingDocuments(db: ScipDatabase, symbolIds: readonly number[]): ReferencingDocument[] {
   const rows: ReferencingDocument[] = [];
-  for (let offset = 0; offset < symbolIds.length; offset += SQLITE_PARAM_BATCH_SIZE) {
-    const ids = symbolIds.slice(offset, offset + SQLITE_PARAM_BATCH_SIZE);
+  for (const ids of batches(symbolIds)) {
     for (const row of db.all<ReferencingDocument>(
       `SELECT m.symbol_id AS indexedId, d.relative_path AS file, MIN(m.role = ${IMPORT_ROLE}) AS importOnly
          FROM mentions m
@@ -151,8 +149,7 @@ export function symbolOccurrences(
 }
 
 function* chunkBlobs(db: ScipDatabase, ids: readonly number[]): Generator<{ id: number; blob: Uint8Array | null }> {
-  for (let offset = 0; offset < ids.length; offset += SQLITE_PARAM_BATCH_SIZE) {
-    const batch = ids.slice(offset, offset + SQLITE_PARAM_BATCH_SIZE);
+  for (const batch of batches(ids)) {
     yield* db.all<{ id: number; blob: Uint8Array | null }>(
       `SELECT id, occurrences AS blob FROM chunks WHERE id IN (${batch.map(() => '?').join(',')})`,
       ...batch,
@@ -175,8 +172,7 @@ function symbolNames(db: ScipDatabase, chunks: Iterable<StoredOccurrence[] | nul
   for (const chunk of chunks)
     for (const { symbol } of chunk ?? []) if (typeof symbol === 'number' && !names.has(symbol)) missing.add(symbol);
   const ids = [...missing];
-  for (let offset = 0; offset < ids.length; offset += SQLITE_PARAM_BATCH_SIZE) {
-    const batch = ids.slice(offset, offset + SQLITE_PARAM_BATCH_SIZE);
+  for (const batch of batches(ids)) {
     for (const { id, symbol } of db.all<{ id: number; symbol: string }>(
       `SELECT id, symbol FROM global_symbols WHERE id IN (${batch.map(() => '?').join(',')})`,
       ...batch,

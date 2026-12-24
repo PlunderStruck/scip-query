@@ -3,8 +3,8 @@ import {
   fileDependencies,
   type FileDependencyDirection,
   type FileDependencyRelation,
-} from '../../symbols/graph/file-dep-graph.js';
-import { resolveFile } from '../internal/file-resolution.js';
+} from '../../symbols/file-dep-graph.js';
+import { resolveFile } from '../../symbols/target.js';
 
 export interface DepResult {
   relativePath: string;

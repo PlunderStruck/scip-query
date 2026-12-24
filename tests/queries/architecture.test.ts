@@ -31,21 +31,29 @@ const rules = fc.record({
   requireMinimalPolicy: fc.boolean(),
   maxBoundaryFanOut: fc.option(fc.nat(2), { nil: undefined }),
   maxBoundaryFiles: fc.option(fc.nat(4), { nil: undefined }),
+  tests: fc.option(fc.nat(99), { nil: undefined }),
 });
 
+const folderOf = (file: string): string => file.slice(0, file.lastIndexOf('/'));
+
 test('architecture says exactly which declared rules the imports break, and health repeats it', async () => {
-  await checkProgramsWith(fc.tuple(claims, rules), (program, [claimed, { allowed, ...required }]) => {
+  await checkProgramsWith(fc.tuple(claims, rules), (program, [claimed, { allowed, tests, ...required }]) => {
     const files = Object.keys(program.files).sort();
+    const testFolder = tests === undefined ? undefined : folderOf(files[tests % files.length]!);
+    const isTest = (file: string): boolean => testFolder !== undefined && file.startsWith(`${testFolder}/`);
     const owners = new Map(files.map((file) => [file, new Set<Name>()]));
     const paths = new Map<Name, Set<string>>();
     for (const { boundary, file: at, how } of claimed) {
       const file = files[at % files.length]!;
-      const folder = file.slice(0, file.lastIndexOf('/'));
+      const folder = folderOf(file);
       paths.set(boundary, (paths.get(boundary) ?? new Set()).add(how.replace('folder', folder).replace('file', file)));
       for (const other of files) {
-        const inside = other.slice(0, other.lastIndexOf('/'));
         const takes =
-          how === 'file' ? other === file : how === 'folder/*' ? inside === folder : other.startsWith(`${folder}/`);
+          how === 'file'
+            ? other === file
+            : how === 'folder/*'
+              ? folderOf(other) === folder
+              : other.startsWith(`${folder}/`);
         if (takes) owners.get(other)!.add(boundary);
       }
     }
@@ -54,6 +62,7 @@ test('architecture says exactly which declared rules the imports break, and heal
       boundaries: names.map((name) => ({ name, paths: [...paths.get(name)!] })),
       allowedDependencies: Object.fromEntries(Object.entries(allowed).filter(([name]) => names.includes(name as Name))),
       ...required,
+      ...(testFolder !== undefined && { testPaths: [testFolder] }),
     };
     const db = program.project.open({ architecture: config });
     try {
@@ -65,11 +74,13 @@ test('architecture says exactly which declared rules the imports break, and heal
 
       // Pairs of files on both sides of each dependency.
       const between = new Map<string, Set<string>>();
+      const byTests = new Set<string>();
       for (const { file, target } of program.imports) {
         const [from, to] = [only(file), only(target)];
         if (from === undefined || to === undefined || from === to) continue;
         const key = `${from} ${to}`;
-        between.set(key, (between.get(key) ?? new Set()).add(`${file} ${target}`));
+        if (isTest(file) || isTest(target)) byTests.add(key);
+        else between.set(key, (between.get(key) ?? new Set()).add(`${file} ${target}`));
       }
       const counted = (edges: typeof report.edges): string[] =>
         edges.map(({ from, to, fileEdgeCount }) => `${from} ${to} ${fileEdgeCount}`).sort();
@@ -81,11 +92,13 @@ test('architecture says exactly which declared rules the imports break, and heal
       expect(counted(report.edges)).toEqual(expected.map(([, row]) => row).sort());
       expect(counted(report.forbiddenEdges)).toEqual(expected.flatMap(([key, row]) => (mayNot(key) ? row : [])).sort());
 
-      expect(report.coverage.unmappedFiles).toEqual(files.filter((file) => owners.get(file)!.size === 0));
+      expect(report.coverage.unmappedFiles).toEqual(
+        files.filter((file) => owners.get(file)!.size === 0 && !isTest(file)),
+      );
       expect(report.coverage.ambiguousFiles).toEqual(
         files.flatMap((file) => {
           const boundaries = [...owners.get(file)!].sort();
-          return boundaries.length > 1 ? { file, boundaries } : [];
+          return boundaries.length > 1 && !isTest(file) ? { file, boundaries } : [];
         }),
       );
 
@@ -110,12 +123,14 @@ test('architecture says exactly which declared rules the imports break, and heal
       );
       expect(report.cycles.map(({ boundaries }) => boundaries.join(' ')).sort()).toEqual([...circles].sort());
 
-      const owned = (name: Name): number => files.filter((file) => only(file) === name).length;
+      const owned = (name: Name): number => files.filter((file) => only(file) === name && !isTest(file)).length;
       const unused = Object.entries(config.allowedDependencies!).flatMap(([from, targets]) =>
         owned(from as Name) === 0
           ? []
           : targets
-              .filter((to) => names.includes(to as Name) && !between.has(`${from} ${to}`))
+              .filter(
+                (to) => names.includes(to as Name) && !between.has(`${from} ${to}`) && !byTests.has(`${from} ${to}`),
+              )
               .map((to) => `${from} ${to}`),
       );
       expect(report.staleAllowances.map(({ from, to }) => `${from} ${to}`).sort()).toEqual(unused.sort());
@@ -142,8 +157,16 @@ test('architecture says exactly which declared rules the imports break, and heal
           : 0) +
         (required.requireAcyclic ? circles.size : 0) +
         (required.requireMinimalPolicy ? unused.length : 0);
-      expect(architectureFindingIdentities(report)).toHaveLength(broken);
-      expect(health(db).findings.filter(({ rule }) => rule === 'architecture')).toHaveLength(broken);
+      // Health is about code that ships, so it leaves out what only tests do.
+      const onlyTests = [...byTests].filter((key) => mayNot(key) && !between.has(key));
+      expect(architectureFindingIdentities(report)).toHaveLength(broken + onlyTests.length);
+      const findings = health(db).findings.filter(({ rule }) => rule === 'architecture');
+      expect(findings).toHaveLength(broken);
+      for (const { from, to } of report.forbiddenEdges) {
+        const { sites } = findings.find(({ id }) => id === `architecture:${from}:${to}`)!;
+        const importers = [...between.get(`${from} ${to}`)!].map((pair) => pair.split(' ')[0]);
+        expect(new Set(sites.map(({ file }) => file))).toEqual(new Set(importers));
+      }
     } finally {
       db.close();
     }

@@ -1,7 +1,7 @@
 /** Finds the symbol somebody means by a name, a path and name, a `file:line`, or the index's own name for it. */
 import type { ScipDatabase } from '../storage/db.js';
 import type { ScipDescriptor, SymbolMatch, SymbolResolution } from '../domain/types.js';
-import { classifyFile } from '../source/primitives/file-kind.js';
+import { classifyFile } from '../source/file-kind.js';
 import { createPerDbCache } from '../storage/per-db-cache.js';
 import { fileAt } from '../storage/scip-documents.js';
 import { fileOccurrences } from '../storage/scip-occurrences.js';

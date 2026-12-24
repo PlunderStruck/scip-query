@@ -1,8 +1,8 @@
 import type { ScipDatabase } from '../../storage/db.js';
 import { projectImports, type FileImport } from '../../storage/file-imports.js';
-import { classifyFile } from '../../source/primitives/file-kind.js';
+import { classifyFile } from '../../source/file-kind.js';
 import { stronglyConnectedComponents } from '../../analysis/strongly-connected-components.js';
-import { fileGraph } from '../../symbols/graph/file-dep-graph.js';
+import { fileGraph } from '../../symbols/file-dep-graph.js';
 import { sourceRole } from '../../analysis/source-roles.js';
 
 export interface DependencyCycle {

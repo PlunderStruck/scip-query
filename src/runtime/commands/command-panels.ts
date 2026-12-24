@@ -1,18 +1,6 @@
 import type { Command } from 'commander';
 import { COMMAND_GROUPS, type CommandDescriptor } from '../command-kit/command-descriptor-types.js';
 
-/** The commands to know first, which `setup-agent` writes into a project's instructions for agents. */
-export const PRIMARY_COMMAND_IDS = [
-  'system',
-  'refs',
-  'context',
-  'diff-impact',
-  'review',
-  'health',
-  'similar',
-  'dead',
-] as const;
-
 /** `scip-query --help`: every command under its heading. */
 export function renderRootCommandHelp(program: Command, descriptors: readonly CommandDescriptor[]): string {
   const options: [string, string][] = [

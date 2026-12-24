@@ -1,3 +1,4 @@
+import { count } from '../../domain/wording.js';
 import {
   codeBatch,
   type CodeBatchEntry,
@@ -6,7 +7,7 @@ import {
   type CodeResolutionCandidate,
   type CodeResult,
 } from '../../queries/navigation/code.js';
-import { resolveFile } from '../../queries/internal/file-resolution.js';
+import { resolveFile } from '../../symbols/target.js';
 import { outline, type OutlineNode } from '../../queries/navigation/outline.js';
 import { refs, type RefResult } from '../../queries/navigation/refs.js';
 import type { ScipDatabase } from '../../storage/db.js';
@@ -27,7 +28,7 @@ import {
   stringOptionValue,
 } from '../command-kit/command-execution.js';
 import { linesFromOne } from '../command-kit/json-output.js';
-import { displayLine, displayPathRange, displayRange, render } from '../render.js';
+import { displayLine, displayPathRange, displayRange, render } from '../command-kit/render.js';
 import {
   failIfUnknown,
   symbolResolutionBefore,
@@ -79,7 +80,8 @@ const handleRefs = reportCommand<{ all: RefResult[]; rows: RefResult[] }>({
     symbolResolutionBefore(db, stringArg(args, 0));
     render.groupedByFile(rows, referenceText);
     const omitted = all.length - rows.length;
-    if (omitted > 0) console.log(`\n${omitted} more reference(s) not shown; run again without --limit to see them.`);
+    if (omitted > 0)
+      console.log(`\n${count(omitted, 'more reference')} not shown; run again without --limit to see them.`);
   },
   after: ({ all }, { db, args }) => {
     if (all.length === 0) failIfUnknown(db, stringArg(args, 0));

@@ -1,5 +1,5 @@
 import * as queries from '../../queries/index.js';
-import { resolveFile } from '../../queries/internal/file-resolution.js';
+import { resolveFile } from '../../symbols/target.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
 import { stringArg } from '../command-kit/command-execution.js';

@@ -2,8 +2,8 @@ import { isAbsolute, relative } from 'node:path';
 import { groupBy } from '../../domain/group-by.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { indexedDocumentPaths } from '../../storage/scip-documents.js';
-import { fileGraph } from '../../symbols/graph/file-dep-graph.js';
-import { architectureBoundaryForFile } from '../internal/architecture-policy.js';
+import { fileGraph } from '../../symbols/file-dep-graph.js';
+import { architectureBoundaryForFile } from '../../domain/architecture-config.js';
 
 /** A folder, a file, or a boundary the project declares, and what it depends on. */
 export interface SystemPart {

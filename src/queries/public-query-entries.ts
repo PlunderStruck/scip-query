@@ -33,7 +33,7 @@ export const PUBLIC_QUERY_ENTRIES = [
   'system',
 ] as const;
 
-export type PublicQueryEntry = (typeof PUBLIC_QUERY_ENTRIES)[number];
+type PublicQueryEntry = (typeof PUBLIC_QUERY_ENTRIES)[number];
 
 export const PUBLIC_QUERY_SOURCE_PATHS = {
   review: 'src/queries/health/review.ts',

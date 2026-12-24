@@ -1,4 +1,4 @@
-import { classifyFile } from '../../source/primitives/file-kind.js';
+import { classifyFile } from '../../source/file-kind.js';
 import { stronglyConnectedComponents } from '../../analysis/strongly-connected-components.js';
 import type { ArchitectureConfig } from '../../domain/config-types.js';
 import { matchesPathGlob } from '../../domain/path-glob.js';
@@ -6,8 +6,8 @@ import type { ScipDatabase } from '../../storage/db.js';
 import { indexedDocumentPaths } from '../../storage/scip-documents.js';
 import { getDefinitionsForFile } from '../../symbols/definition-catalog.js';
 import { testBoundaryViolations, type TestBoundaryViolation } from './test-boundary-policy.js';
-import { fileGraph } from '../../symbols/graph/file-dep-graph.js';
-import { architectureBoundaryForFile } from '../internal/architecture-policy.js';
+import { fileGraph } from '../../symbols/file-dep-graph.js';
+import { architectureBoundaryForFile } from '../../domain/architecture-config.js';
 import { projectImports, type FileImport } from '../../storage/file-imports.js';
 
 export type ArchitecturePolicyStatus = 'allowed' | 'forbidden' | 'undeclared';
@@ -71,7 +71,7 @@ export interface ArchitectureCoverage {
   ambiguousFiles: ArchitectureAmbiguousFile[];
 }
 
-export interface ArchitecturePolicyCoverage {
+interface ArchitecturePolicyCoverage {
   declaredRows: number;
   totalBoundaries: number;
   missingRows: string[];
@@ -81,13 +81,13 @@ export interface ArchitecturePolicyCoverage {
 }
 
 /** A declared allowance that no observed edge uses. */
-export interface ArchitectureStaleAllowance {
+interface ArchitectureStaleAllowance {
   from: string;
   to: string;
 }
 
 /** A boundary exceeding a configured size or connectivity limit. */
-export interface ArchitectureBoundaryLimit {
+interface ArchitectureBoundaryLimit {
   boundary: string;
   kind: 'fan-out' | 'files';
   observed: number;
@@ -95,7 +95,7 @@ export interface ArchitectureBoundaryLimit {
 }
 
 /** One directed dependency between two sub-units inside a single boundary. */
-export interface ArchitectureSubUnitEdge {
+interface ArchitectureSubUnitEdge {
   from: string;
   to: string;
   fileEdgeCount: number;
@@ -110,7 +110,7 @@ export interface ArchitectureSubUnitEdge {
  * absent. Such a boundary is "too coarse to check": its clean status carries
  * no information about the code it contains.
  */
-export interface ArchitectureCoarseBoundary {
+interface ArchitectureCoarseBoundary {
   boundary: string;
   violatesPolicy: boolean;
   subUnits: string[];
@@ -144,7 +144,7 @@ export interface ArchitectureReport {
   policyCoverage: ArchitecturePolicyCoverage;
 }
 
-export const ARCHITECTURE_BASELINE_PREFIX = 'architecture:';
+const ARCHITECTURE_BASELINE_PREFIX = 'architecture:';
 
 interface MutableBoundaryEdge {
   from: string;
@@ -173,7 +173,8 @@ export function analyzeArchitectureGraph(
   const scopeCoverage = opts.scope ? { scope: opts.scope } : {};
   const allImports = fileGraph;
   const allFiles = allGraphFiles(fileGraph, indexedFiles);
-  const production = productionArchitectureGraph(fileGraph, config);
+  const tests = testFiles(allFiles, config);
+  const production = withoutTests(fileGraph, tests);
   fileGraph = production.graph;
   const testDependencies = production.excludedTestEdges;
   if (!config || config.boundaries.length === 0) {
@@ -208,7 +209,9 @@ export function analyzeArchitectureGraph(
     };
   }
 
-  const { resolved, filesByBoundary, unmappedFiles, ambiguousFiles } = mapArchitectureFiles(allFiles, config);
+  const { resolved, filesByBoundary, unmappedFiles, ambiguousFiles } = mapArchitectureFiles(allFiles, tests, config);
+
+  const mappedFiles = [...filesByBoundary.values()].reduce((sum, files) => sum + files.size, 0);
 
   const edges = aggregateArchitectureEdges(fileGraph, resolved, config);
   const testGraph = new Map(
@@ -284,8 +287,8 @@ export function analyzeArchitectureGraph(
     ),
     coverage: {
       ...scopeCoverage,
-      totalFiles: allFiles.length,
-      mappedFiles: resolved.size,
+      totalFiles: mappedFiles + unmappedFiles.length + ambiguousFiles.length,
+      mappedFiles,
       unmappedFiles,
       ambiguousFiles,
     },
@@ -300,7 +303,7 @@ export function analyzeArchitectureGraph(
   };
 }
 
-function mapArchitectureFiles(allFiles: readonly string[], config: ArchitectureConfig) {
+function mapArchitectureFiles(allFiles: readonly string[], tests: ReadonlySet<string>, config: ArchitectureConfig) {
   const resolved = new Map<string, string>();
   const filesByBoundary = new Map(config.boundaries.map((boundary) => [boundary.name, new Set<string>()] as const));
   const unmappedFiles: string[] = [];
@@ -311,14 +314,14 @@ function mapArchitectureFiles(allFiles: readonly string[], config: ArchitectureC
       .filter((boundary) => boundary.paths.some((pattern) => matchesPathGlob(pattern, file)))
       .map((boundary) => boundary.name)
       .sort();
-    if (matches.length === 0) {
-      unmappedFiles.push(file);
-    } else if (matches.length > 1) {
-      ambiguousFiles.push({ file, boundaries: matches });
-    } else {
+    if (matches.length === 1) {
       const boundary = matches[0]!;
       resolved.set(file, boundary);
-      filesByBoundary.get(boundary)!.add(file);
+      // A test needs no place of its own: it goes with what it tests.
+      if (!tests.has(file)) filesByBoundary.get(boundary)!.add(file);
+    } else if (!tests.has(file)) {
+      if (matches.length === 0) unmappedFiles.push(file);
+      else ambiguousFiles.push({ file, boundaries: matches });
     }
   }
 
@@ -374,11 +377,15 @@ function qualifyBrokenImports(
   broken: readonly FileImport[],
   config?: ArchitectureConfig,
 ): void {
-  if (broken.length === 0) return;
+  const owned = broken.flatMap((one) => {
+    const owner = architectureBoundaryForFile(config, one.file);
+    return owner === null ? [] : { ...one, owner };
+  });
+  if (owned.length === 0) return;
   // An import that leads nowhere may be the one an allowance is for.
-  const owners = new Set(broken.map(({ file }) => architectureBoundaryForFile(config, file)));
+  const owners = new Set(owned.map(({ owner }) => owner));
   report.staleAllowances = report.staleAllowances.filter((allowance) => !owners.has(allowance.from));
-  report.coverage.brokenImports = broken.map(({ file, line, specifier }) => ({ file, line: line + 1, specifier }));
+  report.coverage.brokenImports = owned.map(({ file, line, specifier }) => ({ file, line: line + 1, specifier }));
 }
 
 /**
@@ -483,19 +490,6 @@ function coarseBoundaryIdentities(findings: ArchitectureReport['coarseBoundaries
   return identities;
 }
 
-/** True when configuration contains at least one closed rule worth enforcing. */
-export function hasEnforceableArchitecturePolicy(config?: ArchitectureConfig): boolean {
-  return (
-    !!config &&
-    (Object.keys(config.allowedDependencies ?? {}).length > 0 ||
-      hasRequiredArchitectureChecks(config) ||
-      config.maxBoundaryFanOut !== undefined ||
-      config.maxBoundaryFiles !== undefined ||
-      config.boundaries.some((boundary) => boundary.maxFiles !== undefined) ||
-      (config.testPaths?.length ?? 0) > 0)
-  );
-}
-
 function allGraphFiles(graph: ReadonlyMap<string, ReadonlySet<string>>, indexedFiles: readonly string[]): string[] {
   const files = new Set(indexedFiles);
   for (const [fromFile, dependencies] of graph) {
@@ -566,7 +560,7 @@ function architectureCycle(
  * boundary's root files and one of its sub-directories depending on each other
  * is the most common real cycle, not module bookkeeping.
  */
-export function detectCoarseBoundaries(
+function detectCoarseBoundaries(
   fileGraph: ReadonlyMap<string, ReadonlySet<string>>,
   filesByBoundary: ReadonlyMap<string, ReadonlySet<string>>,
   isModuleHierarchyFile: (file: string) => boolean = pathModuleHierarchyFile,
@@ -723,18 +717,21 @@ function compareBoundaryEdges(a: ArchitectureBoundaryEdge, b: ArchitectureBounda
   return a.from.localeCompare(b.from) || a.to.localeCompare(b.to);
 }
 
-function productionArchitectureGraph(
-  graph: ReadonlyMap<string, ReadonlySet<string>>,
-  config?: ArchitectureConfig,
-): { graph: Map<string, Set<string>>; excludedTestEdges: number } {
-  const tests = new Set(
-    allGraphFiles(graph, []).filter(
+/** Files the rules are not about: tests, and what only tests and benchmarks use. */
+export const testFiles = (files: readonly string[], config?: ArchitectureConfig): ReadonlySet<string> =>
+  new Set(
+    files.filter(
       (file) =>
         classifyFile(file) === 'test' ||
         /(^|\/)(fixtures|benchmarks)(\/|$)/.test(file) ||
         (config?.testPaths ?? []).some((pattern) => matchesPathGlob(pattern, file)),
     ),
   );
+
+function withoutTests(
+  graph: ReadonlyMap<string, ReadonlySet<string>>,
+  tests: ReadonlySet<string>,
+): { graph: Map<string, Set<string>>; excludedTestEdges: number } {
   const production = new Map<string, Set<string>>();
   let excludedTestEdges = 0;
   for (const [file, targets] of graph) {
@@ -773,16 +770,6 @@ function aggregateArchitectureEdges(
   }
 
   return [...mutableEdges.values()].map((edge) => materializeBoundaryEdge(edge, config)).sort(compareBoundaryEdges);
-}
-
-function hasRequiredArchitectureChecks(config: ArchitectureConfig): boolean {
-  return (
-    config.requireCompletePolicy === true ||
-    config.requireCompleteCoverage === true ||
-    config.requireAcyclic === true ||
-    config.requireResolvedBoundaries === true ||
-    config.requireMinimalPolicy === true
-  );
 }
 
 function appendBoundaryLimit(

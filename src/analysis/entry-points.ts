@@ -26,6 +26,8 @@ const LAUNCHES =
   /(?:^|\/)(?:(?:Docker|Container)file[^/]*|Makefile|Procfile|Justfile|Taskfile\.ya?ml|crontab|(?:wrangler|vercel|netlify|serverless|deno|app|project|firebase|turbo|nx|docker-compose[\w.-]*|compose)\.(?:jsonc?|ya?ml)|[^/]+\.(?:sh|bash|zsh|ps1|cmd|bat|toml|tf|hcl|html|vue|svelte|astro|mdx|service|plist|ipynb|py|rb|go|rs))$/i;
 /** Data and settings count as launching only at the root of a package, and not when a tool wrote them down for itself. */
 const PACKAGE_SETTINGS = /(?:^|\/)[^/]+\.(?:json[c5]?|ya?ml)$/;
+/** Settings that say what holds for a file, not that something runs it. */
+const POLICIES = /(?:^|\/)(?:\.scipquery|\.eslintrc|\.dependency-cruiser|[jt]sconfig[\w.-]*)\.json$/;
 const RECORDS =
   /(?:^|[/._-])(?:lock|baseline|snapshot|report|cache|history|results?|coverage|manifest-?lock)s?(?:$|[._-])/i;
 const COMPONENT = /\.(?:vue|svelte|astro|mdx)$/;
@@ -141,7 +143,7 @@ export function entryPoints(db: ScipDatabase, files: readonly string[]): Map<str
   const launches = (file: string): boolean =>
     LAUNCHES.test(file) ||
     TOOL_FOLDER.test(file) ||
-    (PACKAGE_SETTINGS.test(file) && packageFolders.has(folderOf(file)) && !RECORDS.test(file));
+    (PACKAGE_SETTINGS.test(file) && packageFolders.has(folderOf(file)) && !RECORDS.test(file) && !POLICIES.test(file));
   const code = new Set(files);
   for (const file of all) {
     if (code.has(file) || !launches(file)) continue;

@@ -1,9 +1,26 @@
 import { execFileSync } from 'node:child_process';
 import { platform as hostPlatform } from 'node:os';
-import type { ProcessIdentity } from '../domain/process-identity.js';
 import { readTextStreamPathWithinLimit } from './bounded-file.js';
 
-export { parseProcessIdentity, sameProcessIdentity, type ProcessIdentity } from '../domain/process-identity.js';
+/**
+ * One operating-system process instance. A PID alone names a reusable slot;
+ * the start token distinguishes successive processes that occupy that slot.
+ */
+export interface ProcessIdentity {
+  version: 1;
+  pid: number;
+  platform: NodeJS.Platform;
+  startToken: string;
+}
+
+export function sameProcessIdentity(expected: ProcessIdentity, actual: ProcessIdentity): boolean {
+  return (
+    expected.version === actual.version &&
+    expected.pid === actual.pid &&
+    expected.platform === actual.platform &&
+    expected.startToken === actual.startToken
+  );
+}
 
 interface ProcessIdentityRuntime {
   platform: NodeJS.Platform;

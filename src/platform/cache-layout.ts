@@ -19,7 +19,7 @@ import {
   UnsafeProjectPathError,
 } from '../domain/path-normalization.js';
 import { readSmallArtifactText } from './bounded-file.js';
-import { cliVersion } from './cli-version.js';
+import { cliVersion } from './package.js';
 
 /** Names the project a cache folder belongs to, so no other folder is ever treated as disposable. */
 const OWNER_FILE = '.scip-query-cache-owner.json';

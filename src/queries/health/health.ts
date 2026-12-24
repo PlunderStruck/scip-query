@@ -49,10 +49,8 @@ export function health(db: ScipDatabase, { coverage, ...selection }: HealthOptio
   const scope = new SourceScope(selection, db.config.architecture);
   const documents = engineDocuments(db);
   const files = documents.filter(({ path }) => scope.has(path));
-  const covered = documents.filter(({ path }) => scope.covers(path)).map(({ path }) => path);
-  const imports = projectImports(db).filter(
-    ({ file, target }) => scope.covers(file) && (!target || scope.covers(target)),
-  );
+  const everyImport = projectImports(db);
+  const imports = everyImport.filter(({ file, target }) => scope.covers(file) && (!target || scope.covers(target)));
   const complex = functionsWhere(
     db,
     'f.cyclomatic > ? OR f.cognitive > ?',
@@ -61,7 +59,11 @@ export function health(db: ScipDatabase, { coverage, ...selection }: HealthOptio
   );
   const findings = [
     ...brokenImportFindings(imports),
-    ...architectureFindings(covered, imports, db.config.architecture),
+    ...architectureFindings(
+      documents.map(({ path }) => path),
+      everyImport,
+      db.config.architecture,
+    ),
     ...loadCycles(imports).map(cycleFinding),
     ...complexityFindings(
       complex.filter(({ file }) => scope.has(file)),

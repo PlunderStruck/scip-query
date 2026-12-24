@@ -2,7 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { packageFolder } from './package.js';
 
 const ENGINE_SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 
@@ -74,16 +74,8 @@ const usesGlibc = (): boolean =>
   process.platform !== 'linux' ||
   existsSync(process.arch === 'arm64' ? '/lib/ld-linux-aarch64.so.1' : '/lib64/ld-linux-x86-64.so.2');
 
-let folder: string | undefined;
-
 function engineFolder(): string {
-  if (folder) return folder;
-  for (let above = dirname(fileURLToPath(import.meta.url)); ; above = dirname(above)) {
-    const candidate = join(above, 'vendor', 'engine');
-    if (existsSync(candidate)) return (folder = candidate);
-    if (above === dirname(above))
-      throw new Error(
-        'The indexing engine is missing. Reinstall scip-query, or run `npm run build:engine` in a checkout.',
-      );
-  }
+  const folder = join(packageFolder, 'vendor', 'engine');
+  if (existsSync(folder)) return folder;
+  throw new Error('The indexing engine is missing. Reinstall scip-query, or run `npm run build:engine` in a checkout.');
 }

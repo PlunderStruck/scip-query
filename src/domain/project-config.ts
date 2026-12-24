@@ -3,7 +3,7 @@ import { isRecordObject } from './record-validation.js';
 
 export const LEGACY_PROJECT_CONFIG_SCHEMA_VERSION = 1;
 export const CURRENT_PROJECT_CONFIG_SCHEMA_VERSION = 2;
-export const PROJECT_CONFIG_SCHEMA_PATH = './node_modules/scip-query/docs/schemas/project-config.schema.json';
+const PROJECT_CONFIG_SCHEMA_PATH = './node_modules/scip-query/docs/schemas/project-config.schema.json';
 
 export interface CurrentProjectConfig extends ProjectConfig {
   $schema: string;

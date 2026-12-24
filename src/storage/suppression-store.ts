@@ -18,7 +18,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { type FindingSuppression, type SuppressionDecision } from '../domain/config-types.js';
 import { isSuppressionDecision } from '../domain/suppression-adjudication.js';
 import { isRecordObject, isValidRecordTimestamp } from '../domain/record-validation.js';
-import { readSmallArtifactText } from '../filesystem/bounded-file.js';
+import { readSmallArtifactText } from '../platform/bounded-file.js';
 import {
   summarizeRecordCompatibility,
   type RecordCompatibilityObservation,
@@ -85,7 +85,7 @@ export function suppressionDirPath(projectRoot: string): string {
  * present (the common agent path), otherwise a short hash of the
  * check+file identity so the same policy target has one conflict domain.
  */
-export function suppressionFileName(suppression: FindingSuppression): string {
+function suppressionFileName(suppression: FindingSuppression): string {
   const identity = suppressionIdentity(suppression);
   // Preserve portable legacy names; reserve ID- for encoded identities.
   if (/^[A-Za-z0-9_-]{1,120}$/.test(identity) && !/^(ID-|CON$|PRN$|AUX$|NUL$|COM[1-9]$|LPT[1-9]$)/i.test(identity)) {

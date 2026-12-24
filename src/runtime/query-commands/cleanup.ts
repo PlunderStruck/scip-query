@@ -1,4 +1,4 @@
-import { count } from '../../queries/health/findings.js';
+import { count } from '../../domain/wording.js';
 import { cleanupPlan, dead } from '../../queries/index.js';
 import type { CleanupPlan, UnusedCode, UnusedDeclaration, UnusedFile } from '../../queries/index.js';
 import type { ScipDatabase } from '../../storage/db.js';
@@ -13,7 +13,7 @@ import {
   reportCommand,
 } from '../command-kit/command-execution.js';
 import { linesFromOne } from '../command-kit/json-output.js';
-import { displayPathRange, displayRange, render } from '../render.js';
+import { displayPathRange, displayRange, render } from '../command-kit/render.js';
 
 /** Rows printed per section before `--full`. */
 const FEW = 20;

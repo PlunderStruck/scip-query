@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { cliVersion } from '../../platform/cli-version.js';
+import { cliVersion } from '../../platform/package.js';
 import { writeSerializedJson } from '../../platform/terminal-output.js';
 
 export const CLI_JSON_KIND = 'scip-query-result' as const;

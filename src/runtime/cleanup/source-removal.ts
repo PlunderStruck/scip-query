@@ -1,7 +1,7 @@
 /** Takes declarations out of TypeScript and JavaScript source, along with the import and export names that go with them. */
 import type TypeScript from 'typescript';
 import type { SourceRange } from '../../queries/cleanup/unused.js';
-import { loadTypeScript, ts } from '../../source/primitives/typescript.js';
+import { loadTypeScript, ts } from '../../source/typescript.js';
 
 interface SourceCuts {
   declarations: readonly SourceRange[];

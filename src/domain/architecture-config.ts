@@ -1,8 +1,9 @@
 import { validateOptionalBoolean } from './config-validation.js';
-import type { ProjectConfig } from './config-types.js';
+import type { ArchitectureConfig, ProjectConfig } from './config-types.js';
+import { matchesPathGlob } from './path-glob.js';
 import { isRecordObject } from './record-validation.js';
 
-export interface ArchitectureConfigDiagnostic {
+interface ArchitectureConfigDiagnostic {
   level: 'error' | 'warning';
   path: string;
   message: string;
@@ -192,4 +193,12 @@ function isSupportedArchitecturePath(pattern: string): boolean {
   if (normalized.split('/').includes('..')) return false;
   const literalPrefix = normalized.replace(/\/\*\*?$/, '');
   return literalPrefix.length > 0 && !/[*?[\]]/.test(literalPrefix);
+}
+
+/** Resolve a file to its single declared owner. Ambiguous and unmapped files remain unknown. */
+export function architectureBoundaryForFile(config: ArchitectureConfig | undefined, file: string): string | null {
+  const matches = (config?.boundaries ?? []).filter((boundary) =>
+    boundary.paths.some((pattern) => matchesPathGlob(pattern, file)),
+  );
+  return matches.length === 1 ? matches[0]!.name : null;
 }

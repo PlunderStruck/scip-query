@@ -2,7 +2,6 @@ import { existsSync, renameSync, rmSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { join } from 'node:path';
 import type { IndexerConfig, SupportedLanguage } from '../domain/types.js';
-import { monotonicNowMs } from '../domain/time.js';
 import { abortSignalReason, throwIfSignalAborted } from '../platform/abort-signal.js';
 import { toPortableCommand } from '../platform/binary.js';
 import { BoundedProcessError, PROCESS_TIMEOUT_MS, runBoundedProcess } from '../platform/bounded-process.js';
@@ -86,7 +85,7 @@ function restoreDefaultOutputBackup(backup: DefaultOutputBackup | null): void {
   }
 }
 
-export function resolveIndexerConcurrency(runCount: number, configured?: number): number {
+function resolveIndexerConcurrency(runCount: number, configured?: number): number {
   if (runCount <= 1) {
     return 1;
   }
@@ -168,7 +167,7 @@ async function runPreparedIndexer(
   onStatus(`Indexing ${run.label} with ${run.resolvedBinary}...`);
   rmSync(run.scipPath, { force: true });
   const defaultOutputBackup = takeDefaultOutputBackup(run.config, projectRoot, run.scipPath);
-  const startedAt = monotonicNowMs();
+  const startedAt = performance.now();
 
   try {
     if (run.trustedProjectTool) {
@@ -200,12 +199,12 @@ async function runPreparedIndexer(
 
   if (!existsSync(run.scipPath))
     return failedAttempt(run, `completed but did not produce ${run.scipPath}`, startedAt, false);
-  return { result: { language: run.language, durationMs: monotonicNowMs() - startedAt }, retryable: false };
+  return { result: { language: run.language, durationMs: performance.now() - startedAt }, retryable: false };
 }
 
 function failedAttempt(run: PreparedIndexerRun, detail: string, startedAt: number, retryable: boolean): IndexerAttempt {
   const failure = `${run.resolvedBinary} indexer ${detail}`;
-  return { result: { language: run.language, durationMs: monotonicNowMs() - startedAt, failure }, retryable };
+  return { result: { language: run.language, durationMs: performance.now() - startedAt, failure }, retryable };
 }
 
 function failureDetail(error: unknown): string {

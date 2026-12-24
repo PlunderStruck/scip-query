@@ -1,6 +1,6 @@
 import type { ScipDatabase } from '../../storage/db.js';
-import { withDb } from '../cli-context.js';
-import { render, type ReportSection } from '../render.js';
+import { withDb } from '../project/cli-context.js';
+import { render, type ReportSection } from './render.js';
 import type { CommandHandler } from './command-descriptor-types.js';
 import { printJson } from './json-output.js';
 

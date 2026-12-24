@@ -1,1 +1,0 @@
-export const SQLITE_PARAM_BATCH_SIZE = 750;

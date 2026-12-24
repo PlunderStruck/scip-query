@@ -1,5 +1,5 @@
+import { batches } from './db.js';
 import type { ScipDatabase } from './db.js';
-import { SQLITE_PARAM_BATCH_SIZE } from './scip-mentions.js';
 
 /**
  * A TypeScript or JavaScript function with a body, and what can be measured of
@@ -62,8 +62,7 @@ export function functionsWhere(db: ScipDatabase, condition: string, ...parameter
 
 export function functionsIn(db: ScipDatabase, files: readonly string[]): FunctionRow[] {
   const rows: FunctionRow[] = [];
-  for (let offset = 0; offset < files.length; offset += SQLITE_PARAM_BATCH_SIZE) {
-    const batch = files.slice(offset, offset + SQLITE_PARAM_BATCH_SIZE);
+  for (const batch of batches(files)) {
     rows.push(...functionsWhere(db, `d.relative_path IN (${batch.map(() => '?').join(',')})`, ...batch));
   }
   return rows;

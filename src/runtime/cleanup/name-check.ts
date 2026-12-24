@@ -6,7 +6,7 @@
  */
 import { dirname, join, relative } from 'node:path';
 import type TypeScript from 'typescript';
-import { loadTypeScript, ts } from '../../source/primitives/typescript.js';
+import { loadTypeScript, ts } from '../../source/typescript.js';
 import type { FileEdits } from './removal-edits.js';
 
 /** A place that still needs a removed name, or a removed file by its module path. */

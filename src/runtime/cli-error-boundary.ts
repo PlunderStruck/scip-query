@@ -1,4 +1,4 @@
-export interface CliErrorBoundaryOptions {
+interface CliErrorBoundaryOptions {
   debug?: boolean;
 }
 

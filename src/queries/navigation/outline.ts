@@ -1,10 +1,10 @@
 import type { ScipDatabase } from '../../storage/db.js';
-import { readRepositoryTextFile } from '../../source/primitives/repository-text.js';
-import { getSourceText, splitSearchableSourceLines } from '../../source/primitives/source-text.js';
+import { readRepositoryTextFile } from '../../source/repository-text.js';
+import { getSourceText, splitSearchableSourceLines } from '../../source/source-text.js';
 import type { IndexedDefinition } from '../../domain/types.js';
 import { declaredSignature } from '../../storage/scip-rows.js';
 import { getDefinitionsForFile } from '../../symbols/definition-catalog.js';
-import { resolveFile } from '../internal/file-resolution.js';
+import { resolveFile } from '../../symbols/target.js';
 import { isAncestorSymbol, nameInFile } from '../../symbols/symbol-parser.js';
 
 export interface OutlineNode {

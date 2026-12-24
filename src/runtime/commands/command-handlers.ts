@@ -1,3 +1,4 @@
+import { count } from '../../domain/wording.js';
 import { existsSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { LANGUAGE_SOURCE_EXTENSIONS } from '../../domain/project-input.js';
@@ -6,8 +7,8 @@ import { findingWithId } from '../../queries/health/find-finding.js';
 import { detectLanguages } from '../../reindex/detect.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { readSuppressionDir } from '../../storage/suppression-store.js';
-import { evaluateSetupAgentResult, setupAgent } from '../agent-setup.js';
-import { formatBytes, resolveCliProjectContext, resolveProjectRoot, withDb } from '../cli-context.js';
+import { evaluateSetupAgentResult, setupAgent } from '../setup/agent-setup.js';
+import { formatBytes, resolveCliProjectContext, resolveProjectRoot, withDb } from '../project/cli-context.js';
 import {
   booleanOptionValue,
   commandOptions,
@@ -17,10 +18,15 @@ import {
   stringOptionValue,
 } from '../command-kit/command-execution.js';
 import { printJson } from '../command-kit/json-output.js';
-import { initProjectConfigDetailed, loadProjectConfig, SUPPORTED_LANGUAGES, validateProjectConfig } from '../config.js';
-import { getIndexFreshness, type IndexFreshness } from '../index-freshness.js';
-import { describeIndexer, getProjectReadiness, type ProjectReadiness } from '../project-readiness.js';
-import { reindexConfiguredProject } from '../project-reindex.js';
+import {
+  initProjectConfigDetailed,
+  loadProjectConfig,
+  SUPPORTED_LANGUAGES,
+  validateProjectConfig,
+} from '../project/config.js';
+import { getIndexFreshness, type IndexFreshness } from '../project/index-freshness.js';
+import { describeIndexer, getProjectReadiness, type ProjectReadiness } from '../setup/project-readiness.js';
+import { reindexConfiguredProject } from '../project/project-reindex.js';
 import {
   chosenSetupOptions,
   describeReindex,
@@ -28,15 +34,15 @@ import {
   runProjectSetup,
   setupChoices,
   type ProjectSetupOptions,
-} from '../project-setup.js';
-import { promptSetupChecklist } from '../setup-wizard.js';
-import { installSkills } from '../setup.js';
+} from '../setup/project-setup.js';
+import { promptSetupChecklist } from '../setup/setup-wizard.js';
+import { installSkills } from '../setup/setup.js';
 import {
   buildAutomatedSuppressionDecision,
   describeSuppressionWrite,
   writeSuppressionFile,
-} from '../suppression-writer.js';
-import { formatUninstallReport, runUninstall } from '../uninstall.js';
+} from '../project/suppression-writer.js';
+import { formatUninstallReport, runUninstall } from '../setup/uninstall.js';
 import { architectureStop, readHookInput } from './architecture-stop-hook.js';
 
 // Commands that change something or describe the installation. Commands that
@@ -91,7 +97,7 @@ export async function handleStatus(rawOpts: unknown): Promise<void> {
   renderFreshness(freshness);
   for (const { language, files, of } of leftOut)
     console.log(
-      `Left out: ${language}: ${files.length} of ${of} file(s), such as ${files[0]}. ` +
+      `Left out: ${language}: ${files.length} of ${count(of, 'file')}, such as ${files[0]}. ` +
         'Its indexer follows the settings of the project itself.',
     );
   if (!stats) return;
@@ -141,7 +147,7 @@ function renderFreshness({ state, reason, remedy, lastRefresh, incomplete = [] }
     const removed = removedFiles ? `, ${removedFiles} removed` : '';
     console.log(
       `Updated:  ${startedAt} by ${trigger.detail ?? trigger.kind} ` +
-        `(${indexedFiles} file(s) indexed${removed}, ${(durationMs / 1000).toFixed(1)}s)`,
+        `(${count(indexedFiles, 'file')} indexed${removed}, ${(durationMs / 1000).toFixed(1)}s)`,
     );
   }
   for (const { language, reason: failure } of incomplete) console.log(`Missing:  ${language}: ${failure}`);

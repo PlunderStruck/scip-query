@@ -1,3 +1,4 @@
+import { count } from '../../domain/wording.js';
 import * as queries from '../../queries/index.js';
 import { nameInFile } from '../../domain/scip-symbol.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
@@ -17,7 +18,7 @@ import {
 } from '../command-kit/command-execution.js';
 import { linesFromOne } from '../command-kit/json-output.js';
 import { sectionedQueryCommand } from '../command-kit/query-command-builders.js';
-import { render, type ReportSection } from '../render.js';
+import { render, type ReportSection } from '../command-kit/render.js';
 import {
   failIfUnknown,
   symbolResolutionBefore,
@@ -43,7 +44,7 @@ function printImpactByDepth(rows: ReturnType<typeof queries.affected>['rows'], f
     const listed = [...files].slice(0, full ? undefined : AFFECTED_FILES_PER_DEPTH);
     for (const [file, names] of listed) console.log(`  ${file}  ${names.join(', ')}`);
     const omitted = files.size - listed.length;
-    if (omitted > 0) console.log(`  … ${omitted} more file(s) at this depth; use --scope, --full or --json.`);
+    if (omitted > 0) console.log(`  … ${count(omitted, 'more file')} at this depth; use --scope, --full or --json.`);
   }
 }
 
@@ -68,7 +69,7 @@ const handleAffected = reportCommand({
     symbolResolutionBefore(db, stringArg(args, 0));
     printImpactByDepth(rows, booleanOptionValue(opts, 'full'));
     console.log(
-      `\n${rows.length} symbol(s) in ${new Set(rows.map(({ file }) => file)).size} file(s) could notice a change. ${coverage.reasons.join(' ')}`,
+      `\n${count(rows.length, 'symbol')} in ${count(new Set(rows.map(({ file }) => file)).size, 'file')} could notice a change. ${coverage.reasons.join(' ')}`,
     );
   },
   after: ({ rows }, { db, args }) => {
@@ -96,12 +97,15 @@ function renderDiffImpact({
   const partly = [...new Set(outsideSymbols.map(({ file }) => file))];
   if (partly.length > 0)
     console.log(
-      `Changed lines that belong to no symbol, such as imports and top-level statements, in ${partly.length} file(s): ` +
+      `Changed lines that belong to no symbol, such as imports and top-level statements, in ${count(partly.length, 'file')}: ` +
         `${partly.slice(0, 5).join(', ')}${partly.length > 5 ? `, … ${partly.length - 5} more` : ''}`,
     );
   if (changedSymbols.length) {
     console.log('\nChanged symbols:');
-    render.list(changedSymbols, ({ file, shortName, fanIn }) => `  ${file}  ${shortName}  (used by ${fanIn} file(s))`);
+    render.list(
+      changedSymbols,
+      ({ file, shortName, fanIn }) => `  ${file}  ${shortName}  (used by ${count(fanIn, 'file')})`,
+    );
   }
   if (affectedConsumers.length) {
     console.log('\nAffected consumer files:');
@@ -176,8 +180,8 @@ function coChangeSections({ file, commits, pairs }: queries.CoChange): ReportSec
   return [
     {
       title: file === null ? 'CHANGED TOGETHER, BUT NOT CONNECTED' : `CHANGED TOGETHER WITH ${file}`,
-      rows: rows.length > 0 ? rows : [`  nothing in ${commits} commit(s)`],
+      rows: rows.length > 0 ? rows : [`  nothing in ${count(commits, 'commit')}`],
     },
-    { rows: [`From the last ${commits} commit(s)${file === null ? '' : ' to this file'}, strongest first.`] },
+    { rows: [`From the last ${count(commits, 'commit')}${file === null ? '' : ' to this file'}, strongest first.`] },
   ];
 }

@@ -1,5 +1,5 @@
+import { count, percent } from '../../domain/wording.js';
 import { repeatedTokens, type Copy, type CopyGroup } from '../../queries/health/copies.js';
-import { count, percent } from '../../queries/health/findings.js';
 import type { SharedCalls } from '../../queries/health/shared-calls.js';
 import {
   compareFunctions,
@@ -8,7 +8,7 @@ import {
   type Comparison,
   type Resemblance,
 } from '../../queries/health/similar.js';
-import { resolveTarget } from '../../queries/internal/file-resolution.js';
+import { resolveTarget } from '../../symbols/target.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import type { FunctionRow } from '../../storage/function-rows.js';
 import { nothingFits, resolveSymbol } from '../../symbols/symbol-lookup.js';
@@ -24,7 +24,7 @@ import {
   stringOptionValue,
 } from '../command-kit/command-execution.js';
 import { linesFromOne } from '../command-kit/json-output.js';
-import { displayPathRange } from '../render.js';
+import { displayPathRange } from '../command-kit/render.js';
 
 type SimilarResult =
   | { mode: 'project'; groups: CopyGroup[] }

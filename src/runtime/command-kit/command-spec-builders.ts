@@ -1,5 +1,4 @@
 import { InvalidArgumentError } from 'commander';
-import { parseCliInteger } from '../query-invocation-policy.js';
 import type { CommandOption, CommandOptionParser } from './command-descriptor-types.js';
 
 const NUMBER_VALUE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u;
@@ -9,8 +8,9 @@ export const collectValues = ((value: string, previous: string[]) => [...previou
 const integerFrom =
   (least: number, expected: string): CommandOptionParser =>
   (value) => {
-    const parsed = parseCliInteger(value);
-    if (parsed === null || parsed < least) throw new InvalidArgumentError(`Expected ${expected}, got "${value}".`);
+    const parsed = /^[+-]?\d+$/u.test(value) ? Number(value) : NaN;
+    if (!(Number.isSafeInteger(parsed) && parsed >= least))
+      throw new InvalidArgumentError(`Expected ${expected}, got "${value}".`);
     return parsed;
   };
 

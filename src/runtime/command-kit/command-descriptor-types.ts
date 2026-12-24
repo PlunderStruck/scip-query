@@ -13,7 +13,7 @@ export interface CommandOption {
 /** The headings of the help, in the order they are printed. */
 export const COMMAND_GROUPS = ['Find your way', 'Before and after a change', 'Clean up', 'Index and setup'] as const;
 
-export type CommandGroup = (typeof COMMAND_GROUPS)[number];
+type CommandGroup = (typeof COMMAND_GROUPS)[number];
 
 export interface CommandDescriptor {
   id: string;
