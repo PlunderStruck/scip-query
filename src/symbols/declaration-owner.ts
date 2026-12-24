@@ -44,14 +44,17 @@ function declarationRanges(db: ScipDatabase, documentId: number, file: string): 
   });
 }
 
-/** The innermost declaration around a position, or null directly in a module. */
-export function owningDeclaration(
+/** Finds the innermost declaration around a position of one document, or null directly in a module. */
+export function ownersIn(
   db: ScipDatabase,
   documentId: number,
   file: string,
-  position: SourcePosition,
-): SymbolMatch | null {
+): (position: SourcePosition) => SymbolMatch | null {
   const ranges = declarationRanges(db, documentId, file);
+  return (position) => innermostAround(ranges, position);
+}
+
+function innermostAround(ranges: readonly DeclarationRange[], position: SourcePosition): SymbolMatch | null {
   let low = 0;
   let high = ranges.length;
   while (low < high) {
@@ -94,11 +97,8 @@ export function declarationAtLines(
     if (named) return named;
   }
   const text = getSourceText(db, file).split('\n')[startLine] ?? '';
-  let owner = owningDeclaration(db, documentId, file, {
-    startLine,
-    startChar: Math.max(0, text.search(/\S/)),
-  });
   const ranges = declarationRanges(db, documentId, file);
+  let owner = innermostAround(ranges, { startLine, startChar: Math.max(0, text.search(/\S/)) });
   while (owner && (owner.endLine < endLine || INSIDE_SIGNATURE.test(owner.symbol))) {
     const { parent } = ranges.find((range) => range.symbolId === owner!.symbolId)!;
     owner = ranges[parent] ?? null;

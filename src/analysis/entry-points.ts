@@ -33,7 +33,8 @@ const RECORDS =
 const COMPONENT = /\.(?:vue|svelte|astro|mdx)$/;
 const MAX_LAUNCH_BYTES = 1_000_000;
 
-const NAMED_FILE = /[\w@./()[\]+-]+\.[cm]?[jt]sx?\b/g;
+const FILE_ENDING = /\.[cm]?[jt]sx?\b/g;
+const IN_PATH = /[\w@./()[\]+-]/;
 /** `"plugins": ["./plugins/with-icon"]` */
 const NAMED_MODULE = /(?<=["'`])\.{1,2}\/[\w@./()[\]+-]+(?=["'`])/g;
 /** `deploy "$HERE/resizer"` for a folder with an index file. */
@@ -150,13 +151,28 @@ export function entryPoints(db: ScipDatabase, files: readonly string[]): Map<str
     const text = readSmall(join(root, file));
     if (text === null) continue;
     const folder = folderOf(file);
-    for (const [name] of text.matchAll(NAMED_FILE)) add('launch', paths.named(name, folder));
+    for (const name of namedFiles(text)) add('launch', paths.named(name, folder));
     for (const [name] of [...text.matchAll(NAMED_MODULE), ...text.matchAll(NAMED_FOLDER)])
       add('launch', paths.at(name, folder));
     if (COMPONENT.test(file))
       for (const [, , name] of text.matchAll(COMPONENT_IMPORT)) add('launch', paths.imported(name!, folder));
   }
   return reasons;
+}
+
+/** Runs of path characters up to the last source file ending in each. Looked for from the ending, because some texts are one long run. */
+function namedFiles(text: string): string[] {
+  const ends = new Map<number, number>();
+  let start = 0;
+  let end = -1;
+  for (const { index, 0: ending } of text.matchAll(FILE_ENDING)) {
+    let from = index;
+    while (from > Math.max(end, 0) && IN_PATH.test(text[from - 1]!)) from -= 1;
+    if (from !== end) start = from;
+    end = index + ending.length;
+    if (start < index) ends.set(start, end);
+  }
+  return [...ends].map(([from, to]) => text.slice(from, to));
 }
 
 interface PackageFile {

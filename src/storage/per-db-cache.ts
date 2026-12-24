@@ -6,17 +6,15 @@ interface PerDbCache<K, V> {
   has(db: ScipDatabase, key: K): boolean;
 }
 
-/** `mostEntries` bounds the memory of large values. Those used longest ago go first. */
+/** `mostEntries` bounds the memory of large values. Those computed longest ago go first. */
 export function createPerDbCache<K, V>(mostEntries = Number.POSITIVE_INFINITY): PerDbCache<K, V> {
   const caches = createPerDbValue<Map<K, V>>();
   const entriesOf = (db: ScipDatabase): Map<K, V> => caches.get(db, () => new Map());
   return {
     get(db, key, compute) {
       const entries = entriesOf(db);
-      const known = entries.has(key);
-      const value = known ? entries.get(key)! : compute();
-      if (known && mostEntries === Number.POSITIVE_INFINITY) return value;
-      entries.delete(key);
+      if (entries.has(key)) return entries.get(key)!;
+      const value = compute();
       entries.set(key, value);
       if (entries.size > mostEntries) entries.delete(entries.keys().next().value!);
       return value;

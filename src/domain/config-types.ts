@@ -95,8 +95,6 @@ export interface ScipQueryConfig {
   projectRoot: string;
   /** Project-specific externally-live roots for dead-code filtering */
   entryRoots?: EntryRootsConfig;
-  /** Paths to .gitignore files to load for filtering */
-  gitignorePaths?: string[];
   /** Machine-readable accepted findings. */
   suppressions?: FindingSuppression[];
   /** Project-declared file groups that intentionally change together. */

@@ -104,7 +104,8 @@ function renderDiffImpact({
     console.log('\nChanged symbols:');
     render.list(
       changedSymbols,
-      ({ file, shortName, fanIn }) => `  ${file}  ${shortName}  (used by ${count(fanIn, 'file')})`,
+      ({ file, shortName, fanIn }) =>
+        `  ${file}  ${shortName}  (${fanIn ? `used by ${count(fanIn, 'other file')}` : 'no other file uses it'})`,
     );
   }
   if (affectedConsumers.length) {

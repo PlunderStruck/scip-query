@@ -12,7 +12,7 @@ import {
   type ScipOccurrence,
 } from '../storage/scip-occurrences.js';
 import type { UseForm } from '../storage/occurrence-blobs.js';
-import { owningDeclaration } from './declaration-owner.js';
+import { ownersIn } from './declaration-owner.js';
 
 /** One use of a symbol. */
 export interface SymbolReference {
@@ -66,15 +66,17 @@ function outsideFiles(
 /** Every use of each symbol, keyed by symbol id. Reads just the index chunks that mention a requested symbol. */
 export function symbolReferences(db: ScipDatabase, symbols: readonly NamedSymbol[]): Map<number, SymbolReference[]> {
   const result = new Map<number, SymbolReference[]>();
+  const owners = new Map<OccurrenceChunk, ReturnType<typeof ownersIn>>();
   for (const [symbolId, occurrences] of locateOccurrences(db, symbols)) {
     result.set(
       symbolId,
-      occurrences.map(({ chunk, occurrence }) => ({
-        file: chunk.relativePath,
-        line: occurrence.startLine,
-        form: occurrence.form ?? 'reference',
-        owner: owningDeclaration(db, chunk.documentId, chunk.relativePath, occurrence),
-      })),
+      occurrences.map(({ chunk, occurrence }) => {
+        const { documentId, relativePath: file } = chunk;
+        const ownerOf = owners.get(chunk) ?? ownersIn(db, documentId, file);
+        owners.set(chunk, ownerOf);
+        const { startLine: line, form = 'reference' } = occurrence;
+        return { file, line, form, owner: ownerOf(occurrence) };
+      }),
     );
   }
   return result;
@@ -161,13 +163,14 @@ export function documentUses(db: ScipDatabase, documentId: number): readonly Doc
     );
     const uses: DocumentUse[] = [];
     for (const chunk of chunks) {
+      const ownerOf = ownersIn(db, documentId, chunk.relativePath);
       for (const occurrence of decoded.get(chunk.chunkId) ?? []) {
         if (occurrence.definition || occurrence.symbol.startsWith('local ')) continue;
         uses.push({
           symbol: occurrence.symbol,
           line: occurrence.startLine,
           form: occurrence.form ?? 'reference',
-          owner: owningDeclaration(db, chunk.documentId, chunk.relativePath, occurrence),
+          owner: ownerOf(occurrence),
         });
       }
     }

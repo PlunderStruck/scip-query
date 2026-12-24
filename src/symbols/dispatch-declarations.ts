@@ -1,8 +1,8 @@
 import type { ScipDatabase } from '../storage/db.js';
 import type { SymbolMatch } from '../domain/types.js';
 import { createPerDbCache } from '../storage/per-db-cache.js';
-import { getSourceText } from '../source/source-text.js';
-import { documentUses } from './symbol-references.js';
+import { getSourceLines } from '../source/source-text.js';
+import { chunkOccurrences, documentChunks } from '../storage/scip-occurrences.js';
 import { leafName } from './symbol-parser.js';
 import { findExactSymbolMatch } from './symbol-lookup.js';
 
@@ -34,15 +34,15 @@ export function dispatchDeclarations(db: ScipDatabase, member: SymbolMatch): rea
   });
 }
 
-const DECLARATIONS = createPerDbCache<string, readonly SymbolMatch[]>(256);
-const PARENT_TYPES = createPerDbCache<string, readonly string[]>(256);
+const DECLARATIONS = createPerDbCache<string, readonly SymbolMatch[]>();
+const PARENT_TYPES = createPerDbCache<string, readonly string[]>();
 
 /** Types named in the `extends` and `implements` clauses of a class or interface. */
 function parentTypes(db: ScipDatabase, symbol: string): readonly string[] {
   return PARENT_TYPES.get(db, symbol, () => {
     const type = findExactSymbolMatch(db, symbol);
     if (!type) return [];
-    const lines = getSourceText(db, type.relativePath).split('\n');
+    const lines = getSourceLines(db, type.relativePath);
     const header: string[] = [];
     for (let line = type.startLine; line <= type.endLine; line++) {
       const text = lines[line] ?? '';
@@ -53,18 +53,17 @@ function parentTypes(db: ScipDatabase, symbol: string): readonly string[] {
     if (!clause) return [];
     const names = new Set(clause.match(/[\w$]+/g));
     const lastLine = type.startLine + header.length - 1;
-    return [
-      ...new Set(
-        documentUses(db, type.documentId)
-          .filter(
-            (use) =>
-              use.line >= type.startLine &&
-              use.line <= lastLine &&
-              use.symbol.endsWith('#') &&
-              names.has(leafName(use.symbol)),
-          )
-          .map((use) => use.symbol),
+    const chunks = documentChunks(db, type.documentId, type.startLine, lastLine).map(({ chunkId }) => chunkId);
+    const named = [...chunkOccurrences(db, chunks).values()].flatMap((occurrences) =>
+      (occurrences ?? []).filter(
+        ({ definition, startLine, symbol }) =>
+          !definition &&
+          startLine >= type.startLine &&
+          startLine <= lastLine &&
+          symbol.endsWith('#') &&
+          names.has(leafName(symbol)),
       ),
-    ];
+    );
+    return [...new Set(named.map(({ symbol: parent }) => parent))];
   });
 }
