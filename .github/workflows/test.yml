@@ -1,0 +1,124 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engines:
+    name: Build the engine for every platform
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: vendor/toolchain
+          key: engine-toolchain-${{ hashFiles('scripts/build-engine.mjs') }}
+      - run: node scripts/build-engine.mjs --all
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engines
+          path: vendor/engine
+          if-no-files-found: error
+          retention-days: 7
+
+  check:
+    name: Types, lint and the public API
+    needs: engines
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engines
+          path: vendor/engine
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run api:check
+
+  properties:
+    name: Properties on ${{ matrix.os }}, Node ${{ matrix.node }}
+    needs: engines
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+        node: [24]
+        include:
+          - { os: ubuntu-latest, node: 22 }
+          - { os: ubuntu-latest, node: 26 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      # Checked out as committed everywhere: the tests compare text exactly.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engines
+          path: vendor/engine
+      # An artifact does not keep who may run a file.
+      - if: runner.os != 'Windows'
+        run: chmod +x vendor/engine/scip-engine-*
+      - run: npm ci
+      - run: npx vitest run --maxWorkers=3
+
+  thorough:
+    name: Two thousand cases of every property
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: engines
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: [tests/index, tests/queries, tests/cli]
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      PROPERTY_RUNS: 2000
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engines
+          path: vendor/engine
+      - run: chmod +x vendor/engine/scip-engine-*
+      - run: npm ci
+      - run: npx vitest run ${{ matrix.tests }} --maxWorkers=4 --testTimeout=20000000
