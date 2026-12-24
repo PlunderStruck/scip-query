@@ -34,16 +34,18 @@ describe('Codex exploration sandbox', () => {
       expect(readFileSync(join(repository, 'feature.ts'), 'utf8')).not.toContain('live edit');
       expect(existsSync(join(repository, 'node_modules'))).toBe(true);
       expect(existsSync(cacheDir)).toBe(true);
-      expect(git(sourceRoot, ['worktree', 'list', '--porcelain'])).toContain(repository);
+      expect(worktrees(sourceRoot)).toBe(2);
     } finally {
       sandbox.remove();
     }
 
     expect(existsSync(repository)).toBe(false);
     expect(existsSync(cacheDir)).toBe(false);
-    expect(git(sourceRoot, ['worktree', 'list', '--porcelain'])).not.toContain(repository);
+    expect(worktrees(sourceRoot)).toBe(1);
   });
 });
+
+const worktrees = (cwd: string): number => git(cwd, ['worktree', 'list']).trim().split('\n').length;
 
 function git(cwd: string, args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8' });
