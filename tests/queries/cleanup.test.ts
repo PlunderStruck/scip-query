@@ -4,10 +4,13 @@ import type { ScipQueryConfig } from '../../src/domain/types.js';
 import { cleanupPlan } from '../../src/queries/cleanup/cleanup-plan.js';
 import { dead } from '../../src/queries/cleanup/dead.js';
 import { removalEdits } from '../../src/runtime/cleanup/removal-edits.js';
+import { verifyCleanup } from '../../src/runtime/cleanup/verify.js';
 import { resolveSymbol } from '../../src/symbols/symbol-lookup.js';
-import { checkProgramsWith, type IndexedProgram } from '../support/check-programs.js';
+import { checkProgramsWith, type IndexedProgram, unitsIn } from '../support/check-programs.js';
 import { complaints } from '../support/compiler.js';
-import type { Unit } from '../support/program.js';
+import { MAIN, programs, type Unit } from '../support/program.js';
+import { withProject } from '../support/project.js';
+import { RUNS } from '../support/runs.js';
 
 function reach<T>(from: Iterable<T>, next: (one: T) => Iterable<T>): Set<T> {
   const found = new Set(from);
@@ -104,6 +107,53 @@ test('cleanup-plan removes exactly what never runs, and the rest still compiles'
     const noUnusedLocals = root.unit?.exported !== false;
     expect(complaints(after, { noUnusedLocals, checkJs: true })).toEqual([]);
   });
+});
+
+test('verifying a plan accepts a right one, whatever else has the names that go, and refuses one that takes too much', async () => {
+  await fc.assert(
+    fc.asyncProperty(programs, fc.nat(999), async (program, which) => {
+      const main = program.files[MAIN]!;
+      const strange = [...new Set(program.units.map(({ name }) => name))].filter(
+        (name) => !new RegExp(`\\b${name}\\b`).test(main),
+      );
+      // Like `describe` in a test, these come from somewhere else.
+      const files = { ...program.files, [MAIN]: `${main}\n${strange.map((name) => `void ${name};`).join('\n')}\n` };
+      await withProject(files, (db, project) => {
+        const plan = cleanupPlan(db);
+        expect(verifyCleanup(db, plan).verification).toMatchObject({ ok: true, dangling: [] });
+
+        const unitOf = unitsIn(db, program);
+        const live = running({ ...program, files, db, unitOf, project }, { config: {}, loads: [], opens: [] });
+        // A method that is gone would take the types of the whole project to find.
+        const needed = program.units.filter(
+          (unit) =>
+            (unit.kind === 'function' || unit.kind === 'arrow') &&
+            program.calls.some(
+              ({ from, to, file }) =>
+                to === unit &&
+                from !== unit &&
+                (from === null || live.has(from)) &&
+                (file === unit.file ||
+                  program.imports.some((one) => one.file === file && one.unit === unit && !one.required)),
+            ),
+        );
+        if (needed.length === 0) return;
+        const unit = needed[which % needed.length]!;
+        const { symbol, symbolId, relativePath: file, startLine, endLine } = resolveSymbol(db, unit.selector).match!;
+        const loc = endLine - startLine + 1;
+        const { name, exported } = unit;
+        const more = { file, startLine, endLine, loc, symbol, symbolId, name, exported, usedBy: [] };
+        const { ok, dangling } = verifyCleanup(db, {
+          ...plan,
+          declarations: [...plan.declarations, more],
+        }).verification;
+        expect(ok).toBe(false);
+        expect(dangling.length).toBeGreaterThan(0);
+      });
+    }),
+    // The compiler reads its library twice for each.
+    { numRuns: Math.ceil(RUNS / 3) },
+  );
 });
 
 test('dead reports nothing that runs, and everything nobody calls', async () => {

@@ -9,7 +9,7 @@ import { importsInto } from '../../storage/file-imports.js';
 import { fileOccurrences } from '../../storage/scip-occurrences.js';
 import { leafName } from '../../symbols/symbol-parser.js';
 import { withoutLines } from './line-removal.js';
-import { canLose, withoutCuts } from './source-removal.js';
+import { canLose, lostImports, withoutCuts } from './source-removal.js';
 
 /** New text by file, or null for a file to delete. */
 export type FileEdits = Map<string, string | null>;
@@ -52,9 +52,14 @@ export function removalEdits(db: ScipDatabase, plan: CleanupPlan): FileEdits {
   return edits;
 }
 
-/** Names that leave the project with the plan. */
-export const goneNames = (db: ScipDatabase, plan: CleanupPlan): Set<string> =>
-  new Set([...goneSymbols(db, plan)].map((symbol) => leafName(symbol).replace(/^`|`$/g, '')));
+/** Names that leave the project with the plan, and what the edited files called them. */
+export const goneNames = (db: ScipDatabase, plan: CleanupPlan, edits: FileEdits): Set<string> =>
+  new Set([
+    ...[...goneSymbols(db, plan)].map((symbol) => leafName(symbol).replace(/^`|`$/g, '')),
+    ...[...edits].flatMap(([file, text]) =>
+      text !== null && PARSED.test(file) ? lostImports(file, read(db, file), text) : [],
+    ),
+  ]);
 
 /**
  * The files the edits can break: the edited ones, and those that import from

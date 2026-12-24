@@ -25,14 +25,19 @@ export function danglingNames(
   gone: ReadonlySet<string>,
 ): DanglingName[] {
   loadTypeScript();
-  const found: DanglingName[] = [];
-  for (const [config, members] of byConfig(
-    root,
-    files.filter((file) => edits.get(file) !== null),
-  ))
-    found.push(...new NameCheck(root, edits, members, gone, readOptions(config)).run());
-  return found;
+  const kept = files.filter((file) => edits.get(file) !== null);
+  return [...byConfig(root, kept)].flatMap(([config, members]) => {
+    const options = readOptions(config);
+    const found = new NameCheck(root, edits, members, gone, options).run();
+    if (found.length === 0) return [];
+    // `describe` in a test comes from a package the compiler does not load here, whatever else had that name.
+    const suspects = [...new Set(found.map(({ file }) => file))];
+    const before = new Set(new NameCheck(root, new Map(), suspects, gone, options).run().map(nameAndFile));
+    return found.filter((one) => !before.has(nameAndFile(one)));
+  });
 }
+
+const nameAndFile = ({ file, name }: DanglingName): string => `${name}\n${file}`;
 
 /** Files grouped by the closest tsconfig.json, or jsconfig.json, above them. */
 function byConfig(root: string, files: readonly string[]): Map<string | null, string[]> {

@@ -32,7 +32,7 @@ export function verifyCleanup(
 ): { verification: CleanupVerification; edits: FileEdits } {
   const { projectRoot } = db.config;
   const edits = removalEdits(db, plan);
-  const gone = goneNames(db, plan);
+  const gone = goneNames(db, plan, edits);
   const atRisk = filesAtRisk(db, edits, gone).filter((file) => COMPILED.test(file));
   const dangling = atRisk.length === 0 ? [] : danglingNames(projectRoot, edits, atRisk, gone);
   const others = [...edits.keys()].filter((file) => !COMPILED.test(file));

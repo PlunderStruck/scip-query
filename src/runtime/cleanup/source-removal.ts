@@ -38,6 +38,13 @@ export function withoutCuts(file: string, text: string, cuts: SourceCuts): { res
   return { rest: result, isEmpty: parse(file, result).statements.every(isShell) };
 }
 
+/** What the imports of a file called things, for those that an edit took out. */
+export function lostImports(file: string, before: string, after: string): string[] {
+  loadTypeScript();
+  const kept = new Set(importedNames(parse(file, after)).map(({ name }) => name));
+  return importedNames(parse(file, before)).flatMap(({ name }) => (kept.has(name) ? [] : [name]));
+}
+
 const parse = (file: string, text: string): TypeScript.SourceFile =>
   ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
 
