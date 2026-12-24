@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { dirname, extname, join, relative } from 'node:path';
 import { binaryAvailable } from '../../platform/binary.js';
 import { projectFiles } from '../../platform/project-listing.js';
-import type { FileEdits } from './removal-edits.js';
+import type { FileEdits } from './kept-loads.js';
 
 const CHECK_TIMEOUT_MS = 300_000;
 const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;

@@ -75,7 +75,16 @@ export class IndexEditor {
     if (document.imports.length) this.imports.push({ document: documentId, imports: document.imports });
     const { bodies } = document;
     for (let at = 0; at < bodies.length; at += 5)
-      body.run(documentId, ids[bodies[at]!], bodies[at + 1], bodies[at + 2], bodies[at + 3], bodies[at + 4], null);
+      body.run(
+        documentId,
+        ids[bodies[at]!],
+        bodies[at + 1],
+        bodies[at + 2],
+        bodies[at + 3],
+        bodies[at + 4],
+        null,
+        null,
+      );
     document.chunks.forEach(({ startLine, endLine, occurrences, mentions }, index) => {
       const chunkId = this.nextChunk++;
       chunk.run(
@@ -274,8 +283,8 @@ const prepareStatements = (db: Database.Database) => ({
   ),
   mention: db.prepare('INSERT INTO mentions (chunk_id, symbol_id, role) VALUES (?, ?, ?)'),
   body: db.prepare(
-    `INSERT INTO defn_enclosing_ranges (document_id, symbol_id, start_line, start_char, end_line, end_char, exported)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO defn_enclosing_ranges (document_id, symbol_id, start_line, start_char, end_line, end_char, exported, runs)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ),
   functionRow: db.prepare(
     `INSERT INTO functions (document_id, symbol_id, ${FUNCTION_COLUMNS}) VALUES (?, ?, ${places(FUNCTION_COLUMNS)})`,
@@ -305,7 +314,7 @@ const prepareReads = (db: Database.Database) => ({
     .raw(),
   bodies: db
     .prepare(
-      `SELECT symbol_id, start_line, start_char, end_line, end_char, exported FROM defn_enclosing_ranges
+      `SELECT symbol_id, start_line, start_char, end_line, end_char, exported, runs FROM defn_enclosing_ranges
        WHERE document_id = ? ORDER BY id`,
     )
     .raw(),

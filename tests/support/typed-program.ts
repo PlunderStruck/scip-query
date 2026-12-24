@@ -195,7 +195,9 @@ class Writer {
     for (let at = 0; at < 2; at++) {
       const functions: string[] = [];
       if (this.#choose(3) === 2) functions.push(this.#globals(everywhere));
-      for (let left = 1 + this.#choose(3); left > 0; left--) functions.push(this.#function(everywhere));
+      const inReach = [...everywhere];
+      if (this.#choose(3) === 2) functions.push(this.#companion(inReach));
+      for (let left = 1 + this.#choose(3); left > 0; left--) functions.push(this.#function(inReach));
       const body = functions.join('\n');
       result[`src/use${at}.ts`] = this.#importing(body, `src/use${at}.ts`);
     }
@@ -325,6 +327,25 @@ class Writer {
       `  interface Window {\n    ${member}: ${this.#written(second)};\n  }`,
       '}\n',
     ].join('\n');
+  }
+
+  /** A value with the name of a type that the file imports. */
+  #companion(inReach: Value[]): string {
+    const named = [...this.#shapes.filter(({ kind }) => kind !== 'class'), ...this.#variants];
+    if (named.length === 0) return '';
+    const { name } = this.#one(named);
+    const start = this.#one(['', 'export ']);
+    const fields = new Map(FIELDS.slice(0, 1 + this.#choose(3)).map((field) => [field, this.#type(1, null)]));
+    const written = [...fields].map(([field, type]) => [field, this.#written(type)] as const);
+    if (this.#choose(3) === 2) {
+      const type = this.#type(1, null);
+      inReach.push({ text: name, type: { is: 'maker', of: type } });
+      return `${start}function ${name}(): ${this.#written(type)} {\n  return given();\n}\n`;
+    }
+    inReach.push({ text: name, type: { is: 'literal', fields } });
+    if (this.#choose(2) === 1)
+      return `${start}namespace ${name} {\n${written.map(([field, type]) => `  export const ${field} = given<${type}>();\n`).join('')}}\n`;
+    return `${start}const ${name} = {\n${written.map(([field, type]) => `  ${field}: given<${type}>(),\n`).join('')}};\n`;
   }
 
   #function(everywhere: readonly Value[]): string {

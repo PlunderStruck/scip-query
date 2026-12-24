@@ -7,7 +7,7 @@
 import { dirname, join, relative } from 'node:path';
 import type TypeScript from 'typescript';
 import { loadTypeScript, ts } from '../../source/typescript.js';
-import type { FileEdits } from './removal-edits.js';
+import type { FileEdits } from './kept-loads.js';
 
 /** A place that still needs a removed name, or a removed file by its module path. */
 export interface DanglingName {
@@ -100,7 +100,7 @@ class NameCheck {
     for (const file of this.#roots) {
       const source = program.getSourceFile(file);
       if (!source) continue;
-      const loadsModules = /\bimport\s*\*|\bimport\s*\(|\brequire\s*\(/.test(source.text);
+      const loadsModules = /\bimport\s*\*|\bimport\s*\(|\brequire\s*\(|\bexports\b/.test(source.text);
       const visit = (node: TypeScript.Node): void => {
         if (ts.isIdentifier(node) && this.gone.has(node.text) && dangles(checker, node, loadsModules))
           this.#report(source, node, node.text);

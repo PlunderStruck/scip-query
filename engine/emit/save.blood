@@ -44,6 +44,7 @@ const BODIES: str = "CREATE TABLE defn_enclosing_ranges (
   end_line INTEGER NOT NULL,
   end_char INTEGER NOT NULL,
   exported INTEGER,
+  runs INTEGER,
   FOREIGN KEY (document_id) REFERENCES documents(id),
   FOREIGN KEY (symbol_id) REFERENCES global_symbols(id)
 )"
@@ -82,7 +83,7 @@ const IMPORTS_TABLE: str = "CREATE TABLE imports (
 )"
 
 /// `member_id` is 0 for a member of a class inside a function, which has no name of its own, and `base_id` for one of an
-/// installed package.
+/// installed package, or that a base nothing leads to may have.
 const OVERRIDES: str = "CREATE TABLE overrides (
   base_id INTEGER NOT NULL,
   member_id INTEGER NOT NULL,
@@ -394,6 +395,7 @@ fn fill(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, disk
             row.int(z.line.to_u64())
             row.int(z.column.to_u64())
             row.int(b.exported.to_u64())
+            row.int(b.runs.to_u64())
             row.into(mut out)
             bodies.add(mut w, disk, body, out)
             bodies_by_symbol.push(symbol << 32 | body)

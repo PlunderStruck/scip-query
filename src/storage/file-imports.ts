@@ -30,8 +30,10 @@ export interface FileImport {
   specifier: string;
 }
 
-/** `imports.form` of a string that holds the path of a file, which imports nothing. */
+/** `imports.form` of a string that holds the path of a file, or of a path that is put together. It imports nothing. */
 const PATH_STRING = 5;
+/** `imports.leads` of `require(file)` in a file that does not tell what `file` is. */
+const UNKNOWN_PATH = 5;
 /** Position is `imports.form`. */
 const FORMS: readonly (ImportForm | undefined)[] = [
   'import',
@@ -102,6 +104,14 @@ export function namedFilePairs(db: ScipDatabase): Array<{ from: string; to: stri
        JOIN documents d ON d.id = i.document_id
        JOIN documents t ON t.symbol_id = i.target_id
       WHERE i.form = ${PATH_STRING}`,
+  );
+}
+
+/** Where a file loads another by a path that only running it tells. Zero-based. */
+export function unknownLoads(db: ScipDatabase): Array<{ file: string; line: number }> {
+  return db.all(
+    `SELECT DISTINCT d.relative_path AS file, i.line FROM imports i JOIN documents d ON d.id = i.document_id
+      WHERE i.leads = ${UNKNOWN_PATH} ORDER BY d.relative_path, i.line`,
   );
 }
 

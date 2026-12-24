@@ -184,7 +184,7 @@ export async function handleDoctor(rawOpts: unknown): Promise<void> {
 function renderReadiness({ languages, indexers, checkers, gitAvailable }: ProjectReadiness): void {
   console.log(`Languages: ${languages.join(', ') || 'none detected'}`);
   for (const indexer of indexers) console.log(`Indexer:  ${describeIndexer(indexer)}`);
-  if (checkers.length > 0) console.log(`Checkers: ${checkers.join(', ')}, which cleanup-plan --verify runs`);
+  if (checkers.length > 0) console.log(`Checkers: ${checkers.join(', ')}, which dead --patch runs`);
   if (!gitAvailable) console.log('Git:      not a Git checkout, so review, diff-impact and co-change have no history');
 }
 

@@ -66,7 +66,7 @@ This writes a small file into `.scipquery/suppressions`. Commit it. It records t
 - `--evidence config:package.json` names another file that supports the reason, and `--expires-at` sets a date.
 - `health` and `review` say how many findings are accepted.
 
-A comment can do the same in place, for `dead` and `cleanup-plan`:
+A comment can do the same in place, for `dead`:
 
 ```ts
 // scip-query: ignore-dead - loaded by name from the plugin folder

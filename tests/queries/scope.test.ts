@@ -1,6 +1,5 @@
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
-import { cleanupPlan } from '../../src/queries/cleanup/cleanup-plan.js';
 import { dead } from '../../src/queries/cleanup/dead.js';
 import { affected } from '../../src/queries/graph/affected.js';
 import { architecture } from '../../src/queries/graph/architecture.js';
@@ -22,10 +21,9 @@ test('a scope keeps what is at a path or below it, and one that fits nothing is 
         project.commitAll();
         const all = dead(db);
         for (const written of [scope, `./${scope}/`, `${project.root}/${scope}`]) {
-          const { files: unused, declarations, needlessExports } = dead(db, { scope: written });
-          expect(unused).toEqual(all.files.filter(({ file }) => isBelow(file)));
-          expect(declarations).toEqual(all.declarations.filter(({ file }) => isBelow(file)));
-          expect(needlessExports).toEqual(all.needlessExports.filter(({ file }) => isBelow(file)));
+          const found = dead(db, { scope: written });
+          expect(found).toEqual(dead(db, { scope }));
+          expect(found.needlessExports).toEqual(all.needlessExports.filter(({ file }) => isBelow(file)));
         }
         expect(cycles(db, { scope })).toEqual(cycles(db).filter((cycle) => cycle.files.some(isBelow)));
         expect(health(db, { scope }).findings.map(({ id }) => id)).toEqual(
@@ -35,7 +33,7 @@ test('a scope keeps what is at a path or below it, and one that fits nothing is 
         );
         const { name } = units[pick % units.length]!;
         expect(affected(db, name, { scope }).rows).toEqual(affected(db, name).rows.filter(({ file }) => isBelow(file)));
-        for (const ask of [dead, cycles, health, nearCopies, architecture, review, cleanupPlan]) {
+        for (const ask of [dead, cycles, health, nearCopies, architecture, review]) {
           expect(() => ask(db, { scope })).not.toThrow();
           expect(() => ask(db, { scope: `${scope}/nowhere` })).toThrow(/^No indexed file is at /);
         }

@@ -14,7 +14,7 @@ import { type Files, TestProject } from '../support/project.js';
 import { typedPrograms } from '../support/typed-program.js';
 
 /** These print source, in which any word can stand. */
-const PRINT_SOURCE = new Set(['code', 'context', 'similar', 'cleanup-plan', 'outline']);
+const PRINT_SOURCE = new Set(['code', 'context', 'similar', 'outline', 'dead']);
 
 /** What nobody should ever see, whatever they typed. */
 function expectSane(argv: readonly string[], { code, signal, out, err }: Outcome): void {

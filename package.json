@@ -40,10 +40,6 @@
       "import": "./dist/queries/call-graph.js",
       "types": "./dist/queries/call-graph.d.ts"
     },
-    "./queries/cleanup-plan": {
-      "import": "./dist/queries/cleanup-plan.js",
-      "types": "./dist/queries/cleanup-plan.d.ts"
-    },
     "./queries/co-change": {
       "import": "./dist/queries/co-change.js",
       "types": "./dist/queries/co-change.d.ts"

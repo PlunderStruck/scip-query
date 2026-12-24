@@ -65,13 +65,22 @@ If the project declares boundaries, `scip-query architecture` checks them.
 
 ```bash
 scip-query health
-scip-query dead
-scip-query cleanup-plan src/legacy --verify
+scip-query dead src/legacy
+scip-query dead src/legacy --patch | git apply
 ```
 
-`health` lists what is worth a look, such as complex functions, repeated code and broken imports. `dead` lists files and code that nothing uses. `cleanup-plan` goes on from there: what else can go once that is gone. With `--verify`, the TypeScript compiler checks that nothing left behind needs it. With `--patch`, you get a patch for `git apply`.
+`health` lists what is worth a look, such as complex functions, repeated code and broken imports.
 
-Before you delete, search for the name as text. No command sees a use that exists only as a string: a route that a framework finds by its file name, a handler in a config file, a method called through a computed name. When a whole folder is used that way, tell the tool with [`entryRoots`](CONFIGURATION.md#code-that-something-outside-uses).
+`dead` lists the files and the code that nothing uses, together with everything that only they needed. It follows files that are loaded by a path the code puts together or lists, in a worker or in a process of their own. Next to that it says what you have to judge yourself:
+
+- Files that nothing imports, but that a setting, a script or a comment names, with the place.
+- Values that nobody reads although making them does something, such as `const app = register()`. They stay.
+- What only tests use.
+- Where code loads files by a path that only running it tells.
+
+With `--patch` you get a patch for `git apply`, but only if the TypeScript compiler finds nothing missing afterwards. An import stays as `import './setup'` when nothing else loads that file and loading it does something.
+
+No command sees a use that exists nowhere in the project: a route that a framework finds by its file name, a file that another repository loads. The tool knows the usual frameworks. For the rest there is [`entryRoots`](CONFIGURATION.md#code-that-something-outside-uses).
 
 ## Read an answer
 

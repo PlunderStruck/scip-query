@@ -10,6 +10,8 @@ const LARGEST_SHARE = 1 / 4;
 
 /** `imports.form` of a string that holds a path, and `imports.leads` of an import of a package. */
 const PATH_STRING = 5;
+/** `imports.leads` of a path that a file puts together, `./pages/${name}`. */
+const PUT_TOGETHER = 4;
 const TO_PACKAGE = 1;
 
 /** Hash of what other files can learn from each of these; 0 for one that cannot be read. */
@@ -67,14 +69,13 @@ function documentsNaming(index: Database.Database, files: readonly string[]): Se
   const names = new Set(files.flatMap((path) => lastSteps(path)));
   const rows = index
     .prepare(
-      `SELECT d.relative_path, i.specifier FROM imports i JOIN documents d ON d.id = i.document_id
-        WHERE EXISTS (SELECT 1 FROM json_each(?) WHERE instr(i.specifier, value))
-           OR (i.form = ${PATH_STRING} AND i.specifier GLOB '*["''\`]*')`,
+      `SELECT d.relative_path, i.specifier, i.leads = ${PUT_TOGETHER} FROM imports i JOIN documents d ON d.id = i.document_id
+        WHERE i.leads = ${PUT_TOGETHER} OR EXISTS (SELECT 1 FROM json_each(?) WHERE instr(i.specifier, value))`,
     )
     .raw()
-    .iterate(JSON.stringify([...names])) as IterableIterator<[string, string]>;
-  for (const [document, specifier] of rows)
-    if (names.has(stem(specifier)) || /["'`]/.test(specifier)) found.add(document);
+    .iterate(JSON.stringify([...names])) as IterableIterator<[string, string, number]>;
+  for (const [document, specifier, isPutTogether] of rows)
+    if (isPutTogether || names.has(stem(specifier))) found.add(document);
   return found;
 }
 

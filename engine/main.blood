@@ -13,7 +13,9 @@ const USAGE: str = "usage: scip-engine index <root> <file list> <database> [--kn
   --older  folder with earlier versions of files that changed since; an empty one was not there yet
        scip-engine compare <root> <functions> <pairs>
   Prints how many tokens two functions have in common, for each pair, as JSON.
-  Functions are `line column path` lines, from 0; pairs are two line numbers of that list"
+  Functions are `line column path` lines, from 0; pairs are two line numbers of that list
+       scip-engine named <root> <files> <names>
+  Prints where the text of files names other files and members, as five numbers for each place in one JSON list"
 
 /// An engine that knows what files said before leaves out those that still say the same,
 /// unless so many differ that a whole index is cheaper to put in place than to merge.
@@ -60,6 +62,7 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } 
     if args.len() == 3 && args[0] == "faces" { provide { std.tasks.PoolTasks } { faces(args)? }; return }
     if args.len() > 3 && args[0] == "measure" { provide { std.tasks.PoolTasks } { measure(args)? }; return }
     if args.len() == 4 && args[0] == "compare" { provide { std.tasks.PoolTasks } { compare(args)? }; return }
+    if args.len() == 4 && args[0] == "named" { provide { std.tasks.PoolTasks } { named(args)? }; return }
     if args.len() < 4 || args[0] != "index" { std.sys.Stdio.eprintln(USAGE); std.sys.Process.exit(2) }
     let started = std.perf.now_ns()
     let task = Task { root: project.real(args[1]), files: std.sys.Fs.read_text(args[2])?.lines(), database: args[3].clone(), known: Map.new(), speakers: [] }
@@ -162,6 +165,12 @@ fn faces(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fa
     let root = project.real(args[1])
     let out = std.tasks.par_map_dynamic(files, 4) { file => project.face_of(root, file) }
     std.sys.Stdio.write_out(std.json.encode(out))?
+}
+
+fn named(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    let files: Vec<str> = std.sys.Fs.read_text(args[2])?.lines()
+    let names: Vec<str> = std.sys.Fs.read_text(args[3])?.lines()
+    std.sys.Stdio.write_out(std.json.encode(emit.named(project.real(args[1]), files, names)))?
 }
 
 fn measure(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {

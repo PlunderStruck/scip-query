@@ -17,7 +17,7 @@ The files of the project, its git history, and the declaration files of installe
 | Links to its skills in `~/.claude`, `~/.codex`, `~/.agents` | `install-skills`, `setup`, `uninstall` |
 | A file you name                                             | `--json-output`                        |
 
-Nothing else in the project changes. `cleanup-plan` never edits your code: it prints a patch.
+Nothing else in the project changes. `dead --patch` does not edit your code: it prints a patch.
 
 Only you can read the cache: folders have mode `0700`, files `0600`. A folder with files that `scip-query` did not make is never used as a cache and never cleared. A configuration file cannot send the index outside the project.
 
@@ -26,7 +26,7 @@ Only you can read the cache: folders have mode `0700`, files `0600`. A folder wi
 - `git`, to list files and read history.
 - Its own engine, from its own package.
 - Indexers for [other languages](HOW_IT_WORKS.md#other-languages), if the project contains such a language. It takes them from your `PATH`, or from its own package for Python.
-- For `cleanup-plan --verify` and `--patch` in such a project: `cargo check`, `go build`, `ruff` or `python3`, and `clj-kondo`, on a copy.
+- For `dead --patch` in such a project: `cargo check`, `go build`, `ruff` or `python3`, and `clj-kondo`, on a copy.
 
 Some of these run build tools, and a build tool runs what the project says. `rust-analyzer` and `cargo` run build scripts, and `scip-java` runs Gradle or Maven. Treat them like building the project. In a project of only TypeScript and JavaScript, nothing of the project runs, not even its compiler: `scip-query` brings its own.
 

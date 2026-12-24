@@ -1,0 +1,193 @@
+{
+  "acceptedAt": "2026-12-24T19:57:46.351Z",
+  "automaticClassification": "breaking",
+  "baselineDigest": "0fd88af1b9bde3bc48f55121d4ccfdc366d5af22716689f93ee16ce6ebbd3754",
+  "changes": [
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CleanupPlan.",
+      "target": "./queries:CleanupPlan"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export DeadCode.",
+      "target": "./queries:DeadCode"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export MentionedFile.",
+      "target": "./queries:MentionedFile"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export PlannedDeclaration.",
+      "target": "./queries:PlannedDeclaration"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export PlannedFile.",
+      "target": "./queries:PlannedFile"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export Removable.",
+      "target": "./queries:Removable"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export RemovableDeclaration.",
+      "target": "./queries:RemovableDeclaration"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export RemovableFile.",
+      "target": "./queries:RemovableFile"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export UnusedCode.",
+      "target": "./queries:UnusedCode"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export UnusedReport.",
+      "target": "./queries:UnusedReport"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export cleanupPlan.",
+      "target": "./queries:cleanupPlan"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "dead changed from declare function dead(db: ScipDatabase, { scope, minLoc }?: DeadOptions): UnusedReport; to declare function dead(db: ScipDatabase, { scope }?: { scope?: string; }): DeadCode;.",
+      "target": "./queries:dead"
+    },
+    {
+      "classification": "breaking",
+      "kind": "entry-removed",
+      "message": "Removed public declaration path ./queries/cleanup-plan.",
+      "target": "./queries/cleanup-plan"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export DeadCode.",
+      "target": "./queries/dead:DeadCode"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export MentionedFile.",
+      "target": "./queries/dead:MentionedFile"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "dead changed from declare function dead(db: ScipDatabase, { scope, minLoc }?: DeadOptions): UnusedReport; to declare function dead(db: ScipDatabase, { scope }?: { scope?: string; }): DeadCode;.",
+      "target": "./queries/dead:dead"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export CleanupPlan.",
+      "target": "./queries/index:CleanupPlan"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export DeadCode.",
+      "target": "./queries/index:DeadCode"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export MentionedFile.",
+      "target": "./queries/index:MentionedFile"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export PlannedDeclaration.",
+      "target": "./queries/index:PlannedDeclaration"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export PlannedFile.",
+      "target": "./queries/index:PlannedFile"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export Removable.",
+      "target": "./queries/index:Removable"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export RemovableDeclaration.",
+      "target": "./queries/index:RemovableDeclaration"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export RemovableFile.",
+      "target": "./queries/index:RemovableFile"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export UnusedCode.",
+      "target": "./queries/index:UnusedCode"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export UnusedReport.",
+      "target": "./queries/index:UnusedReport"
+    },
+    {
+      "classification": "breaking",
+      "kind": "export-removed",
+      "message": "Removed export cleanupPlan.",
+      "target": "./queries/index:cleanupPlan"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "dead changed from declare function dead(db: ScipDatabase, { scope, minLoc }?: DeadOptions): UnusedReport; to declare function dead(db: ScipDatabase, { scope }?: { scope?: string; }): DeadCode;.",
+      "target": "./queries/index:dead"
+    },
+    {
+      "classification": "uncertain",
+      "kind": "referenced-declaration-module-changed",
+      "message": "Referenced declaration module dead-<hash>.d.ts was added or renamed.",
+      "target": "dead-<hash>.d.ts"
+    },
+    {
+      "classification": "uncertain",
+      "kind": "referenced-declaration-module-changed",
+      "message": "Referenced declaration module unused-<hash>.d.ts was removed or renamed.",
+      "target": "unused-<hash>.d.ts"
+    }
+  ],
+  "classification": "compatible-correction",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "15d8f90248faba3b99cc4aacaae77ddad8a8a68e96cba2c5085c65da0e83ff44",
+  "reason": "dead takes over what cleanup-plan did, and its rows name what makes a declaration stay",
+  "schemaVersion": 1
+}

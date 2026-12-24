@@ -61,21 +61,21 @@ There is nothing to configure and nothing to keep running. Every command first b
 
 ## What it answers
 
-| Question                                             | Command                                        |
-| ---------------------------------------------------- | ---------------------------------------------- |
-| What do I need to know before I change this?         | `scip-query context chargeCard`                |
-| Who uses it, and how?                                | `scip-query refs chargeCard`                   |
-| Who notices in the end, through any number of steps? | `scip-query affected chargeCard`               |
-| What parts does this project have?                   | `scip-query system`                            |
-| What is in this file?                                | `scip-query outline src/pay.ts`                |
-| Does a function like this exist already?             | `scip-query similar src/pay.ts`                |
-| What did my change make worse?                       | `scip-query review`                            |
-| Which files does my change reach?                    | `scip-query diff-impact`                       |
-| What does nobody use?                                | `scip-query dead`                              |
-| Remove it, with everything only it needed            | `scip-query cleanup-plan --patch \| git apply` |
-| Does the code keep our dependency rules?             | `scip-query architecture`                      |
+| Question                                             | Command                                |
+| ---------------------------------------------------- | -------------------------------------- |
+| What do I need to know before I change this?         | `scip-query context chargeCard`        |
+| Who uses it, and how?                                | `scip-query refs chargeCard`           |
+| Who notices in the end, through any number of steps? | `scip-query affected chargeCard`       |
+| What parts does this project have?                   | `scip-query system`                    |
+| What is in this file?                                | `scip-query outline src/pay.ts`        |
+| Does a function like this exist already?             | `scip-query similar src/pay.ts`        |
+| What did my change make worse?                       | `scip-query review`                    |
+| Which files does my change reach?                    | `scip-query diff-impact`               |
+| What does nobody use?                                | `scip-query dead`                      |
+| Remove it, with everything only it needed            | `scip-query dead --patch \| git apply` |
+| Does the code keep our dependency rules?             | `scip-query architecture`              |
 
-There are [28 commands](docs/COMMAND_REFERENCE.md). [What to ask when](docs/AGENT_GUIDE.md) goes through them by situation. All of them print short text for agents and people, and [JSON](docs/CLI_JSON_OUTPUT.md) for programs.
+There are [27 commands](docs/COMMAND_REFERENCE.md). [What to ask when](docs/AGENT_GUIDE.md) goes through them by situation. All of them print short text for agents and people, and [JSON](docs/CLI_JSON_OUTPUT.md) for programs.
 
 ## Fast enough to use on every edit
 
@@ -85,7 +85,7 @@ There are [28 commands](docs/COMMAND_REFERENCE.md). [What to ask when](docs/AGEN
 | [Vue](https://github.com/vuejs/core)            |    534 |   178,987 |      0.55 s |    0.08 s |               0.16 s |
 | [VS Code](https://github.com/microsoft/vscode)  | 16,343 | 5,953,179 |       6.2 s |    0.26 s |                0.4 s |
 
-These are times for the whole command, on 16 threads of a Linux server. The commands that look at every function of a project take longer in VS Code: `health` 0.7 s, `dead` 2.0 s, `review` 2.2 s, `cleanup-plan` 4.3 s.
+These are times for the whole command, on 16 threads of a Linux server. The commands that look at every function of a project take longer in VS Code: `health` 0.7 s, `dead` 2.0 s, `review` 2.2 s.
 
 ## Short enough to read
 

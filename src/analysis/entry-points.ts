@@ -14,13 +14,17 @@ import { SourcePaths } from './source-paths.js';
 /**
  * `test`: run by a test runner. `framework`: found by its name or folder. `tool`: configuration of a tool.
  * `package`: published by package.json. `launch`: named by a script, workflow, page or component of another
- * language. `configured`: an entry root of `.scipquery.json`.
+ * language. `configured`: an entry root of `.scipquery.json`. `example`: there for people to read and run.
  */
-export type EntryReason = 'test' | 'framework' | 'tool' | 'package' | 'launch' | 'configured';
+export type EntryReason = 'test' | 'framework' | 'tool' | 'package' | 'launch' | 'configured' | 'example';
 
 const TEST_ENTRY = /\.(?:test|spec|bench|benchmark|stories|story|e2e|cy|test-d)\.[cm]?[jt]sx?$/;
+/** Not below `src`, where such a folder is part of the program. */
+const EXAMPLE = /^(?:(?!src\/)[^/]+\/)*?(?:examples?|demos?|samples?|playgrounds?)\//;
 const TOOL_CONFIG =
   /(?:^|\/)(?:\.[^/]+|[^/]+\.(?:config|setup|workspace|conf)(?:\.[\w-]+)?|gulpfile|gruntfile|jakefile)\.[cm]?[jt]s$/i;
+/** Compiled JSX imports these by itself. */
+const JSX_RUNTIME = /(?:^|\/)jsx-(?:dev-)?runtime(?:\/index)?\.[cm]?[jt]sx?$/;
 /** Dot folders tools and services read. Others hold notes and state. */
 const TOOL_FOLDER =
   /(?:^|\/)\.(?:github|gitlab|circleci|husky|buildkite|vscode|devcontainer|docker|storybook|ladle|vitepress|vuepress|changeset|yarn)\//;
@@ -46,6 +50,8 @@ const IN_PATH = /[\w@./()[\]+-]/;
 const NAMED_MODULE = /(?<=["'`])\.{1,2}\/[\w@./()[\]+-]+(?=["'`])/g;
 /** `deploy "$HERE/resizer"` for a folder with an index file. */
 const NAMED_FOLDER = /(?<=(?:\$\w+|\$\{[^}\n]*\}|\))["']?\/)[\w@.-]+(?=["'`\s,;)]|$)/gm;
+/** `${origin}/src/worker` and `"/src/main"`, from the folder a server serves. */
+const NAMED_FROM_ROOT = /(?<=["'`}])\/[\w@.-]+\/[\w@./-]+(?=["'`])/g;
 const COMPONENT_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(["'])([^"'\n]+)\1/g;
 
 const CODE = String.raw`\.[cm]?[jt]sx?$`;
@@ -143,9 +149,12 @@ export function entryPoints(db: ScipDatabase, files: readonly string[]): Map<str
   );
   add(
     'tool',
-    files.filter((file) => TOOL_CONFIG.test(file) || TOOL_FOLDER.test(file)),
+    files.filter((file) => TOOL_CONFIG.test(file) || TOOL_FOLDER.test(file) || JSX_RUNTIME.test(file)),
   );
-
+  add(
+    'example',
+    files.filter((file) => EXAMPLE.test(file)),
+  );
   add('launch', launchedFiles(root, all, packages, paths, new Set(files)));
   return reasons;
 }
@@ -176,6 +185,7 @@ function leadingFrom(file: string, text: string, paths: SourcePaths): string[] {
   return [
     ...namedFiles(text).flatMap((name) => paths.named(name, folder)),
     ...modules.flatMap(([name]) => paths.at(name, folder)),
+    ...[...text.matchAll(NAMED_FROM_ROOT)].flatMap(([name]) => paths.fromAbove(name, folder)),
     ...imports.flatMap(([, , name]) => paths.imported(name!, folder)),
   ];
 }

@@ -28,32 +28,52 @@ export class UseGraph {
     db: ScipDatabase,
     readonly pieces: readonly Piece[],
     importersOf: (file: string) => readonly string[],
+    overrides: readonly { member: number; base: number }[],
   ) {
     const files = new Map<string, Piece>();
-    const areas = new Map<string, Area[]>();
-    for (const piece of pieces) {
-      if (!piece.declaration) files.set(piece.file, piece);
-      else this.#bySymbol.set(piece.declaration.symbolId, [piece]);
-      for (const range of piece.ranges ?? [])
-        areas.set(piece.file, [...(areas.get(piece.file) ?? []), { ...range, pieces: [piece] }]);
-    }
+    for (const piece of pieces)
+      if (piece.declaration) this.#bySymbol.set(piece.declaration.symbolId, [piece]);
+      else files.set(piece.file, piece);
     for (const [file, target] of files)
       for (const importer of importersOf(file)) if (files.has(importer)) this.#link(files.get(importer)!, target);
     for (const piece of pieces) if (piece.classId !== undefined) this.#link(piece, this.wholeOf(piece)!);
+    this.#linkOverrides(overrides);
     this.#addCompanions(db);
+    this.#linkUses(db, files);
+  }
 
+  /** `override run()` does not compile without a `run` in the base class. */
+  #linkOverrides(overrides: readonly { member: number; base: number }[]): void {
+    for (const { member, base } of overrides) {
+      const user = this.#bySymbol.get(member)?.[0];
+      this.#need(user ? [user] : [], base);
+    }
+  }
+
+  #linkUses(db: ScipDatabase, files: ReadonlyMap<string, Piece>): void {
+    const areas = this.#areas();
     const isPiece = (symbol: number | string): boolean => typeof symbol === 'number' && this.#bySymbol.has(symbol);
     for (const { file, chunks } of documents(db)) {
       const whole = files.get(file);
-      const inside = whole ? null : new AreaCursor(areas.get(file) ?? []);
-      for (const chunk of chunks)
-        for (const occurrence of decodeOccurrences(chunk, isPiece) ?? []) {
-          const users = whole ? [whole] : inside!.at(occurrence);
-          if (!isNeed(occurrence)) continue;
-          for (const target of this.#bySymbol.get(occurrence.symbol as number)!)
-            if (users.length === 0) this.#fromOutside.add(target);
-            else for (const user of users) this.#link(user, target);
-        }
+      const inside = new AreaCursor(areas.get(file) ?? []);
+      for (const occurrence of chunks.flatMap((chunk) => decodeOccurrences(chunk, isPiece) ?? []))
+        if (isNeed(occurrence)) this.#need(whole ? [whole] : inside.at(occurrence), occurrence.symbol as number);
+    }
+  }
+
+  #areas(): Map<string, Area[]> {
+    const areas = new Map<string, Area[]>();
+    for (const piece of this.pieces)
+      for (const range of piece.ranges ?? [])
+        areas.set(piece.file, [...(areas.get(piece.file) ?? []), { ...range, pieces: [piece] }]);
+    return areas;
+  }
+
+  /** Without a user among the pieces, the code around them needs it. */
+  #need(users: readonly Piece[], symbol: number): void {
+    for (const target of this.#bySymbol.get(symbol) ?? []) {
+      if (users.length === 0) this.#fromOutside.add(target);
+      for (const user of users) this.#link(user, target);
     }
   }
 

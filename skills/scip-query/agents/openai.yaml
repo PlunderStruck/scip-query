@@ -1,4 +1,4 @@
 interface:
-  display_name: "SCIP Query"
-  short_description: "Find uses, trace code, and check changes."
-  default_prompt: "Use $scip-query to find out how this code fits together."
+  display_name: 'SCIP Query'
+  short_description: 'Find uses, trace code, and check changes.'
+  default_prompt: 'Use $scip-query to find out how this code fits together.'

@@ -125,14 +125,6 @@ const ANSWERS: Answer[] = [
     ],
   },
   {
-    argv: ['cleanup-plan'],
-    said: unused,
-    known: ({ files, declarations: own }) => [
-      ...files.map(({ file, loc }: any) => `${file} ${loc}`),
-      ...own.map(declared),
-    ],
-  },
-  {
     argv: ['cycles'],
     said: (rows) =>
       rows.flatMap(({ text }) => {
@@ -395,7 +387,6 @@ test('an answer stays short however large the project is', async () => {
       ['context', 'Wide'],
       ['code', 'src/long.ts'],
       ['code', `${MAIN}:1-5000`],
-      ['cleanup-plan', '--verify'],
       ['status'],
       ['doctor'],
     ];

@@ -33,6 +33,10 @@ const TO_PACKAGE: u32 = 1
 /// Something that exists but holds no code, such as an image or a style sheet.
 const TO_ASSET: u32 = 2
 const NOWHERE: u32 = 3
+/// By a path the file puts together, which may fit several files or none yet. A new file can change where it leads.
+const PUT_TOGETHER: u32 = 4
+/// By a path that only running the program tells.
+const UNKNOWN_PATH: u32 = 5
 
 const NO_UNIT: u32 = 0xFFFFFFFF
 
@@ -144,39 +148,11 @@ fn module_use(u: project.Unit, node: u32, use_: u32) -> u32 {
     if use_ == EXPORTS && nodes[node.to_u64()].kind is .Ident && up.kind is .ExportSpecifier | .ExportAssignment { return MENTIONS_IT }
     if use_ != MENTIONS_IT { return use_ }
     if nodes[node.to_u64()].kind is .Str | .TemplateFull {
-        return if up.kind is .Module || (u.bound.common && up.kind is .Call && goes_whole(u, u.bound.parent[node.to_u64()])) { MENTIONS_IT } else { IMPORTS }
+        let call = u.bound.parent[node.to_u64()]
+        let whole = up.kind is .Module || (up.kind is .Call && (imports_whole(u, call) || (u.bound.common && requires_whole(u, call))))
+        return if whole { MENTIONS_IT } else { IMPORTS }
     }
-    if up.kind is .Access | .QualifiedName && nodes[node.to_u64()].role is .Expr | .Left { QUALIFIES } else { use_ }
-}
-
-/// Whether what `require` gives goes somewhere as a whole, rather than to a name or straight to one of its members.
-fn goes_whole(u: project.Unit, call: u32) -> bool {
-    let nodes = u.tree.nodes
-    if ts.required_path(u.source(), call) == 0 { return false }
-    let role = nodes[call.to_u64()].role
-    let up = u.bound.parent[call.to_u64()]
-    match nodes[up.to_u64()].kind {
-        .Access => !(role is .Expr),
-        .ExpressionStatement => false,
-        .VarDecl => {
-            let name = nodes[ts.child(nodes, up, .Name).to_u64()]
-            if name.kind is .Ident { return false }
-            let at = name.first
-            while at != 0 { let k = nodes[at.to_u64()]; if k.has(ts.REST) || nodes[k.first.to_u64()].kind is .ComputedName { return true }; at = k.next }
-            !(name.kind is .ObjectPattern)
-        }
-        // `module.exports = require('./x')`, on its own or for one name
-        .Assignment | .PropertyAssignment | .SpreadAssignment => {
-            let at = up
-            while nodes[at.to_u64()].kind is .PropertyAssignment | .SpreadAssignment | .Object { at = u.bound.parent[at.to_u64()] }
-            while nodes[at.to_u64()].kind is .Assignment {
-                if !(ts.given_out(u.source(), nodes[at.to_u64()].first) is .Nothing) { return false }
-                at = u.bound.parent[at.to_u64()]
-            }
-            true
-        }
-        _ => true,
-    }
+    if goes(u, node) is .Apart { QUALIFIES } else { use_ }
 }
 
 fn use_of(u: project.Unit, node: u32) -> u32 {

@@ -38,7 +38,7 @@ export function compareResolution(
     files.map((file) => pathIn(file)),
   );
   const own = new Set<ts.SourceFile>(files);
-  const declaredAt = (symbol: ts.Symbol | undefined): string[] =>
+  const declaredAt = (symbol: Meaning | undefined): string[] =>
     (symbol?.declarations ?? []).flatMap((declaration) => {
       if (!own.has(declaration.getSourceFile())) return [];
       // `{ [key: string]: … }` allows a name without declaring one.
@@ -121,7 +121,10 @@ export async function engineReasons(db: ScipDatabase, about: readonly Disagreeme
   }
 }
 
-function symbolsAt(checker: ts.TypeChecker, node: ts.Identifier | ts.PrivateIdentifier): ts.Symbol[] {
+/** A symbol, or the part of one that a place means. */
+type Meaning = Pick<ts.Symbol, 'declarations'>;
+
+function symbolsAt(checker: ts.TypeChecker, node: ts.Identifier | ts.PrivateIdentifier): Meaning[] {
   const { parent } = node;
   const symbols = [checker.getSymbolAtLocation(node)];
   // `{ name }` names a property and a value, `const { name } = it` a property and a variable.
@@ -130,10 +133,30 @@ function symbolsAt(checker: ts.TypeChecker, node: ts.Identifier | ts.PrivateIden
     symbols.push(checker.getTypeAtLocation(parent.parent).getProperty(node.text));
   return symbols.flatMap((symbol) => {
     if (!symbol) return [];
+    const own = ownPart(symbol, node);
+    if (own) return own;
     const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
     return isJavaScript(node) ? handedOut(checker, target) : target;
   });
 }
+
+/**
+ * A file can import a type and declare a value of the same name, or the other way around. The compiler has one symbol
+ * for both. Gives the declarations of the file where a place means those.
+ */
+function ownPart({ flags, declarations = [] }: ts.Symbol, node: ts.Node): Meaning | undefined {
+  if (!(flags & ts.SymbolFlags.Alias)) return undefined;
+  const own = declarations.filter((one) => !isImported(one));
+  if (own.length === 0 || own.length === declarations.length || isImported(node.parent)) return undefined;
+  const isType = ts.isPartOfTypeNode(node) && !(ts.isQualifiedName(node.parent) && node.parent.left === node);
+  const wanted = isType ? ts.SymbolFlags.Type : ts.SymbolFlags.Value | ts.SymbolFlags.Namespace;
+  return flags & wanted || own.some((one) => ts.getNameOfDeclaration(one) === node) ? { declarations: own } : undefined;
+}
+const isImported = (node: ts.Node): boolean =>
+  ts.isImportSpecifier(node) ||
+  ts.isImportClause(node) ||
+  ts.isNamespaceImport(node) ||
+  ts.isImportEqualsDeclaration(node);
 
 /** In `const Name = class { … }` the compiler knows the type that a comment means by `Name`, but not what the word stands for. */
 const isKnownByType = (checker: ts.TypeChecker, { parent }: ts.Node): boolean => {

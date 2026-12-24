@@ -151,14 +151,17 @@ test('dead lists the files of a package that nobody can ask for, and no other', 
         const stems = new Set(open.map(stem));
         const { openPackages, ...found } = dead(db);
         const reported = new Set(found.files.map(({ file }) => file));
+        // The manifest can name `src/one.js` where `one.js` is meant, or a folder with an `index.js`.
+        const listed = new Set([...reported, ...found.mentionedFiles.map(({ file }) => file)]);
+        expect(new Set(found.mentionedFiles.map(({ mention }) => mention.file)).size).toBeLessThanOrEqual(1);
         for (const file of files) {
           if (open.includes(file)) expect(reported).not.toContain(inFolder(file));
           // `index.mjs` beside a used `index.js` may be the same for `import`, so it is not worth a report.
-          if (!stems.has(stem(file))) expect(reported).toContain(inFolder(file));
+          if (!stems.has(stem(file))) expect(listed).toContain(inFolder(file));
         }
         // Without `exports`, Node.js gives anybody any file, so whoever deletes one has to know.
         const loadable =
-          shipped && !exported && files.some((file) => reported.has(inFolder(file)) && isShipped(file, shipped));
+          shipped && !exported && files.some((file) => listed.has(inFolder(file)) && isShipped(file, shipped));
         expect(openPackages).toEqual(loadable ? ['lib'] : []);
       });
     }),

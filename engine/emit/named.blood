@@ -1,0 +1,114 @@
+namespace emit
+
+// Where the text of a project names a file or a member, whatever kind of file says it.
+
+/// Larger files hold data, and longer lines are not written by hand.
+const MOST_BYTES: u64 = 4194304
+const LONGEST_LINE: u32 = 2000
+/// A byte 0 this early tells that a file is no text.
+const HEAD: u64 = 8000
+
+/// What to look for, by hash. `sieve` tells quickly that most words are none of them.
+struct Wanted { names: Map<u64, u32>, sieve: Vec<bool>, files: bool, members: bool, alone: bool }
+
+/// Five numbers for each place that names one of `names`: the file, the line, the column in UTF-16 units, the name, and 1
+/// for a line that is a comment. `store/index` is a file `index` in a folder `store`, `main.js` one at the root, and `run`
+/// a member: `.run`, or `run` at the start of a string.
+pub fn named(root: str, files: Vec<str>, names: Vec<str>) -> Vec<u32> needs { std.sys.Fs, std.tasks.Tasks } {
+    let w = Wanted { names: Map.new(), sieve: Vec.filled(65536, false), files: false, members: false, alone: false }
+    for i in 0..names.len() {
+        let h = hash_bytes(0, std.bytes.of_str(names[i]))
+        w.names.insert(h, i.to_u32())
+        w.sieve[h & 0xFFFF] = true
+        if names[i].contains("/") { w.files = true } else if names[i].contains(".") { w.alone = true } else { w.members = true }
+    }
+    let numbers: Vec<u32> = []
+    for i in 0..files.len() { numbers.push(i.to_u32()) }
+    let found = std.tasks.par_map_dynamic(numbers, 8) { i => named_in(root, files[i.to_u64()], i, w) }
+    let out: Vec<u32> = []
+    for part in found { out.append_copy(part) }
+    out
+}
+
+fn Wanted.find(w: Wanted, text: [u8]) -> Option<u32> {
+    let h = hash_bytes(0, text)
+    if w.sieve[h & 0xFFFF] { w.names.get_cloned(h) } else { .None }
+}
+
+fn named_in(root: str, path: str, file: u32, w: Wanted) -> Vec<u32> needs { std.sys.Fs } {
+    let out: Vec<u32> = []
+    let src: Vec<u8> = (try std.sys.Fs.read(project.join(root, path))).ok() ?? []
+    if src.len() > MOST_BYTES || std.bytes.find_byte(src, 0, std.num.min(src.len(), HEAD), 0) < std.num.min(src.len(), HEAD) { return out }
+    let found: Vec<(u32, u32)> = []
+    if w.members { members_in(src, w, mut found) }
+    if w.files || w.alone { files_in(src, w, mut found) }
+    if found.len() == 0 { return out }
+    found.sort()
+    let lines = project.Lines.of(src)
+    for (at, name) in found {
+        let place = lines.at(src, at)
+        let from = lines.starts[place.line.to_u64()]
+        let end = if place.line.to_u64() + 1 < lines.starts.len() { lines.starts[place.line.to_u64() + 1] } else { src.len().to_u32() }
+        if end - from > LONGEST_LINE { continue }
+        out.push(file)
+        out.push(place.line)
+        out.push(place.column)
+        out.push(name)
+        out.push(if is_remark(src, from.to_u64()) { 1 } else { 0 })
+    }
+    out
+}
+
+/// Whether a line starts as one of a comment does.
+fn is_remark(src: [u8], from: u64) -> bool {
+    let at = from
+    while at < src.len() && src[at] is ' ' | '\t' { at += 1 }
+    at < src.len() && (src[at] == '*' || (src[at] == '/' && at + 1 < src.len() && src[at + 1] is '/' | '*'))
+}
+
+fn members_in(src: [u8], w: Wanted, mut out: Vec<(u32, u32)>) {
+    let at: u64 = 0
+    while at < src.len() {
+        if !ts.is_word_byte(src[at]) { at += 1; continue }
+        let from = at
+        while at < src.len() && ts.is_word_byte(src[at]) { at += 1 }
+        if from == 0 || !(src[from - 1] is '.' | '"' | '\'' | '`') { continue }
+        if w.find(src[from..at]) is .Some(name) { out.push((from.to_u32(), name)) }
+    }
+}
+
+fn files_in(src: [u8], w: Wanted, mut out: Vec<(u32, u32)>) {
+    let at: u64 = 0
+    let before: u64 = 0
+    // Whether the step before the current one stands right in front of it.
+    let joined = false
+    while at < src.len() {
+        if !in_step(src[at]) { joined = joined && src[at] == '/' && at > 0 && in_step(src[at - 1]); at += 1; continue }
+        let from = at
+        while at < src.len() && in_step(src[at]) { at += 1 }
+        let follows = joined && src[from - 1] == '/'
+        if follows && w.files {
+            let name = w.find(src[before..stem_end(src, from, at)])
+            // The end of a sentence, or of what stands in brackets.
+            let end = at
+            while end > from && src[end - 1] is '.' | ')' | ']' { end -= 1 }
+            if name is .None && end < at && end > from { name = w.find(src[before..stem_end(src, from, end)]) }
+            if name is .Some(which) { out.push((from.to_u32(), which)) }
+        }
+        let first = !follows || src[before] == '.' && from - before <= 3 && src[from - 2] == '.'
+        if w.alone && first && (at >= src.len() || src[at] != '/') { if w.find(src[from..at]) is .Some(which) { out.push((from.to_u32(), which)) } }
+        before = from
+        joined = true
+    }
+}
+
+fn in_step(c: u8) -> bool { (ts.is_word_byte(c) && c != '$') || c is '@' | '.' | '(' | ')' | '[' | ']' | '+' | '-' }
+
+/// Where a name ends without `.ts` and the like.
+fn stem_end(src: [u8], from: u64, end: u64) -> u64 {
+    for ending in CODE {
+        let bytes = std.bytes.of_str(ending)
+        if end - from > bytes.len() && std.slice.eq(src[end - bytes.len()..end], bytes) { return end - bytes.len() }
+    }
+    end
+}

@@ -4,7 +4,7 @@ All notable changes to `scip-query` are documented here. This file starts at 0.1
 
 ## [0.27.0] - Unreleased
 
-This version replaces most of the tool. It has 28 commands instead of 81, a new indexing engine, and answers in tenths of a second where it took minutes. Please read [what you may have to change](#what-you-may-have-to-change).
+This version replaces most of the tool. It has 27 commands instead of 81, a new indexing engine, and answers in tenths of a second where it took minutes. Please read [what you may have to change](#what-you-may-have-to-change).
 
 ### Indexing
 
@@ -26,11 +26,14 @@ This version replaces most of the tool. It has 28 commands instead of 81, a new 
 - Type tests (`.test-d.ts`) and benchmarks (`.bench.ts`, `__benchmarks__`) count as tests.
 - `src/file.ts:42` finds the constant declared on that line. It used to answer for the whole file.
 - `health` and `review` no longer call imports of stylesheets and other assets broken.
-- `cleanup-plan` finds everything that can go once the unused code is gone, checks it with the compiler (`--verify`) and prints a patch (`--patch`). It no longer suggests the public methods of classes, what frameworks load by name, or what the configured `entryRoots` use.
+- `dead` lists everything that can go together: what nothing uses and what only that needed. `cleanup-plan` is gone, and `dead --patch` prints its patch, once the compiler finds nothing missing. An import stays as `import './setup'` when loading the file does something and nothing else loads it.
+- `dead` no longer reports what a program uses by name: files that code loads by a path it puts together, from a list or a folder, in a worker or another process; methods that a string or a template names; what the configured `entryRoots` use. A file that only a setting, a script or a comment names stands apart, with the place.
+- `dead` leaves values alone whose making does something, such as `const app = register()`, and says how many there are.
 - `dead` lists code that only tests use separately.
-- `dead` follows what a package publishes: `exports` with its patterns, `main`, `files`, and compiled paths back to their source. A `"./*"` in `exports` no longer hides everything. Where a published package has no `exports`, `dead` and `cleanup-plan` say that others may load its files by path.
+- `dead` follows what a package publishes: `exports` with its patterns, `main`, `files`, and compiled paths back to their source. A `"./*"` in `exports` no longer hides everything. Where a published package has no `exports`, `dead` says that others may load its files by path.
 - `refs` names the lines that call a method of the same name on a value of unknown type, and `dead` does not report such a method.
 - For a member of a class or interface, `refs` and `context` name the base and derived types that declare it as well, each with the number of its own uses.
+- A file may import a type and declare a value of the same name. Uses of the value now lead to it, not to the import.
 - A key of an object literal and an attribute of JSX count as uses of the property they fill, also inside generic calls, and so does `'name' in value`. `refs` calls them `key`.
 - `context` shows who uses a type or a constant, not only who calls a function, and which files re-export a symbol.
 - Files that a path put together leads to count as used: ``import(`./pages/${name}.js`)``, `require('./' + name)`, `import.meta.glob` and `require.context`.
@@ -52,7 +55,7 @@ This version replaces most of the tool. It has 28 commands instead of 81, a new 
 
 ### Speed
 
-Times of whole commands in a project with 17,000 files, before and after: `dead` 45 s and 1.6 s, `health` 44 s and 0.8 s, `similar` 113 s and 1.7 s, `affected` 93 s and 0.2 s, `cleanup-plan` 55 s and 1.8 s, `architecture` 27 s and 0.7 s. `context` could hang and takes 0.4 s.
+Times of whole commands in a project with 17,000 files, before and after: `dead` 45 s and 1.6 s, `health` 44 s and 0.8 s, `similar` 113 s and 1.7 s, `affected` 93 s and 0.2 s, `architecture` 27 s and 0.7 s. `context` could hang and takes 0.4 s.
 
 ### What you may have to change
 
@@ -67,14 +70,15 @@ Times of whole commands in a project with 17,000 files, before and after: `dead`
 | `complexity`, `not-implemented`, `react-large-component-pressure`, `vue-large-view-pressure`                                                                                                                 | `health`                                                                                  |
 | `incomplete-migration`, `drift`, `doc-drift`                                                                                                                                                                 | `review`                                                                                  |
 | `passthrough-candidates`, `locality-candidates`, `slice-cohesion`, `decorative-checkers`, `redundant-reexports`, `unused-imports`, `unused-params`, `test-quality`                                           | nothing: they were wrong too often. ESLint and `tsc` report unused imports and parameters |
+| `cleanup-plan`                                                                                                                                                                                               | `dead`, `dead --patch`                                                                    |
 | `check-deps`, `capabilities`                                                                                                                                                                                 | `doctor`                                                                                  |
 | `watch`, `augment-sources`, `augment-vue`, `session`                                                                                                                                                         | nothing: not needed anymore                                                               |
 
-**Options.** Gone are `--output-page-size`, `--output-cursor`, `--agent-output`, `--raw-json`, `--compact`, `--no-session`, `--help-all`, `reindex --reemit`, `cycles --imports-only` and `--max-depth`, `refs --limit` and `--cursor`, `context --limit` and `--detail`, `co-change --full`, `dead --include-tests`, `--include-members`, `--only-dead` and `--only-internal`, `cleanup-plan --min-loc` and `--max-depth`, `--max-files` and `--include-references` of `review`, `health` and `system`, `system --source`, `setup --no-parsers`, `suppress --check` and `--file`, `install-skills --all`. JSON is always on one line, as `--compact` made it.
+**Options.** Gone are `--output-page-size`, `--output-cursor`, `--agent-output`, `--raw-json`, `--compact`, `--no-session`, `--help-all`, `reindex --reemit`, `cycles --imports-only` and `--max-depth`, `refs --limit` and `--cursor`, `context --limit` and `--detail`, `co-change --full`, `dead --include-tests`, `--include-members`, `--only-dead`, `--only-internal` and `--min-loc`, `--max-files` and `--include-references` of `review`, `health` and `system`, `system --source`, `setup --no-parsers`, `suppress --check` and `--file`, `install-skills --all`. JSON is always on one line, as `--compact` made it.
 
 **JSON.** The wrapper has `schemaVersion` 2, with the fields `kind`, `schemaVersion`, `producer`, `command`, `args`, `options` and `result`. Lines count from one everywhere. Several results have a new shape. [JSON output](docs/CLI_JSON_OUTPUT.md) describes them.
 
-**Scopes.** `--scope`, and the folder that `dead` and `cleanup-plan` take, mean the same everywhere: the files at a path or below it. It used to be any text in the path for some commands. A scope without files is an error now, where it used to look like a clean result.
+**Scopes.** `--scope`, and the folder that `dead` takes, mean the same everywhere: the files at a path or below it. It used to be any text in the path for some commands. A scope without files is an error now, where it used to look like a clean result.
 
 **Exit codes.** A command that cannot find its target exits with 1.
 
@@ -91,7 +95,7 @@ Times of whole commands in a project with 17,000 files, before and after: `dead`
 - The daily check for a new version runs in the background and can be turned off with `SCIP_QUERY_UPDATE_CHECK=0`.
 - `suppress` refuses a finding that does not exist and records the reason in a file of its own.
 - `uninstall` removes exactly what `setup` wrote.
-- `cleanup-plan --verify` takes `clj-kondo` from the `PATH` only, never from the project.
+- `dead --patch` takes `clj-kondo` from the `PATH` only, never from the project.
 - Coverage reports in the usual formats work as they are. The coverage recorder is gone.
 - The tests are new. They generate programs, projects, edits and command lines, and compare the answers with the TypeScript compiler. A TLA+ model covers the protocol for sharing the index.
 

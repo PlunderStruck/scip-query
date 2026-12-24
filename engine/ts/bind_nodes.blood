@@ -604,7 +604,7 @@ fn Binder.alias(mut b: Binder, s: Source, table: u32, node: u32, name: u32, spec
     b.b.imports.push(Import { specifier, name: wanted, node })
     let key = key_name(s, name)
     let symbol = b.b.find(table, key, false)
-    if symbol == 0 { symbol = b.symbol(table, key, ALIAS | flags) } else { b.b.symbols[symbol.to_u64()].flags |= ALIAS | flags }
+    if symbol == 0 || b.b.symbols[symbol.to_u64()].first != 0 { symbol = b.symbol(table, key, ALIAS | flags) } else { b.b.symbols[symbol.to_u64()].flags |= flags }
     b.b.symbols[symbol.to_u64()].source = b.b.imports.len().to_u32()
     b.b.of[name.to_u64()] = symbol
     symbol

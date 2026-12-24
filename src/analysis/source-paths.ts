@@ -47,7 +47,7 @@ export class SourcePaths {
     for (const [alias, places] of ALIASES)
       if (alias.test(specifier))
         for (const place of places) {
-          const found = this.#fromAbove(specifier.replace(alias, place), folder);
+          const found = this.fromAbove(specifier.replace(alias, place), folder);
           if (found.length > 0) return found;
         }
     return [];
@@ -112,14 +112,14 @@ export class SourcePaths {
 
   #compiledFrom(path: string, folder: string): string[] {
     for (const place of [path, ...sourcesOf(path)]) {
-      const found = this.#fromAbove(place, folder);
+      const found = this.fromAbove(place, folder);
       if (found.length > 0) return found;
     }
     return [];
   }
 
-  /** The path seen from the folder and from each folder above it, nearest first. */
-  #fromAbove(path: string, folder: string): string[] {
+  /** What a path leads to, seen from the folder and from each folder above it, nearest first. */
+  fromAbove(path: string, folder: string): string[] {
     for (let at = folder; ; at = at.slice(0, Math.max(0, at.lastIndexOf('/')))) {
       const found = this.at(path, at);
       if (found.length > 0 || at === '') return found;

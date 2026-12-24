@@ -1,7 +1,10 @@
 /** Takes declarations out of TypeScript and JavaScript source, along with the import and export names that go with them. */
 import type TypeScript from 'typescript';
 import type { SourceRange } from '../../queries/cleanup/unused.js';
-import { loadTypeScript, ts } from '../../source/typescript.js';
+import { ts } from '../../source/typescript.js';
+import { bareLoads, pathsLoadedBare } from './module-loads.js';
+import { loadingStatements, parse, requiredPath } from './module-syntax.js';
+import { usedNames } from './used-names.js';
 
 interface SourceCuts {
   declarations: readonly SourceRange[];
@@ -9,44 +12,50 @@ interface SourceCuts {
   names: ReadonlyArray<{ line: number; char: number }>;
   /** Module paths, as written, that lead to removed files. */
   modules: ReadonlySet<string>;
+  /** Module paths, as written, that go on being loaded when the statement that does it goes. */
+  loads: ReadonlySet<string>;
 }
 
-type Span = readonly [from: number, to: number];
+/** A piece of the source, and what takes its place. */
+type Span = readonly [from: number, to: number, instead?: string];
 
 /** The remaining source, and whether it is only an empty shell. */
 export function withoutCuts(file: string, text: string, cuts: SourceCuts): { rest: string; isEmpty: boolean } {
-  loadTypeScript();
   const source = parse(file, text);
-  const doomed = new Set<TypeScript.Node>();
-  for (const range of cuts.declarations) {
-    const node = declarationAt(source, range);
-    if (node) doomed.add(node);
-  }
-  for (const { line, char } of cuts.names) {
-    const node = listedNameAt(source, positionOf(source, line, char));
-    if (node) doomed.add(node);
-  }
-  for (const { path, node } of loadedModules(source)) if (cuts.modules.has(path)) doomed.add(node);
+  const doomed = doomedNodes(source, cuts);
   if (doomed.size === 0) return { rest: text, isEmpty: false };
 
-  const trimmed = remove(source, doomed);
+  const trimmed = remove(source, doomed, cuts.loads);
   const rest = parse(file, trimmed);
-  const before = usedNames(source);
-  const after = usedNames(rest);
+  const [before, after] = [usedNames(source), usedNames(rest)];
   const idle = importedNames(rest).filter(({ name }) => before.has(name) && !after.has(name));
-  const result = idle.length === 0 ? trimmed : remove(rest, new Set(idle.map(({ node }) => node)));
-  return { rest: result, isEmpty: parse(file, result).statements.every(isShell) };
+  const placed = new Set(cuts.loads.size === 0 ? [] : pathsLoadedBare(file, trimmed));
+  const loads = new Set([...cuts.loads].filter((path) => !placed.has(path)));
+  const result = idle.length === 0 ? trimmed : remove(rest, new Set(idle.map(({ node }) => node)), loads);
+  return { rest: result, isEmpty: !DECLARES_TYPE.test(result) && parse(file, result).statements.every(isShell) };
 }
+
+function doomedNodes(source: TypeScript.SourceFile, { declarations, names, modules }: SourceCuts) {
+  const found = [
+    ...declarations.map((range) => declarationAt(source, range)),
+    ...names.map(({ line, char }) => listedNameAt(source, positionOf(source, line, char))),
+    ...loadingStatements(source).flatMap(({ path, node }) => (modules.has(path) ? [node] : [])),
+  ];
+  return new Set(found.filter((node) => node !== undefined));
+}
+
+/** The source of a file that is only there to load some others. */
+export const onlyLoading = (file: string, text: string, paths: ReadonlySet<string>): string =>
+  `${[...new Set(parse(file, text).statements.flatMap((statement) => bareLoads(statement, paths)))].join('\n')}\n`;
 
 /** What the imports of a file called things, for those that an edit took out. */
 export function lostImports(file: string, before: string, after: string): string[] {
-  loadTypeScript();
   const kept = new Set(importedNames(parse(file, after)).map(({ name }) => name));
   return importedNames(parse(file, before)).flatMap(({ name }) => (kept.has(name) ? [] : [name]));
 }
 
-const parse = (file: string, text: string): TypeScript.SourceFile =>
-  ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+/** Other files can use a type from a comment. */
+const DECLARES_TYPE = /^\s*(?:\/\*\*|\*).*@(?:typedef|callback)\b/m;
 
 /** Statements that do nothing on their own: `'use client'`, `export {}`, `module.exports = {}`. */
 const isShell = (statement: TypeScript.Statement): boolean =>
@@ -113,102 +122,6 @@ function handedOut(statement: TypeScript.ExpressionStatement): TypeScript.Object
   return isExports && ts.isObjectLiteralExpression(value) ? value : undefined;
 }
 
-/** The path of `const load = require('./load')`, `const { load } = require('./load')` and `require('./load')`. */
-function requiredPath(node: TypeScript.Node): string | undefined {
-  let call: TypeScript.Expression | undefined;
-  if (ts.isVariableDeclaration(node)) call = node.initializer;
-  else if (ts.isExpressionStatement(node)) call = node.expression;
-  if (!call || !ts.isCallExpression(call) || !ts.isIdentifier(call.expression)) return undefined;
-  const [path] = call.arguments;
-  return call.expression.text === 'require' && path && ts.isStringLiteralLike(path) ? path.text : undefined;
-}
-
-/** Statements and declarations at the top of a file that do nothing but load another one. */
-function loadedModules(source: TypeScript.SourceFile): Array<{ path: string; node: TypeScript.Node }> {
-  return source.statements.flatMap((statement) => {
-    const nodes = ts.isVariableStatement(statement) ? statement.declarationList.declarations : [statement];
-    return nodes.flatMap((node: TypeScript.Statement | TypeScript.VariableDeclaration) => {
-      const path = requiredPath(node) ?? (ts.isStatement(node) ? modulePath(node) : undefined);
-      return path === undefined ? [] : [{ path, node }];
-    });
-  });
-}
-
-/** Whether a file still works once a module it loads and the statements that load it are both gone. */
-export function canLose(file: string, text: string, modules: ReadonlySet<string>): boolean {
-  loadTypeScript();
-  const source = parse(file, text);
-  const removable = loadedModules(source).filter(({ path }) => modules.has(path)).length;
-  let all = 0;
-  const visit = (node: TypeScript.Node): void => {
-    if (ts.isStringLiteralLike(node) && modules.has(node.text)) all += 1;
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return all === removable;
-}
-
-function modulePath(statement: TypeScript.Statement): string | undefined {
-  if (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement))
-    return statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier)
-      ? statement.moduleSpecifier.text
-      : undefined;
-  if (!ts.isImportEqualsDeclaration(statement) || !ts.isExternalModuleReference(statement.moduleReference))
-    return undefined;
-  const { expression } = statement.moduleReference;
-  return ts.isStringLiteral(expression) ? expression.text : undefined;
-}
-
-/** Names the code uses outside its imports. */
-function usedNames(source: TypeScript.SourceFile): Set<string> {
-  const names = new Set<string>();
-  const visit = (node: TypeScript.Node): void => {
-    if (ts.isImportDeclaration(node) || (ts.isVariableDeclaration(node) && requiredPath(node) !== undefined)) return;
-    if (ts.isIdentifier(node) && !isMemberName(node) && !names.has(node.text) && !isOwn(node)) names.add(node.text);
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return names;
-}
-
-/** Whether a name is one that a function or block around it declares for itself. */
-function isOwn(name: TypeScript.Identifier): boolean {
-  for (let scope: TypeScript.Node = name.parent; !ts.isSourceFile(scope); scope = scope.parent) {
-    if (ts.isFunctionLike(scope) && scope.parameters.some((one) => declares(one, name.text))) return true;
-    if (ts.isCatchClause(scope) && scope.variableDeclaration && declares(scope.variableDeclaration, name.text))
-      return true;
-    const statements = ts.isBlock(scope) ? scope.statements : [];
-    const isHere = statements.some((one) =>
-      ts.isVariableStatement(one)
-        ? one.declarationList.declarations.some((declared) => declares(declared, name.text))
-        : (ts.isFunctionDeclaration(one) || ts.isClassDeclaration(one)) && one.name?.text === name.text,
-    );
-    if (isHere) return true;
-  }
-  return false;
-}
-
-function declares({ name }: { name: TypeScript.BindingName }, text: string): boolean {
-  if (ts.isIdentifier(name)) return name.text === text;
-  return name.elements.some((element) => !ts.isOmittedExpression(element) && declares(element, text));
-}
-
-function isMemberName(node: TypeScript.Identifier): boolean {
-  const { parent } = node;
-  if (ts.isPropertyAccessExpression(parent)) return parent.name === node;
-  if (ts.isQualifiedName(parent)) return parent.right === node;
-  return (
-    (ts.isPropertyAssignment(parent) ||
-      ts.isPropertySignature(parent) ||
-      ts.isMethodSignature(parent) ||
-      ts.isPropertyDeclaration(parent) ||
-      ts.isMethodDeclaration(parent) ||
-      ts.isEnumMember(parent) ||
-      ts.isJsxAttribute(parent)) &&
-    parent.name === node
-  );
-}
-
 function importedNames(source: TypeScript.SourceFile): Array<{ name: string; node: TypeScript.Node }> {
   const required: Array<{ name: string; node: TypeScript.Node }> = [];
   const take = (node: TypeScript.VariableDeclaration | TypeScript.BindingElement): void => {
@@ -233,7 +146,7 @@ function importedNames(source: TypeScript.SourceFile): Array<{ name: string; nod
 }
 
 /** Source without the given nodes, and without lists and statements that have nothing left in them. */
-function remove(source: TypeScript.SourceFile, doomed: Set<TypeScript.Node>): string {
+function remove(source: TypeScript.SourceFile, doomed: Set<TypeScript.Node>, loads: ReadonlySet<string>): string {
   const spans: Span[] = [];
   const whole = new Set<TypeScript.Node>();
   const { text } = source;
@@ -289,20 +202,24 @@ function remove(source: TypeScript.SourceFile, doomed: Set<TypeScript.Node>): st
     }
   };
   visit(source);
-  for (const node of whole) spans.push(lines(text, startWithComments(text, node, source), node.end));
+  for (const node of whole) {
+    const left = ts.isSourceFile(node.parent) ? bareLoads(node as TypeScript.Statement, loads) : [];
+    if (left.length > 0) spans.push([node.getStart(source), node.end, left.join('\n')]);
+    else spans.push(lines(text, startWithComments(text, node, source), node.end));
+  }
   return cut(text, spans);
 }
 
-/** Comments that must stay when what follows them goes. */
-const ABOUT_THE_FILE =
-  /eslint-disable(?!-)|@ts-nocheck|@license|@preserve|^\/\*!|@file(?:overview)?\b|@vitest-environment|@jest-environment/;
+/** Comments that must stay when what follows them goes: they are about the file, or declare types themselves. */
+const STANDS_ALONE =
+  /eslint-disable(?!-)|@ts-nocheck|@license|@preserve|^\/\*!|@file(?:overview)?\b|@vitest-environment|@jest-environment|@(?:typedef|callback|import)\b/;
 
 /** Where a node starts, comments right above it included. */
 function startWithComments(text: string, node: TypeScript.Node, source: TypeScript.SourceFile): number {
   let start = node.getStart(source);
   const comments = ts.getLeadingCommentRanges(text, node.pos) ?? [];
   for (const { pos, end } of comments.reverse()) {
-    if (/\n\s*\n/.test(text.slice(end, start)) || ABOUT_THE_FILE.test(text.slice(pos, end))) break;
+    if (/\n\s*\n/.test(text.slice(end, start)) || STANDS_ALONE.test(text.slice(pos, end))) break;
     // A comment behind something else on its line is about that.
     if (/[^\s]/.test(text.slice(text.lastIndexOf('\n', pos - 1) + 1, pos))) break;
     start = pos;
@@ -324,8 +241,9 @@ function lines(text: string, from: number, to: number): Span {
 function cut(text: string, spans: Span[]): string {
   let result = '';
   let position = 0;
-  for (const [from, to] of [...spans].sort((left, right) => left[0] - right[0] || left[1] - right[1])) {
+  for (const [from, to, instead] of [...spans].sort((left, right) => left[0] - right[0] || left[1] - right[1])) {
     if (from > position) result += text.slice(position, from);
+    if (from >= position && instead !== undefined) result += instead;
     position = Math.max(position, to);
   }
   return `${(result + text.slice(position)).trimEnd()}\n`;

@@ -1,0 +1,212 @@
+namespace emit
+
+// What happens when a file loads, beyond declaring things. Whoever takes code out needs to know: `const RED = register('red')`
+// does something even if nobody reads `RED`.
+
+const RUNS_NOTHING: u32 = 0
+/// It only hands a class of its own to someone, as in `customElements.define('my-box', Box)`.
+const OFFERS_ITSELF: u32 = 1
+const RUNS: u32 = 2
+/// A class or a member that a decorator is told about.
+const DECORATED: u32 = 3
+
+/// Globals that only make a value, whatever is called on them.
+const MAKERS: [str; 59] = [
+    "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "Array", "Object", "Symbol", "String", "Number", "Boolean", "BigInt", "Math", "JSON", "RegExp", "Date",
+    "Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError", "Promise", "Proxy", "Intl", "URL",
+    "URLSearchParams", "URLPattern", "TextEncoder", "TextDecoder", "ArrayBuffer", "SharedArrayBuffer", "DataView", "Int8Array", "Uint8Array", "Uint8ClampedArray",
+    "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array", "Buffer", "AbortController",
+    "Function", "parseInt", "parseFloat", "isNaN", "isFinite", "encodeURIComponent", "encodeURI", "decodeURIComponent", "decodeURI", "structuredClone", "Iterator",
+]
+/// Packages that keep nothing of what they are given.
+const HARMLESS: [str; 11] = ["react", "path", "node:path", "path/posix", "node:path/posix", "url", "node:url", "util", "node:util", "os", "node:os"]
+/// Functions of `Object` that change what they are given first.
+const CHANGERS: [str; 4] = ["assign", "defineProperty", "defineProperties", "setPrototypeOf"]
+/// Methods that change nothing on any receiver they are likely to have.
+const READERS: [str; 21] = [
+    "map", "filter", "join", "split", "slice", "concat", "keys", "values", "entries", "includes", "indexOf", "trim", "toLowerCase", "toUpperCase", "reduce",
+    "flatMap", "toString", "startsWith", "endsWith", "some", "every",
+]
+
+/// What loading a file runs because of one of its declarations, or of the file itself outside all of them.
+fn when_loaded(u: project.Unit, d: ts.Decl) -> u32 {
+    let nodes = u.tree.nodes
+    let n = nodes[d.node.to_u64()]
+    match n.kind {
+        .SourceFile => file_runs(u, d.node),
+        .Class | .ClassExpression => if ts.child(nodes, d.node, .Decorator) != 0 { DECORATED } else { some(runs(u, d.node)) },
+        .Method | .Getter | .Setter | .Property => if ts.child(nodes, d.node, .Decorator) != 0 { DECORATED } else { RUNS_NOTHING },
+        .VarDecl | .ExportAssignment | .Module | .PropertyAssignment => some(kids_run(u, d.node)),
+        .Assignment => some(runs(u, ts.child(nodes, d.node, .Right))),
+        .BindingElement => {
+            let at = d.node
+            while nodes[at.to_u64()].kind is .BindingElement | .ObjectPattern | .ArrayPattern { at = u.bound.parent[at.to_u64()] }
+            some(kids_run(u, at))
+        }
+        _ => RUNS_NOTHING,
+    }
+}
+
+fn some(runs: bool) -> u32 { if runs { RUNS } else { RUNS_NOTHING } }
+
+fn file_runs(u: project.Unit, root: u32) -> u32 {
+    let nodes = u.tree.nodes
+    let most = RUNS_NOTHING
+    let at = nodes[root.to_u64()].first
+    while at != 0 {
+        let n = nodes[at.to_u64()]
+        if !(n.kind is .Function | .Class | .VarStatement | .Module | .ExportAssignment) && !declares(u, at) && runs(u, at) {
+            if !(n.kind is .ExpressionStatement) || !offers(u, n.first) { return RUNS }
+            most = OFFERS_ITSELF
+        }
+        at = n.next
+    }
+    most
+}
+
+/// Whether a statement is there to declare something, as `exports.f = …` is.
+fn declares(u: project.Unit, id: u32) -> bool {
+    let n = u.tree.nodes[id.to_u64()]
+    n.kind is .ExpressionStatement && u.tree.nodes[n.first.to_u64()].kind is .Assignment && u.bound.of[n.first.to_u64()] != 0
+}
+
+/// Whether a call gets a class of the file.
+fn offers(u: project.Unit, id: u32) -> bool {
+    let nodes = u.tree.nodes
+    if !(nodes[id.to_u64()].kind is .Call) { return false }
+    let at = nodes[id.to_u64()].first
+    while at != 0 {
+        let n = nodes[at.to_u64()]
+        if n.role is .Arg && n.kind is .Ident && is_own_name(u, at) {
+            let b = u.bound
+            if nodes[b.decls[b.symbols[b.of[at.to_u64()].to_u64()].first.to_u64()].node.to_u64()].kind is .Class { return true }
+        }
+        at = n.next
+    }
+    false
+}
+
+/// Whether evaluating a piece of code may do something others can tell. Functions only do when they are called.
+fn runs(u: project.Unit, id: u32) -> bool {
+    if id == 0 { return false }
+    let nodes = u.tree.nodes
+    let n = nodes[id.to_u64()]
+    if n.role is .Type | .TypeArg | .TypeParam || n.has(ts.DECLARE) { return false }
+    match n.kind {
+        .Function | .FunctionExpression | .Arrow | .Constructor | .Interface | .TypeAlias | .Import | .Export => false,
+        .Method | .Getter | .Setter => name_runs(u, id),
+        .Class | .ClassExpression => {
+            let at = n.first
+            while at != 0 {
+                let m = nodes[at.to_u64()]
+                if m.role is .Decorator || name_runs(u, at) { return true }
+                let is_now = m.kind is .StaticBlock | .Heritage || (m.kind is .Property && m.has(ts.STATIC))
+                if is_now && kids_run(u, at) { return true }
+                at = m.next
+            }
+            false
+        }
+        .Call | .New => !is_called_pure(u, id) && call_runs(u, id),
+        .TaggedTemplate => !std.slice.eq(ts.text(u.src, nodes[n.first.to_u64()]), b"String.raw") || kids_run(u, id),
+        .Assignment | .Update => !is_own(u, n.first) || kids_run(u, id),
+        .Unary if n.flags == ts.OP_DELETE => !is_own(u, n.first),
+        .Throw => true,
+        _ => kids_run(u, id),
+    }
+}
+
+/// Whether finding out what `[name()]` is called does.
+fn name_runs(u: project.Unit, id: u32) -> bool {
+    let name = ts.child(u.tree.nodes, id, .Name)
+    name != 0 && u.tree.nodes[name.to_u64()].kind is .ComputedName && kids_run(u, name)
+}
+
+fn kids_run(u: project.Unit, id: u32) -> bool {
+    let at = u.tree.nodes[id.to_u64()].first
+    while at != 0 {
+        if runs(u, at) { return true }
+        at = u.tree.nodes[at.to_u64()].next
+    }
+    false
+}
+
+/// `/*#__PURE__*/` in front of a call
+fn is_called_pure(u: project.Unit, id: u32) -> bool {
+    let before = std.bytes.trim_ascii_end(u.src[0..u.tree.nodes[id.to_u64()].lo.to_u64()])
+    before.ends_with(b"__PURE__ */") || before.ends_with(b"__PURE__*/")
+}
+
+fn call_runs(u: project.Unit, id: u32) -> bool {
+    let nodes = u.tree.nodes
+    let callee = ts.unwrapped(u.source(), ts.child(nodes, id, .Expr))
+    let c = nodes[callee.to_u64()]
+    if c.kind is .ImportKeyword || (c.kind is .Ident && std.slice.eq(ts.text(u.src, c), b"require")) { return false }
+    // `(() => { … })()`
+    if c.kind is .Arrow | .FunctionExpression { return kids_run(u, callee) || arguments_run(u, id, true) }
+    let root = root_of(u, callee)
+    let r = nodes[root.to_u64()]
+    let known = r.kind is .Ident && u.bound.of[root.to_u64()] == 0 && is_among(MAKERS, ts.text(u.src, r))
+    let name = if c.kind is .Access { ts.text(u.src, nodes[ts.child(nodes, callee, .Name).to_u64()]) } else { b"" }
+    if known && is_among(CHANGERS, name) { return !is_own(u, ts.child(nodes, id, .Arg)) || arguments_run(u, id, true) }
+    if r.kind is .Ident && is_harmless(u, root) { return arguments_run(u, id, false) }
+    let makes = known || (c.kind is .Access && (is_fresh(nodes, root) || is_among(READERS, name)))
+    !makes || runs(u, callee) || arguments_run(u, id, true)
+}
+
+/// `called` when the functions among them are run right away, as `map` does.
+fn arguments_run(u: project.Unit, id: u32, called: bool) -> bool {
+    let nodes = u.tree.nodes
+    let at = nodes[id.to_u64()].first
+    while at != 0 {
+        let n = nodes[at.to_u64()]
+        if n.role is .Arg && (if called && n.kind is .Arrow | .FunctionExpression { kids_run(u, at) } else { runs(u, at) }) { return true }
+        at = n.next
+    }
+    false
+}
+
+/// What `a.b().c[d]` starts with.
+fn root_of(u: project.Unit, id: u32) -> u32 {
+    let at = ts.unwrapped(u.source(), id)
+    while u.tree.nodes[at.to_u64()].kind is .Access | .ElementAccess | .Call { at = ts.unwrapped(u.source(), ts.child(u.tree.nodes, at, .Expr)) }
+    at
+}
+
+/// Whether nobody else can hold the value yet.
+fn is_fresh(nodes: Vec<ts.Node>, id: u32) -> bool { nodes[id.to_u64()].kind is .Array | .Object | .Str | .TemplateFull | .Template | .Regex | .Num | .New | .Arrow | .FunctionExpression }
+
+/// Whether changing it only changes something of this file: a name it declares, `this`, `exports` or a new value.
+fn is_own(u: project.Unit, id: u32) -> bool {
+    let nodes = u.tree.nodes
+    let root = root_of(u, id)
+    let n = nodes[root.to_u64()]
+    if n.kind is .This || is_fresh(nodes, root) { return true }
+    if n.kind is .ObjectPattern | .ArrayPattern { return true }
+    if !(n.kind is .Ident) { return false }
+    let word = ts.text(u.src, n)
+    is_own_name(u, root) || (u.bound.common && (std.slice.eq(word, b"module") || std.slice.eq(word, b"exports")))
+}
+
+fn is_own_name(u: project.Unit, id: u32) -> bool {
+    let symbol = u.bound.of[id.to_u64()]
+    symbol != 0 && (u.bound.symbols[symbol.to_u64()].flags & ts.ALIAS) == 0
+}
+
+/// Whether a name comes from a package that only makes values.
+fn is_harmless(u: project.Unit, id: u32) -> bool {
+    let b = u.bound
+    let symbol = b.of[id.to_u64()]
+    if symbol == 0 || (b.symbols[symbol.to_u64()].flags & ts.ALIAS) == 0 { return false }
+    let source = b.symbols[symbol.to_u64()].source
+    if source == 0 { return false }
+    let slot = b.imports[source.to_u64() - 1].specifier
+    // `import Short = Long.Name`
+    if slot == ts.NO_SPECIFIER { return false }
+    let path = b.specifiers[slot.to_u64()].node
+    is_among(HARMLESS, ts.unquoted(ts.text(u.src, u.tree.nodes[path.to_u64()])))
+}
+
+fn is_among(words: [str], word: [u8]) -> bool {
+    for w in words { if std.slice.eq(std.bytes.of_str(w), word) { return true } }
+    false
+}

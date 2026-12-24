@@ -11,7 +11,7 @@ export interface ProjectReadiness {
   languages: SupportedLanguage[];
   /** Programs that index the languages scip-query does not index itself. */
   indexers: IndexerDependencyStatus[];
-  /** What `cleanup-plan --verify` would run for languages other than TypeScript and JavaScript. */
+  /** What `dead --patch` runs for languages other than TypeScript and JavaScript. */
   checkers: string[];
   gitAvailable: boolean;
 }

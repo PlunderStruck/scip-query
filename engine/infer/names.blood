@@ -212,6 +212,7 @@ fn Checker.tell_override(mut c: Checker, p: project.Program, mut told: Told, nam
         }
     }
     let prop = c.declared_property(p, t, key)
+    if prop is ANY_PROP | UNSURE_PROP { told.overrides.push(Override { name, member, base: NOWHERE }) }
     if prop is ABSENT | ANY_PROP | UNSURE_PROP { return }
     let refs = c.props[prop.to_u64()].refs
     let k: u64 = 0

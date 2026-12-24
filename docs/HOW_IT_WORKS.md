@@ -96,4 +96,4 @@ For other languages, `scip-query` runs an indexer that writes the [SCIP](https:/
 
 They are slower and cannot index a part of a project. When one took longer than 5 seconds the last time, a query does not run it again. It answers from what is there and says how many files changed since. `scip-query reindex` brings everything up to date.
 
-`health`, `review` and `similar` read TypeScript and JavaScript only. `dead` and `cleanup-plan` judge other languages by the uses the index knows.
+`health`, `review` and `similar` read TypeScript and JavaScript only. `dead` judges other languages by the uses the index knows.

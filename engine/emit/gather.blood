@@ -32,12 +32,12 @@ pub struct Doc {
 }
 
 /// A member next to what it stands for in a base class or an interface. `decl` is 0 for one that has no name in the index,
-/// and `base_decl` for one of an installed package.
+/// and `base_decl` for one of an installed package, or that a base nothing leads to may have.
 @derive(Copy, Eq, Ord)
 pub struct Override { line: u32, unit: u32, decl: u32, base_unit: u32, base_decl: u32 }
 
 @derive(Copy, Eq, Ord)
-pub struct Body { lo: u32, hi: u32, decl: u32, exported: u32 }
+pub struct Body { lo: u32, hi: u32, decl: u32, exported: u32, runs: u32 }
 
 /// How a file exports a declaration of its own.
 const KEPT: u32 = 0
@@ -89,7 +89,7 @@ pub fn gather(p: project.Program, files: FileNames, told: infer.Told) -> Doc nee
             if !b.decls[s.decl.to_u64()].text.exists() { continue }
             if s.use_ == DECLARES {
                 let body = body_of(u, b.decls[s.decl.to_u64()])
-                if body.1 != 0 || s.decl == 0 { doc.bodies.push(Body { lo: body.0, hi: body.1, decl: s.decl, exported: way_out(own, b.decls[s.decl.to_u64()].symbol) }) }
+                if body.1 != 0 || s.decl == 0 { doc.bodies.push(Body { lo: body.0, hi: body.1, decl: s.decl, exported: way_out(own, b.decls[s.decl.to_u64()].symbol), runs: when_loaded(u, b.decls[s.decl.to_u64()]) }) }
             }
         }
         doc.used.push(s.unit.to_u64() << 32 | s.decl.to_u64())
@@ -128,7 +128,7 @@ fn overrides(p: project.Program, id: u32, told: Vec<infer.Override>) -> Vec<Over
 
 /// What a member stands for, by names others know. One without a name stands for something itself.
 fn named_bases(p: project.Program, told: Vec<infer.Override>, base: project.Ref, mut out: Vec<(u32, u32)>, depth: u32) {
-    if p.about(base.unit).library { out.push((0, 0)); return }
+    if base == infer.NOWHERE || p.about(base.unit).library { out.push((0, 0)); return }
     let own = named_decls(p, base)
     for decl in own { out.push((base.unit, decl)) }
     if own.len() != 0 || depth == MOST_BASES { return }

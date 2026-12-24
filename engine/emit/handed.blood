@@ -1,0 +1,101 @@
+namespace emit
+
+// Whether the module that an import gives goes somewhere as a whole. Whoever gets it can use any export of it.
+
+enum Goes {
+    /// Nowhere, or straight to some of its members.
+    Apart,
+    Whole,
+    /// To the variable or parameter with this symbol.
+    Held(u32),
+}
+
+/// Where the value of an expression goes.
+fn goes(u: project.Unit, value: u32) -> Goes {
+    let nodes = u.tree.nodes
+    let at = value
+    let up = u.bound.parent[at.to_u64()]
+    while nodes[up.to_u64()].kind is .Paren | .NonNull | .As | .Satisfies { at = up; up = u.bound.parent[at.to_u64()] }
+    let role = nodes[at.to_u64()].role
+    match nodes[up.to_u64()].kind {
+        .Access | .QualifiedName => if role is .Expr | .Left { .Apart } else { .Whole },
+        .ExpressionStatement | .Unary | .If | .While | .TypeQuery => .Apart,
+        .Conditional if role is .Cond => .Apart,
+        .VarDecl => to_name(u, up),
+        .Assignment => {
+            if role is .Left { return .Apart }
+            let left = nodes[up.to_u64()].first
+            if nodes[left.to_u64()].kind is .Ident && u.bound.of[left.to_u64()] != 0 { .Held(u.bound.of[left.to_u64()]) } else { .Whole }
+        }
+        _ => .Whole,
+    }
+}
+
+/// Where what a variable or a parameter is given goes: `m`, or `{ a, b: c }`, which takes it apart.
+fn to_name(u: project.Unit, node: u32) -> Goes {
+    let nodes = u.tree.nodes
+    let name = nodes[ts.child(nodes, node, .Name).to_u64()]
+    if name.kind is .Ident { return .Held(u.bound.decls[u.bound.of[node.to_u64()].to_u64()].symbol) }
+    if !(name.kind is .ObjectPattern) { return .Whole }
+    let at = name.first
+    while at != 0 {
+        let k = nodes[at.to_u64()]
+        if k.has(ts.REST) || nodes[k.first.to_u64()].kind is .ComputedName { return .Whole }
+        at = k.next
+    }
+    .Apart
+}
+
+/// Whether a `require` hands over the module. A variable that holds it stands for the module itself.
+fn requires_whole(u: project.Unit, call: u32) -> bool {
+    let nodes = u.tree.nodes
+    if ts.required_path(u.source(), call) == 0 { return false }
+    let at = u.bound.parent[call.to_u64()]
+    if !(nodes[at.to_u64()].kind is .Assignment | .PropertyAssignment | .SpreadAssignment) { return goes(u, call) is .Whole }
+    // `module.exports = require('./x')`, on its own or for one name
+    while nodes[at.to_u64()].kind is .PropertyAssignment | .SpreadAssignment | .Object { at = u.bound.parent[at.to_u64()] }
+    while nodes[at.to_u64()].kind is .Assignment {
+        if !(ts.given_out(u.source(), nodes[at.to_u64()].first) is .Nothing) { return false }
+        at = u.bound.parent[at.to_u64()]
+    }
+    true
+}
+
+/// Whether `await import('./x')` or `import('./x').then(…)` hands over the module, by way of a variable too.
+/// Where a promise that is passed on ends up is not followed.
+fn imports_whole(u: project.Unit, call: u32) -> bool {
+    let nodes = u.tree.nodes
+    if !(nodes[ts.child(nodes, call, .Expr).to_u64()].kind is .ImportKeyword) { return false }
+    let at = call
+    let up = u.bound.parent[at.to_u64()]
+    while nodes[up.to_u64()].kind is .Paren { at = up; up = u.bound.parent[at.to_u64()] }
+    let given: Goes = match nodes[up.to_u64()].kind {
+        .Await => goes(u, up),
+        .Access if nodes[at.to_u64()].role is .Expr => to_callback(u, up),
+        _ => .Apart,
+    }
+    match given {
+        .Apart => false,
+        .Whole => true,
+        .Held(symbol) => {
+            for i in 1..nodes.len() {
+                if !(nodes[i].kind is .Ident) || u.bound.of[i] != symbol { continue }
+                let declared = nodes[i].role is .Name && nodes[u.bound.parent[i].to_u64()].kind is .VarDecl | .Parameter
+                if !declared && !(goes(u, i.to_u32()) is .Apart) { return true }
+            }
+            false
+        }
+    }
+}
+
+/// The same for `promise.then(callback)`.
+fn to_callback(u: project.Unit, access: u32) -> Goes {
+    let nodes = u.tree.nodes
+    let call = u.bound.parent[access.to_u64()]
+    if !(nodes[call.to_u64()].kind is .Call) || !std.slice.eq(ts.text(u.src, nodes[ts.child(nodes, access, .Name).to_u64()]), b"then") { return .Apart }
+    let callback = ts.child(nodes, call, .Arg)
+    if callback == 0 { return .Apart }
+    if !(nodes[callback.to_u64()].kind is .Arrow | .FunctionExpression) { return .Whole }
+    let first = ts.child(nodes, callback, .Param)
+    if first == 0 { .Apart } else { to_name(u, first) }
+}

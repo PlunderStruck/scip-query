@@ -48,19 +48,22 @@ interface ProjectFileReadOptions {
   inputKind?: string;
 }
 
+/** One call to the system instead of one per folder. On Windows it would spell out short names, which others keep. */
+const physicalPath = process.platform === 'win32' ? realpathSync : realpathSync.native;
+
 export function resolveProjectFile(
   projectRoot: string,
   candidatePath: string,
   opts: ProjectFileReadOptions = {},
 ): ResolvedProjectFile {
   const relativePath = normalizeSafeProjectRelativePath(candidatePath);
-  const canonicalProjectRoot = cachedCanonicalProjectRoot(projectRoot, () => realpathSync(projectRoot));
+  const canonicalProjectRoot = cachedCanonicalProjectRoot(projectRoot, () => physicalPath(projectRoot));
   const joinedPath = resolve(canonicalProjectRoot, ...relativePath.split('/'));
   if (!isPathInsideProject(canonicalProjectRoot, joinedPath) || joinedPath === canonicalProjectRoot) {
     throw new UnsafeProjectPathError(candidatePath, 'outside-project');
   }
 
-  const absolutePath = realpathSync(joinedPath);
+  const absolutePath = physicalPath(joinedPath);
   if (!isPathInsideProject(canonicalProjectRoot, absolutePath) || absolutePath === canonicalProjectRoot) {
     throw new UnsafeProjectPathError(candidatePath, 'outside-project');
   }

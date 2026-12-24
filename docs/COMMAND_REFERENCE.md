@@ -233,32 +233,17 @@ scip-query similar createReader openReader
 
 ### `dead [scope]`
 
-Files and code nothing uses, or only tests use.
+Files and code nothing uses, with all that only they needed, and what only tests use.
 
-| Option          | What it does                                                                 |
-| --------------- | ---------------------------------------------------------------------------- |
-| `--min-loc <n>` | Leave out what is shorter than this many lines                               |
-| `--exports`     | Also exports only their own file uses                                        |
-| `--full`        | Print every row, not the 30 largest of each kind, and what imports the files |
+| Option      | What it does                                                                           |
+| ----------- | -------------------------------------------------------------------------------------- |
+| `--patch`   | Print a patch for git apply that takes it out, once the compiler finds nothing missing |
+| `--exports` | Also exports only their own file uses                                                  |
+| `--full`    | Print every row, not the 30 largest of each kind, and what used each of them           |
 
 ```bash
 scip-query dead
-scip-query dead src/lib --min-loc 10
-```
-
-### `cleanup-plan [scope]`
-
-What to delete: unused files and code, and everything only they needed.
-
-| Option     | What it does                                                                          |
-| ---------- | ------------------------------------------------------------------------------------- |
-| `--verify` | Check that nothing left behind needs what goes, with the compiler and nothing written |
-| `--patch`  | Check it, then print it as a patch for git apply                                      |
-| `--full`   | Print every row, and what used each of them                                           |
-
-```bash
-scip-query cleanup-plan src/legacy
-scip-query cleanup-plan --patch | git apply
+scip-query dead src/legacy --patch | git apply
 ```
 
 ### `cycles`

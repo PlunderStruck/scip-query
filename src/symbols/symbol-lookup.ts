@@ -36,10 +36,6 @@ export function resolveSymbol(db: ScipDatabase, pattern: string): SymbolResoluti
 export const findFirstSymbolMatch = (db: ScipDatabase, pattern: string): SymbolMatch | null =>
   resolveSymbol(db, pattern).match;
 
-export function findExactSymbolMatch(db: ScipDatabase, symbol: string): SymbolMatch | null {
-  return declarationsOf(db, 'symbol', [symbol])[0] ?? null;
-}
-
 /** The first declaration of each symbol. */
 export const symbolsById = (db: ScipDatabase, ids: readonly number[]): Map<number, SymbolMatch> =>
   new Map(

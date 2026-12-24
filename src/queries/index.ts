@@ -7,7 +7,6 @@ export { cycles } from './graph/cycles.js';
 export { analyzeArchitectureGraph, architecture, architectureFindingIdentities } from './graph/architecture.js';
 export { callGraph } from './navigation/call-graph.js';
 export { affected } from './graph/affected.js';
-export { cleanupPlan } from './cleanup/cleanup-plan.js';
 export { coChange } from './cleanup/co-change.js';
 export { repositoryContext } from './impact/context.js';
 export { createBaseContentReader, readBaseContents } from '../analysis/base-content.js';
@@ -17,7 +16,7 @@ export { codeBatch } from './navigation/code.js';
 export type { RefResult, RelatedMember } from './navigation/refs.js';
 export type { DepResult } from './navigation/deps.js';
 export type { SystemLink, SystemMap, SystemPart } from './navigation/system.js';
-export type { UnusedCode, UnusedDeclaration, UnusedFile, UnusedReport } from './cleanup/unused.js';
+export type { UnusedDeclaration, UnusedFile } from './cleanup/unused.js';
 export type { OutlineNode } from './navigation/outline.js';
 export type { CycleStep, DependencyCycle } from './graph/cycles.js';
 export type {
@@ -45,7 +44,8 @@ export type {
 } from './navigation/code.js';
 export type { LiteralValue } from './navigation/literal-values.js';
 export type { AffectedResult } from './graph/affected.js';
-export type { CleanupPlan, PlannedDeclaration, PlannedFile } from './cleanup/cleanup-plan.js';
+export type { DeadCode, MentionedFile } from './cleanup/dead.js';
+export type { Removable, RemovableDeclaration, RemovableFile } from './cleanup/removable.js';
 export type { CoChange, CoChangeOptions, CoChangePair } from './cleanup/co-change.js';
 export type {
   ContextEdge,

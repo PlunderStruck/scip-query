@@ -1,14 +1,15 @@
-/** Checks that a cleanup plan leaves nothing broken behind, and writes it as a patch. */
+/** Checks that taking out unused code leaves nothing broken behind, and writes it as a patch. */
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
-import type { CleanupPlan } from '../../queries/cleanup/cleanup-plan.js';
+import type { Removable } from '../../queries/cleanup/removable.js';
 import { readSourceTextUncached } from '../../source/source-text.js';
 import type { ScipDatabase } from '../../storage/db.js';
+import type { FileEdits } from './kept-loads.js';
 import { danglingNames, type DanglingName } from './name-check.js';
 import { checkWithTools, detectCheckers, type CheckerOutcome } from './project-checkers.js';
-import { filesAtRisk, goneNames, removalEdits, type FileEdits } from './removal-edits.js';
+import { filesAtRisk, goneNames, removalEdits } from './removal-edits.js';
 
 export interface CleanupVerification {
   /** Whether everything the plan touches was checked and nothing was found. */
@@ -28,7 +29,7 @@ const COMPILED = /\.[cm]?[jt]sx?$/;
 
 export function verifyCleanup(
   db: ScipDatabase,
-  plan: CleanupPlan,
+  plan: Removable,
 ): { verification: CleanupVerification; edits: FileEdits } {
   const { projectRoot } = db.config;
   const edits = removalEdits(db, plan);

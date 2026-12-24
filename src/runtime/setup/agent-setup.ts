@@ -88,7 +88,7 @@ const AGENT_INSTRUCTIONS = `## scip-query
 - To find your way, use \`scip-query system [folder]\` for the parts and their dependencies, and \`outline <file>\` for one file.
 - Before you write a helper, look for one that exists. After you wrote it, \`scip-query similar <file>\` shows whether it repeats something.
 - After a change, run \`scip-query review\` for what it did to complexity, repeated code and imports, and \`scip-query diff-impact\` for the files that use what you changed. Add \`--base <commit>\` for changes that are already committed. Run \`scip-query architecture\` when files depend on each other in a new way.
-- To clean up, use \`scip-query health\`, \`dead\` and \`cleanup-plan\`. They cannot see a use that happens only by name at run time, such as a file that a framework loads. Check that before you delete.
+- To clean up, start with \`scip-query health\` and \`dead\`. \`scip-query dead --patch | git apply\` takes out what nothing uses and what only that needed, once the compiler finds nothing missing. What something outside the code names, such as a setting or a comment, stands apart with the place.
 - Name a symbol as \`name\`, \`Class.method\`, \`src/file.ts/name\` or \`src/file.ts:42\`. When a name fits several, the answer says which one it took and what the others are.
 - \`--json\` prints any result for a program, and \`scip-query <command> --help\` explains a command.
 - Fix a finding or accept it with \`scip-query suppress\` and the reason, and commit the record it writes. Do not raise limits or widen architecture rules to silence one.`;

@@ -27,7 +27,8 @@ pub struct Span { at: u32, len: u32 }
 pub const NONE: Span = Span { at: 0, len: 0xFFFFFFFF }
 pub fn Span.exists(s: Span) -> bool { s.len != 0xFFFFFFFF }
 
-/// Everything a name stands for: one declaration, or several that merge.
+/// Everything a name stands for: one declaration, or several that merge. A name that a file both imports and declares,
+/// once as a type and once as a value, has two.
 @derive(Copy)
 pub struct Symbol {
     /// Hash of the name; 0 when only running the program tells it.
@@ -338,7 +339,7 @@ fn Bound.scope_slot(b: Bound, name: u64) -> u64 { name >> 8 & (b.slots.len() - 1
 @inline @overflow(wrap)
 fn Bound.member_slot(b: Bound, table: u32, name: u64) -> u64 { ((name >> 8) ^ ((table.to_u64() + 1) * 0x9E3779B1)) & (b.slots.len() - 1) }
 
-/// The symbol `name` has in `table`, or 0.
+/// The symbol `name` has in `table`, or 0. One declared there comes before one that is imported.
 @inline
 pub fn Bound.find(b: Bound, table: u32, name: u64, on_class: bool) -> u32 {
     let found = b.find_from(b.member_slot(table, name), table, name, on_class)
@@ -348,13 +349,21 @@ pub fn Bound.find(b: Bound, table: u32, name: u64, on_class: bool) -> u32 {
 @inline
 fn Bound.find_from(b: Bound, slot: u64, table: u32, name: u64, on_class: bool) -> u32 {
     let at = b.slots[slot]
+    let imported: u32 = 0
     while at != 0 {
         let s = b.symbols[at.to_u64()]
-        if s.name == name && s.table == table && ((s.flags & ON_CLASS) != 0) == on_class { return at }
+        if s.name == name && s.table == table && ((s.flags & ON_CLASS) != 0) == on_class {
+            if !s.is_import() { return at }
+            imported = at
+        }
         at = s.chain
     }
-    0
+    imported
 }
+
+/// Whether an import statement makes it. `const x = require('x')` declares its name.
+@inline
+fn Symbol.is_import(s: Symbol) -> bool { (s.flags & ALIAS) != 0 && s.first == 0 }
 
 fn Binder.symbol(mut b: Binder, table: u32, name: u64, flags: u32) -> u32 {
     let id = b.b.symbols.len().to_u32()
@@ -371,7 +380,7 @@ fn Binder.symbol(mut b: Binder, table: u32, name: u64, flags: u32) -> u32 {
 /// Record that `node` declares `name` in `table`. Declarations sharing a name merge.
 fn Binder.declare(mut b: Binder, table: u32, name: u64, flags: u32, node: u32, name_node: u32, text: Span) -> u32 {
     let symbol = if name == 0 { 0 } else { b.b.find(table, name, (flags & ON_CLASS) != 0) }
-    if symbol == 0 { symbol = b.symbol(table, name, flags) }
+    if symbol == 0 || b.b.symbols[symbol.to_u64()].is_import() { symbol = b.symbol(table, name, flags) }
     b.attach(symbol, flags, node, name_node, text)
 }
 
@@ -401,7 +410,7 @@ fn Bound.meant(b: Bound, m: Mention, meaning: u32) -> u32 {
     while at != 0 {
         let s = b.symbols[at.to_u64()]
         if s.name == m.name && (s.flags & MEMBER) == 0 && (s.flags & (meaning | ALIAS)) != 0
-            && s.table <= m.table && (best == 0 || s.table >= nearest) && m.table <= b.tables[s.table.to_u64()].end {
+            && s.table <= m.table && (best == 0 || s.table > nearest || (s.table == nearest && !s.is_import())) && m.table <= b.tables[s.table.to_u64()].end {
             best = at
             nearest = s.table
         }

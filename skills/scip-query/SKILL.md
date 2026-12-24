@@ -25,7 +25,8 @@ Read files and search for text with your usual tools. Every command updates the 
 | What my changes did to complexity, repeated code and imports | `scip-query review`                        |
 | Which files use what I changed                               | `scip-query diff-impact`                   |
 | Which files change together although no import connects them | `scip-query co-change <file>`              |
-| What nothing uses, and what can go with it                   | `scip-query dead`, `cleanup-plan`          |
+| What nothing uses, with all that only it needed              | `scip-query dead`                          |
+| Take that out, checked by the compiler                       | `scip-query dead --patch \| git apply`     |
 | Exports only their own file uses                             | `scip-query dead --exports`                |
 | What is worth fixing                                         | `scip-query health`                        |
 | Import circles, and the project's own dependency rules       | `scip-query cycles`, `architecture`        |
@@ -45,7 +46,7 @@ A name below a folder is a file in it, a number is a line, and a name with a col
 
 - A listed use was resolved, not guessed, so there is no need to confirm it with a text search. Lines that may use a method on a value of unknown type stand apart, below the rest.
 - `Also declared by …` and `Uses may also go through …` name the same member in derived and in base types. Their uses are not in the list. A rename has to change all of them.
-- No command sees a use that happens only by name at run time: a file a framework loads by its place, a computed method name, a string in a config. Search for the name as text before you delete what `dead` or `cleanup-plan` lists.
+- No command sees a use that happens only by name at run time: a file a framework loads by its place, a computed method name, a string in a config. `dead` looks for the names of files and methods in settings, scripts and strings, and lists what it finds apart.
 - `similar` compares structure. Whether two functions mean the same is for you to judge.
 
 ## Find out how something works
