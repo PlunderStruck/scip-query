@@ -37,11 +37,14 @@ This version replaces most of the tool. It has 13 commands instead of 81, one fo
 - `dead` leaves values alone whose making does something, such as `const app = register()`, and says how many there are.
 - `dead` lists code that only tests use separately.
 - `dead` follows what a package publishes: `exports` with its patterns, `main`, `files`, and compiled paths back to their source. A `"./*"` in `exports` no longer hides everything. Where a published package has no `exports`, `dead` says that others may load its files by path.
+- What a private package of the project offers and nothing uses is dead as well: npm does not publish it, so nobody else can ask for it. For packages that are published, `dead` says how much of what they offer nothing here uses, and `dead --published` lists it and takes it out.
 - `refs` names the lines that call a method of the same name on a value of unknown type, and `dead` does not report such a method.
 - `refs` prints the code of each line, so that a second look is not needed. For a member of a class or interface it names the base and derived types that declare it as well, each with the number of its own uses.
 - A file may import a type and declare a value of the same name. Uses of the value now lead to it, not to the import.
 - A key of an object literal and an attribute of JSX count as uses of the property they fill, also inside generic calls, and so does `'name' in value`. `refs` calls them `key`.
-- `trace` follows types and constants as well as calls, functions that are handed to somebody else, and handlers written in place: `trace '/api/pay'` starts from the route. It marks what runs only perhaps, through an interface or a base class.
+- `trace` follows types and constants as well as calls, functions that are handed to somebody else, and handlers written in place: `trace '/api/pay'` starts from the route, and `trace '/members/:id'` names every method of it. For a URL, or a text that nothing has exactly, it names the routes that are most like it. It marks what runs only perhaps, through an interface or a base class.
+- `trace <from> <to>` shows the longer ways too, as far as there is room, and all of them with `--full`. The shortest way is often a detour, such as the one an error takes. A call through an interface counts as one step to what stands behind it.
+- The overloads of a function are one declaration, with the number of them behind the first.
 - An import whose names are only used as types counts as a type import, as the compiler has it. Circles that are closed only by such imports, by an `import()` or by a `require()` inside a function do no harm and are not reported anymore. In VS Code that leaves 24 circles of 130.
 - Files that a path put together leads to count as used: ``import(`./pages/${name}.js`)``, `require('./' + name)`, `import.meta.glob` and `require.context`.
 - `map <file>` nests declarations as the file does, with the number of files that use each.
@@ -100,7 +103,7 @@ Times of whole commands in a project with 17,000 files, before and after: a full
 ### Smaller changes
 
 - `scip-query --help` groups the commands by what they are for, and `--help` of a command shows examples.
-- Commands work from any folder of the project.
+- Commands give the same answer in every folder of a project, and take paths from that folder as well as from the root. The project is the nearest folder with a `.scipquery.json` or a repository. A folder that the repository ignores is a project of its own.
 - The daily check for a new version runs in the background and can be turned off with `SCIP_QUERY_UPDATE_CHECK=0`.
 - `suppress` refuses a finding that does not exist and records the reason in a file of its own.
 - `uninstall` removes exactly what `setup` wrote.

@@ -11,31 +11,48 @@ export interface PackageFile {
   folder: string;
   name: string | undefined;
   dependencies: ReadonlySet<string>;
-  /** Paths and patterns others can import or run. */
+  /** Paths and patterns others can import. */
   published: readonly string[];
+  /** Files that its commands run. */
+  commands: readonly string[];
   /** What npm puts into the package, when the package says so. */
   shipped: readonly string[] | undefined;
+  /** npm refuses to publish it, so only this project can import it. */
+  isPrivate: boolean;
   /** Nothing in it keeps others from loading any file it ships: it is not private and has no `exports`. */
   open: boolean;
+}
+
+/** Fields that name what others can import. */
+const OFFERS = ['main', 'module', 'types', 'typings', 'browser', 'react-native', 'exports'];
+
+/** A package.json without what it says about what it offers and ships. The rest, such as its scripts, runs files. */
+export function withoutOffers(text: string): string {
+  const manifest = parse(text);
+  if (!manifest) return text;
+  for (const field of [...OFFERS, 'bin', 'files', 'publishConfig', 'typesVersions']) delete manifest[field];
+  return JSON.stringify(manifest, null, 2);
+}
+
+function parse(text: string): Record<string, unknown> | null {
+  try {
+    const manifest: unknown = JSON.parse(text);
+    return manifest !== null && typeof manifest === 'object' ? (manifest as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 }
 
 export const readPackages = (root: string, files: readonly string[]): PackageFile[] =>
   files.filter((file) => PACKAGE_FILE.test(file)).flatMap((file) => readPackage(root, file));
 
 function readPackage(root: string, file: string): PackageFile[] {
-  let manifest: Record<string, unknown>;
-  try {
-    manifest = JSON.parse(readFileSync(join(root, file), 'utf8')) as Record<string, unknown>;
-  } catch {
-    return [];
-  }
-  if (manifest === null || typeof manifest !== 'object') return [];
+  const manifest = parse(readText(join(root, file)));
+  if (!manifest) return [];
   const named = ['dependencies', 'devDependencies', 'peerDependencies'].flatMap((field) =>
     Object.keys(manifest[field] ?? {}),
   );
-  const published = ['main', 'module', 'types', 'typings', 'browser', 'react-native', 'exports', 'bin'].flatMap(
-    (field) => strings(manifest[field]),
-  );
+  const published = OFFERS.flatMap((field) => strings(manifest[field]));
   // This is what Node.js loads when neither says otherwise.
   if (!manifest['main'] && !manifest['exports']) published.push('index.js');
   return [
@@ -44,6 +61,8 @@ function readPackage(root: string, file: string): PackageFile[] {
       name: strings(manifest['name'])[0],
       dependencies: new Set(named),
       published,
+      commands: strings(manifest['bin']),
+      isPrivate: manifest['private'] === true && !manifest['publishConfig'],
       shipped: Array.isArray(manifest['files']) ? strings(manifest['files']) : undefined,
       open: manifest['private'] !== true && !manifest['exports'],
     },
@@ -66,6 +85,14 @@ export function openPackages(db: ScipDatabase, files: Iterable<string>): string[
     if (within(home.shipped)(home.folder ? file.slice(home.folder.length + 1) : file)) found.add(home.name);
   }
   return [...found].sort();
+}
+
+function readText(path: string): string {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return '';
+  }
 }
 
 const strings = (value: unknown): string[] =>

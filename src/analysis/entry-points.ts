@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { projectFiles } from '../platform/project-listing.js';
 import type { ScipDatabase } from '../storage/db.js';
 import { entryRoots } from './entry-roots.js';
-import { folderOf, PACKAGE_FILE, type PackageFile, readPackages } from './package-files.js';
+import { folderOf, PACKAGE_FILE, type PackageFile, readPackages, withoutOffers } from './package-files.js';
 import { SourcePaths } from './source-paths.js';
 
 /**
@@ -41,8 +41,6 @@ const POLICIES = /(?:^|\/)(?:\.scipquery|\.eslintrc|\.dependency-cruiser|[jt]sco
 const RECORDS =
   /(?:^|[/._-])(?:lock|baseline|snapshot|report|cache|history|results?|coverage|manifest-?lock)s?(?:$|[._-])/i;
 const IS_FILE = /\.[cm]?[jt]sx?$/;
-/** What `package.json` says about its files without naming one: `"./button": {` and `"./src/*.js"` in `exports`, and what npm ships. */
-const NOT_NAMED = /"\.\/[^"\n]*"(?=\s*:)|"\.\/[^"\s]*\*[^"\s]*"|"files"\s*:\s*\[[^\]]*\]/g;
 const COMPONENT = /\.(?:vue|svelte|astro|mdx)$/;
 const MAX_LAUNCH_BYTES = 1_000_000;
 
@@ -121,18 +119,39 @@ const FRAMEWORKS: readonly Framework[] = [
 /** Edge functions Supabase deploys by folder, whatever package.json says. */
 const SUPABASE_FUNCTION = new RegExp(`(?:^|/)supabase/functions/[^/]+/index${CODE}`);
 
+/** How a package lets others import a file. */
+export interface Offer {
+  folder: string;
+  /** Only this project can import it. */
+  isPrivate: boolean;
+  /** Whether package.json names the file, and not only a pattern such as `./*` that it fits. */
+  isNamed: boolean;
+}
+
+export interface Entry {
+  /** Why something loads the file, the reason that says most first. */
+  reasons: EntryReason[];
+  /** Packages behind the reason `package`, unless a command of one runs the file. */
+  offers: Offer[];
+}
+
 /** Why each file that something loads is loaded. `files` are the TypeScript and JavaScript files of the project. */
-export function entryPoints(db: ScipDatabase, files: readonly string[]): Map<string, EntryReason> {
+export function entryPoints(db: ScipDatabase, files: readonly string[]): Map<string, Entry> {
   const { projectRoot: root } = db.config;
   const configured = entryRoots(db.config);
   const all = projectFiles(root);
   const paths = new SourcePaths(files);
   const packages = readPackages(root, all);
-  const reasons = new Map<string, EntryReason>();
+  const entries = new Map<string, Entry>();
   const add = (reason: EntryReason, found: Iterable<string>): void => {
-    for (const file of found) if (!reasons.has(file)) reasons.set(file, reason);
+    for (const file of found) {
+      const entry = entries.get(file) ?? { reasons: [], offers: [] };
+      if (!entry.reasons.includes(reason)) entry.reasons.push(reason);
+      entries.set(file, entry);
+    }
   };
 
+  const commandFiles: string[] = [];
   add(
     'configured',
     files.filter((file) => configured.hasFile(file)),
@@ -141,9 +160,18 @@ export function entryPoints(db: ScipDatabase, files: readonly string[]): Map<str
     'test',
     files.filter((file) => TEST_ENTRY.test(file)),
   );
-  for (const { folder, published, shipped } of packages)
-    for (const target of [...published, ...(shipped?.filter((place) => IS_FILE.test(place)) ?? [])])
-      add('package', paths.published(target, folder, shipped));
+  for (const { folder, published, commands, shipped, isPrivate } of packages) {
+    for (const target of [...published, ...(shipped?.filter((place) => IS_FILE.test(place)) ?? [])]) {
+      const found = paths.published(target, folder, shipped);
+      add('package', found);
+      for (const file of found) entries.get(file)!.offers.push({ folder, isPrivate, isNamed: !target.includes('*') });
+    }
+    for (const target of commands) {
+      const found = paths.published(target, folder, shipped);
+      add('package', found);
+      commandFiles.push(...found);
+    }
+  }
   for (const framework of FRAMEWORKS) add('framework', frameworkFiles(root, framework, packages, files, all));
   add(
     'framework',
@@ -155,7 +183,8 @@ export function entryPoints(db: ScipDatabase, files: readonly string[]): Map<str
   );
   add('example', files.filter(isExample));
   add('launch', launchedFiles(root, all, packages, paths, new Set(files)));
-  return reasons;
+  for (const file of commandFiles) entries.get(file)!.offers = [];
+  return entries;
 }
 
 /** What scripts, workflows, pages, components and settings name. */
@@ -173,7 +202,7 @@ function* launchedFiles(
     (PACKAGE_SETTINGS.test(file) && packageFolders.has(folderOf(file)) && !RECORDS.test(file) && !POLICIES.test(file));
   for (const file of all) {
     const text = !code.has(file) && launches(file) ? readSmall(join(root, file)) : null;
-    if (text !== null) yield* leadingFrom(file, PACKAGE_FILE.test(file) ? text.replace(NOT_NAMED, '') : text, paths);
+    if (text !== null) yield* leadingFrom(file, PACKAGE_FILE.test(file) ? withoutOffers(text) : text, paths);
   }
 }
 

@@ -7,7 +7,7 @@ import { groupBy } from '../../domain/group-by.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { pathScope } from '../../storage/scip-documents.js';
 import { unusedByReference } from './unused-by-reference.js';
-import { plain, type ProjectUse, type SourceRange, type UnusedDeclaration } from './unused.js';
+import { type OpenFiles, plain, type ProjectUse, type SourceRange, type UnusedDeclaration } from './unused.js';
 import { type Piece, UseGraph } from './use-graph.js';
 
 export interface RemovableFile {
@@ -33,6 +33,8 @@ export interface Removable {
   declarations: RemovableDeclaration[];
   /** These stay, with all they need: taking them out would change what the program does. */
   unread: UnreadDeclaration[];
+  /** Exports that nothing here uses. They stay because users of a published package may. */
+  published: UnusedDeclaration[];
 }
 
 /** `scope` limits what it starts from. What only that needed goes with it, wherever it is. */
@@ -50,7 +52,8 @@ export function removable(db: ScipDatabase, project: ProjectUse, scope: string |
   ];
   const graph = new UseGraph(db, pieces, project.importersOf, project.overrides);
   const live = graph.neededFromOutside();
-  const unread = keepIntended(project, graph, live);
+  const published = onlyPublished(project, graph, new Set(live));
+  const unread = keepIntended(project, graph, live, project.open);
 
   const inScope = pathScope(db, scope);
   if (scope !== undefined) {
@@ -67,10 +70,11 @@ export function removable(db: ScipDatabase, project: ProjectUse, scope: string |
   }
   const gone = pieces.filter((piece) => !live.has(piece));
   return {
-    ...goneOf(project, graph, gone),
+    ...goneOf(project, graph, gone, live),
     unread: unread
       .filter(({ file }) => inScope(file))
       .map(({ part }) => ({ ...plain(part!), runs: project.whatRuns(part!) })),
+    published: published.flatMap((piece) => (live.has(piece) && inScope(piece.file) ? plain(piece.part!) : [])),
   };
 }
 
@@ -81,15 +85,28 @@ const wholeLines = ({ startLine, endLine }: UnusedDeclaration): SourceRange => (
   endChar: 0,
 });
 
+/** Declarations that would go if published packages had no users. `live` is what other code needs, and grows. */
+function onlyPublished(project: ProjectUse, graph: UseGraph, live: Set<Piece>): Piece[] {
+  if (project.openAtHome === project.open) return [];
+  keepIntended(project, graph, live, project.openAtHome);
+  return graph.pieces.filter((piece) => piece.part && !live.has(piece) && !goesAlong(graph, piece, live));
+}
+
+/** Whether taking out its class takes a method along. */
+function goesAlong(graph: UseGraph, piece: Piece, live: ReadonlySet<Piece>): boolean {
+  const whole = graph.wholeOf(piece);
+  return whole !== undefined && !live.has(whole) && isInside(piece, whole);
+}
+
 /**
  * Declarations without a use can have another reason to be there. A method has one only as long as its class.
  * Gives those whose only reason is what making them does.
  */
-function keepIntended(project: ProjectUse, graph: UseGraph, live: Set<Piece>): Piece[] {
+function keepIntended(project: ProjectUse, graph: UseGraph, live: Set<Piece>, open: OpenFiles): Piece[] {
   const unused = (): Piece[] => graph.pieces.filter((piece) => piece.part && !live.has(piece));
   graph.spread(
     live,
-    unused().filter(({ part }) => project.isOpen(part!)),
+    unused().filter(({ part }) => project.isOpen(part!, open)),
   );
   const judged = new Set<Piece>();
   const unread: Piece[] = [];
@@ -98,7 +115,7 @@ function keepIntended(project: ProjectUse, graph: UseGraph, live: Set<Piece>): P
       const whole = graph.wholeOf(piece);
       if (judged.has(piece) || (whole && !live.has(whole))) return false;
       judged.add(piece);
-      return project.staysUnused(piece.part!, whole?.part);
+      return project.staysUnused(piece.part!, whole?.part, open);
     });
     if (kept.length > 0) {
       graph.spread(live, kept);
@@ -120,7 +137,12 @@ function keepIntended(project: ProjectUse, graph: UseGraph, live: Set<Piece>): P
   }
 }
 
-function goneOf(project: ProjectUse, graph: UseGraph, gone: readonly Piece[]): Omit<Removable, 'unread'> {
+function goneOf(
+  project: ProjectUse,
+  graph: UseGraph,
+  gone: readonly Piece[],
+  live: ReadonlySet<Piece>,
+): Omit<Removable, 'unread' | 'published'> {
   const isGone = new Set(gone);
   const partly = new Set(graph.pieces.flatMap((piece) => (isGone.has(piece) ? [] : piece.file)));
   const files: RemovableFile[] = [];
@@ -132,15 +154,11 @@ function goneOf(project: ProjectUse, graph: UseGraph, gone: readonly Piece[]): O
     const names = graph.usersOf(piece).map(nameOf);
     return [...new Set(names)].filter((name) => name !== nameOf(piece));
   };
-  const goesAlong = (piece: Piece): boolean => {
-    const whole = graph.wholeOf(piece);
-    return whole !== undefined && isGone.has(whole) && isInside(piece, whole);
-  };
   const declarations: RemovableDeclaration[] = [];
   const parts = gone.filter(({ declaration }) => declaration);
   for (const [file, pieces] of groupBy(parts, (piece) => piece.file)) {
     if (partly.has(file) || !pieces.every(({ part }) => part) || project.isMoreThanItsParts(file)) {
-      const apart = pieces.filter((piece) => !goesAlong(piece));
+      const apart = pieces.filter((piece) => !goesAlong(graph, piece, live));
       declarations.push(...apart.map((piece) => ({ ...plain(piece.declaration!), usedBy: usersOf(piece) })));
     } else {
       const inside = new Set(pieces.map(nameOf));

@@ -32,26 +32,27 @@ const deadCommandDescriptor = queryCommand<DeadReport>(
     options: [
       option('--patch', 'Print a patch for git apply that takes it out, once the compiler finds nothing missing'),
       option('--exports', 'Also exports only their own file uses'),
+      option('--published', 'Also what published packages offer and nothing here uses'),
       option('--full', `Print every row, not the ${ROWS} largest of each kind, and what used each of them`),
     ],
     examples: ['scip-query dead', 'scip-query dead src/legacy --patch | git apply'],
   },
   {
     query: ({ db, args, opts }) => {
-      const found = dead(db, { scope: optionalStringArg(args, 0) });
+      const found = dead(db, { scope: optionalStringArg(args, 0), published: booleanOptionValue(opts, 'published') });
       if (!booleanOptionValue(opts, 'patch') || isAllUsed(found)) return { found };
       const removal = { ...verifyCleanup(db, found), db };
       if (!removal.verification.ok) process.exitCode = 1;
       return { found, removal };
     },
-    toJson: ({ found: { needlessExports, openPackages, unknownLoads, ...rows }, removal }, { opts }) =>
+    toJson: ({ found: { needlessExports, published, openPackages, unknownLoads, ...rows }, removal }, { opts }) =>
       linesFromOne({
         ...rows,
         ...(booleanOptionValue(opts, 'exports') ? { needlessExports } : {}),
         openPackages,
         unknownLoads,
         totals: Object.fromEntries(
-          Object.entries({ ...rows, needlessExports }).map(([part, all]) => [
+          Object.entries({ ...rows, needlessExports, published }).map(([part, all]) => [
             part,
             { count: all.length, loc: linesOf(all) },
           ]),
@@ -61,9 +62,11 @@ const deadCommandDescriptor = queryCommand<DeadReport>(
       }),
     text: ({ found, removal }, { opts }) => {
       if (booleanOptionValue(opts, 'patch')) return printPatch(found, removal);
-      const view = { full: booleanOptionValue(opts, 'full'), exports: booleanOptionValue(opts, 'exports') };
+      const [full, exports, published] = ['full', 'exports', 'published'].map((name) => booleanOptionValue(opts, name));
+      const view = { full: full!, exports: exports!, published: published! };
       const rows = listed(found, view);
-      return sections(rows.length > 0 ? rows : [EVERYTHING_USED], notes(found, view));
+      const isAllInUse = rows.length + found.published.length === 0;
+      return sections(isAllInUse ? [EVERYTHING_USED] : rows, notes(found, view));
     },
   },
 );
@@ -71,6 +74,7 @@ const deadCommandDescriptor = queryCommand<DeadReport>(
 interface View {
   full: boolean;
   exports: boolean;
+  published: boolean;
 }
 
 const listed = (found: DeadCode, { full, exports }: View): string[] => {
@@ -95,14 +99,21 @@ const listed = (found: DeadCode, { full, exports }: View): string[] => {
 };
 
 /** What the rows leave out, and what to do next. */
-function notes(found: DeadCode, { full, exports }: View): string[] {
+function notes(found: DeadCode, { full, exports, published }: View): string[] {
   const { unread, needlessExports } = found;
   const lines = doubts(found);
+  if (published && !isAllUsed(found)) lines.push('Users of the published packages may need what these offer');
+  if (found.published.length > 0)
+    lines.push(
+      `Nothing here uses ${count(found.published.length, 'export')} of published packages, ${size(found.published)} in all (--published)`,
+    );
   if (unread.length > 0 && !full) lines.push(`${unreadOnes(unread)}: ${whatTheyRun(unread)} (--full)`);
   if (needlessExports.length > 0 && !exports)
     lines.push(`${count(needlessExports.length, 'export')} used only by their own file (--exports)`);
   if (!isAllUsed(found))
-    lines.push('Take out what nothing uses, checked by the compiler: scip-query dead --patch | git apply');
+    lines.push(
+      `Take out what nothing uses, checked by the compiler: scip-query dead${published ? ' --published' : ''} --patch | git apply`,
+    );
   return lines;
 }
 

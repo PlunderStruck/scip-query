@@ -1,5 +1,5 @@
 {
-  "digest": "d763580e3aca55a724efd377b5300acc349fd9f6d5c22e237bb89c400c4c4919",
+  "digest": "2a61d9a8cf011c9b34e091f1bdd07343266b1dd38fd549a9c678abf666611121",
   "kind": "scip-query-api-manifest",
   "schemaVersion": 1,
   "surface": {
@@ -25,7 +25,7 @@
           {
             "kind": "type",
             "name": "ScipQueryConfig",
-            "signature": "interface ScipQueryConfig {\n    dbPath: string;\n    projectRoot: string;\n    entryRoots?: EntryRootsConfig;\n    suppressions?: FindingSuppression[];\n    declaredCouplings?: DeclaredCouplingConfig[];\n    architecture?: ArchitectureConfig;\n}"
+            "signature": "interface ScipQueryConfig {\n    dbPath: string;\n    projectRoot: string;\n    folder?: string;\n    entryRoots?: EntryRootsConfig;\n    suppressions?: FindingSuppression[];\n    declaredCouplings?: DeclaredCouplingConfig[];\n    architecture?: ArchitectureConfig;\n}"
           },
           {
             "kind": "function",
@@ -141,7 +141,7 @@
           {
             "kind": "function",
             "name": "dead",
-            "signature": "declare function dead(db: ScipDatabase, { scope }?: {\n    scope?: string;\n}): DeadCode;"
+            "signature": "declare function dead(db: ScipDatabase, { scope, published: ownUsesOnly }?: {\n    scope?: string;\n    published?: boolean;\n}): DeadCode;"
           },
           {
             "kind": "type",
@@ -271,7 +271,7 @@
           {
             "kind": "type",
             "name": "Removable",
-            "signature": "interface Removable {\n    files: RemovableFile[];\n    declarations: RemovableDeclaration[];\n    unread: UnreadDeclaration[];\n}"
+            "signature": "interface Removable {\n    files: RemovableFile[];\n    declarations: RemovableDeclaration[];\n    unread: UnreadDeclaration[];\n    published: UnusedDeclaration[];\n}"
           },
           {
             "kind": "type",
@@ -341,12 +341,12 @@
           {
             "kind": "function",
             "name": "traceBetween",
-            "signature": "declare function traceBetween(db: ScipDatabase, first: string, second: string): TraceBetween | null;"
+            "signature": "declare function traceBetween(db: ScipDatabase, first: string, second: string, { room }?: Pick<TraceOptions, 'room'>): TraceBetween | null;"
           },
           {
             "kind": "type",
             "name": "TraceBetween",
-            "signature": "interface TraceBetween {\n    from: Traced;\n    to: Traced;\n    relation: 'leads' | 'led' | 'common' | 'none';\n    start: Traced | null;\n    ways: TraceNode[];\n}"
+            "signature": "interface TraceBetween {\n    from: Traced;\n    to: Traced;\n    relation: 'leads' | 'led' | 'common' | 'none';\n    start: Traced | null;\n    ways: TraceNode[];\n    complete: boolean;\n}"
           },
           {
             "kind": "type",
@@ -469,7 +469,7 @@
           {
             "kind": "function",
             "name": "dead",
-            "signature": "declare function dead(db: ScipDatabase, { scope }?: {\n    scope?: string;\n}): DeadCode;"
+            "signature": "declare function dead(db: ScipDatabase, { scope, published: ownUsesOnly }?: {\n    scope?: string;\n    published?: boolean;\n}): DeadCode;"
           },
           {
             "kind": "type",
@@ -660,7 +660,7 @@
         "types": "dist/queries/similar.d.ts"
       },
       "./queries/trace": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface Place {\n    id: string;\n    kind: 'file' | 'declaration' | 'handed' | 'decorated';\n    name: string;\n    file: string;\n    documentId: number;\n    startLine: number;\n    startChar: number;\n    endLine: number;\n    endChar: number;\n    around: Place | null;\n    symbol: SymbolMatch | null;\n    isFunction: boolean;\n    holdsCode: boolean;\n}\n\ninterface Step {\n    to: Place;\n    relationship: 'call' | 'possible-call' | 'use' | 'part';\n    site: {\n        file: string;\n        line: number;\n    };\n    through?: string;\n    within: string[];\n}\n\ninterface TraceNode {\n    symbol: string | null;\n    name: string;\n    file: string;\n    line: number;\n    relationship: Step['relationship'];\n    site: Step['site'];\n    through?: string;\n    within: string[];\n    next: TraceNode[];\n    omitted: number;\n    why?: 'elsewhere' | 'shared' | 'room';\n    packages: string[];\n    values: string[];\n}\n\ninterface Traced {\n    symbol: string | null;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n}\n\ninterface Trace extends Traced {\n    source: string | null;\n    packages: string[];\n    values: string[];\n    callers: TraceNode[];\n    tests: number;\n    callees: TraceNode[];\n}\n\ninterface TraceOptions {\n    depth?: number;\n    room?: number;\n}\n\ndeclare function trace(db: ScipDatabase, target: string, { depth, room }?: TraceOptions): Trace | null;\n\ninterface TraceBetween {\n    from: Traced;\n    to: Traced;\n    relation: 'leads' | 'led' | 'common' | 'none';\n    start: Traced | null;\n    ways: TraceNode[];\n}\n\ndeclare function traceBetween(db: ScipDatabase, first: string, second: string): TraceBetween | null;\n\nexport { trace, type Trace, traceBetween, type TraceBetween, type Traced, type TraceNode, type TraceOptions };\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface Place {\n    id: string;\n    kind: 'file' | 'declaration' | 'handed' | 'decorated';\n    name: string;\n    file: string;\n    documentId: number;\n    startLine: number;\n    startChar: number;\n    endLine: number;\n    endChar: number;\n    around: Place | null;\n    symbol: SymbolMatch | null;\n    isFunction: boolean;\n    holdsCode: boolean;\n}\n\ninterface Step {\n    to: Place;\n    relationship: 'call' | 'possible-call' | 'base' | 'use' | 'part';\n    site: {\n        file: string;\n        line: number;\n    };\n    through?: string;\n    within: string[];\n}\n\ninterface TraceNode {\n    symbol: string | null;\n    name: string;\n    file: string;\n    line: number;\n    relationship: Step['relationship'];\n    site: Step['site'];\n    through?: string;\n    within: string[];\n    next: TraceNode[];\n    omitted: number;\n    why?: 'elsewhere' | 'shared' | 'room';\n    packages: string[];\n    values: string[];\n}\n\ninterface Traced {\n    symbol: string | null;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n}\n\ninterface Trace extends Traced {\n    source: string | null;\n    packages: string[];\n    values: string[];\n    callers: TraceNode[];\n    tests: number;\n    callees: TraceNode[];\n}\n\ninterface TraceOptions {\n    depth?: number;\n    room?: number;\n}\n\ndeclare function trace(db: ScipDatabase, target: string, { depth, room }?: TraceOptions): Trace | null;\n\ninterface TraceBetween {\n    from: Traced;\n    to: Traced;\n    relation: 'leads' | 'led' | 'common' | 'none';\n    start: Traced | null;\n    ways: TraceNode[];\n    complete: boolean;\n}\n\ndeclare function traceBetween(db: ScipDatabase, first: string, second: string, { room }?: Pick<TraceOptions, 'room'>): TraceBetween | null;\n\nexport { trace, type Trace, traceBetween, type TraceBetween, type Traced, type TraceNode, type TraceOptions };\n",
         "exports": [
           {
             "kind": "function",
@@ -675,12 +675,12 @@
           {
             "kind": "function",
             "name": "traceBetween",
-            "signature": "declare function traceBetween(db: ScipDatabase, first: string, second: string): TraceBetween | null;"
+            "signature": "declare function traceBetween(db: ScipDatabase, first: string, second: string, { room }?: Pick<TraceOptions, 'room'>): TraceBetween | null;"
           },
           {
             "kind": "type",
             "name": "TraceBetween",
-            "signature": "interface TraceBetween {\n    from: Traced;\n    to: Traced;\n    relation: 'leads' | 'led' | 'common' | 'none';\n    start: Traced | null;\n    ways: TraceNode[];\n}"
+            "signature": "interface TraceBetween {\n    from: Traced;\n    to: Traced;\n    relation: 'leads' | 'led' | 'common' | 'none';\n    start: Traced | null;\n    ways: TraceNode[];\n    complete: boolean;\n}"
           },
           {
             "kind": "type",
@@ -785,7 +785,7 @@
     },
     "internalDeclarations": [
       {
-        "declaration": "interface InstallMethod {\n    label: string;\n    identity?: string;\n    destination?: string;\n    prerequisite: string;\n    binary: string;\n    args: string[];\n}\n\ntype SupportedLanguage = 'typescript' | 'javascript' | 'java' | 'scala' | 'kotlin' | 'rust' | 'python' | 'ruby' | 'go' | 'cpp' | 'c' | 'csharp' | 'vb' | 'dart' | 'php' | 'clojure';\n\ninterface IndexerConfig {\n    language: SupportedLanguage;\n    indexerBinary: string;\n    binaryAliases?: string[];\n    projectLocalBinaries?: string[];\n    checkCommand: string;\n    indexArgs: (opts: {\n        projectRoot: string;\n        outputPath: string;\n        indexerBinary: string;\n        configPath?: string;\n    }) => {\n        binary: string;\n        args: string[];\n    };\n    defaultOutputPath?: string;\n    markerFiles: string[];\n    installMethods?: InstallMethod[];\n    installUrl?: string;\n    bundledNpmPackage?: string;\n}\n\ninterface ScipQueryConfig {\n    dbPath: string;\n    projectRoot: string;\n    entryRoots?: EntryRootsConfig;\n    suppressions?: FindingSuppression[];\n    declaredCouplings?: DeclaredCouplingConfig[];\n    architecture?: ArchitectureConfig;\n}\n\ninterface ProjectConfig {\n    $schema?: string;\n    schemaVersion?: 2;\n    languages?: SupportedLanguage[];\n    indexerConcurrency?: number;\n    indexer?: Partial<Record<SupportedLanguage, IndexerOverrides>>;\n    dbPath?: string;\n    entryRoots?: EntryRootsConfig;\n    suppressions?: FindingSuppression[];\n    declaredCouplings?: DeclaredCouplingConfig[];\n    architecture?: ArchitectureConfig;\n}\n\ninterface ArchitectureBoundaryConfig {\n    name: string;\n    paths: string[];\n    maxFiles?: number;\n    subUnits?: 'directory' | 'file';\n}\n\ninterface ArchitectureConfig {\n    boundaries: ArchitectureBoundaryConfig[];\n    allowedDependencies?: Record<string, string[]>;\n    requireCompletePolicy?: boolean;\n    requireCompleteCoverage?: boolean;\n    requireAcyclic?: boolean;\n    requireResolvedBoundaries?: boolean;\n    requireMinimalPolicy?: boolean;\n    maxBoundaryFanOut?: number;\n    maxBoundaryFiles?: number;\n    testPaths?: string[];\n}\n\ninterface DeclaredCouplingConfig {\n    name: string;\n    files: string[];\n    reason?: string;\n}\n\ndeclare const SUPPRESSION_REASON_CODES: readonly [\n    \"accepted\",\n    \"entry-surface\",\n    \"generated-code\",\n    \"compatibility-shim\",\n    \"reflection-or-registration\",\n    \"test-fixture\",\n    \"intentional-twin\",\n    \"historical-coupling-ended\",\n    \"detector-counterexample\"\n];\n\ntype SuppressionReasonCode = (typeof SUPPRESSION_REASON_CODES)[number];\n\ntype SuppressionEvidenceKind = 'source' | 'config' | 'test' | 'graph';\n\ninterface SuppressionCounterevidence {\n    kind: SuppressionEvidenceKind;\n    referent: string;\n    claim: string;\n    contentHash?: string;\n    generation?: string;\n}\n\ninterface SuppressionDecision {\n    kind: 'automated-adjudication';\n    reasonCode: SuppressionReasonCode;\n    decidedBy: 'agent' | 'human';\n    policyVersion: 1;\n    evidence: SuppressionCounterevidence[];\n    invalidateOn: {\n        targetContentChange: boolean;\n        detectorMajorChange: boolean;\n    };\n}\n\ninterface FindingSuppression {\n    id?: string;\n    check?: string;\n    file?: string;\n    reason: string;\n    expiresAt?: string;\n    createdAt?: string;\n    decision?: SuppressionDecision;\n}\n\ninterface EntryRootsConfig {\n    pathPrefixes?: string[];\n    files?: string[];\n    symbolPatterns?: string[];\n    qualifiedVars?: string[];\n}\n\ninterface IndexerOverrides {\n    configPath?: string;\n}\n\nexport type { SupportedLanguage as a, ArchitectureConfig as A, IndexerConfig as I, ProjectConfig as P, ScipQueryConfig as S };\n",
+        "declaration": "interface InstallMethod {\n    label: string;\n    identity?: string;\n    destination?: string;\n    prerequisite: string;\n    binary: string;\n    args: string[];\n}\n\ntype SupportedLanguage = 'typescript' | 'javascript' | 'java' | 'scala' | 'kotlin' | 'rust' | 'python' | 'ruby' | 'go' | 'cpp' | 'c' | 'csharp' | 'vb' | 'dart' | 'php' | 'clojure';\n\ninterface IndexerConfig {\n    language: SupportedLanguage;\n    indexerBinary: string;\n    binaryAliases?: string[];\n    projectLocalBinaries?: string[];\n    checkCommand: string;\n    indexArgs: (opts: {\n        projectRoot: string;\n        outputPath: string;\n        indexerBinary: string;\n        configPath?: string;\n    }) => {\n        binary: string;\n        args: string[];\n    };\n    defaultOutputPath?: string;\n    markerFiles: string[];\n    installMethods?: InstallMethod[];\n    installUrl?: string;\n    bundledNpmPackage?: string;\n}\n\ninterface ScipQueryConfig {\n    dbPath: string;\n    projectRoot: string;\n    folder?: string;\n    entryRoots?: EntryRootsConfig;\n    suppressions?: FindingSuppression[];\n    declaredCouplings?: DeclaredCouplingConfig[];\n    architecture?: ArchitectureConfig;\n}\n\ninterface ProjectConfig {\n    $schema?: string;\n    schemaVersion?: 2;\n    languages?: SupportedLanguage[];\n    indexerConcurrency?: number;\n    indexer?: Partial<Record<SupportedLanguage, IndexerOverrides>>;\n    dbPath?: string;\n    entryRoots?: EntryRootsConfig;\n    suppressions?: FindingSuppression[];\n    declaredCouplings?: DeclaredCouplingConfig[];\n    architecture?: ArchitectureConfig;\n}\n\ninterface ArchitectureBoundaryConfig {\n    name: string;\n    paths: string[];\n    maxFiles?: number;\n    subUnits?: 'directory' | 'file';\n}\n\ninterface ArchitectureConfig {\n    boundaries: ArchitectureBoundaryConfig[];\n    allowedDependencies?: Record<string, string[]>;\n    requireCompletePolicy?: boolean;\n    requireCompleteCoverage?: boolean;\n    requireAcyclic?: boolean;\n    requireResolvedBoundaries?: boolean;\n    requireMinimalPolicy?: boolean;\n    maxBoundaryFanOut?: number;\n    maxBoundaryFiles?: number;\n    testPaths?: string[];\n}\n\ninterface DeclaredCouplingConfig {\n    name: string;\n    files: string[];\n    reason?: string;\n}\n\ndeclare const SUPPRESSION_REASON_CODES: readonly [\n    \"accepted\",\n    \"entry-surface\",\n    \"generated-code\",\n    \"compatibility-shim\",\n    \"reflection-or-registration\",\n    \"test-fixture\",\n    \"intentional-twin\",\n    \"historical-coupling-ended\",\n    \"detector-counterexample\"\n];\n\ntype SuppressionReasonCode = (typeof SUPPRESSION_REASON_CODES)[number];\n\ntype SuppressionEvidenceKind = 'source' | 'config' | 'test' | 'graph';\n\ninterface SuppressionCounterevidence {\n    kind: SuppressionEvidenceKind;\n    referent: string;\n    claim: string;\n    contentHash?: string;\n    generation?: string;\n}\n\ninterface SuppressionDecision {\n    kind: 'automated-adjudication';\n    reasonCode: SuppressionReasonCode;\n    decidedBy: 'agent' | 'human';\n    policyVersion: 1;\n    evidence: SuppressionCounterevidence[];\n    invalidateOn: {\n        targetContentChange: boolean;\n        detectorMajorChange: boolean;\n    };\n}\n\ninterface FindingSuppression {\n    id?: string;\n    check?: string;\n    file?: string;\n    reason: string;\n    expiresAt?: string;\n    createdAt?: string;\n    decision?: SuppressionDecision;\n}\n\ninterface EntryRootsConfig {\n    pathPrefixes?: string[];\n    files?: string[];\n    symbolPatterns?: string[];\n    qualifiedVars?: string[];\n}\n\ninterface IndexerOverrides {\n    configPath?: string;\n}\n\nexport type { SupportedLanguage as a, ArchitectureConfig as A, IndexerConfig as I, ProjectConfig as P, ScipQueryConfig as S };\n",
         "module": "config-types-<hash>.d.ts"
       },
       {
@@ -793,7 +793,7 @@
         "module": "db-<hash>.d.ts"
       },
       {
-        "declaration": "import { S as ScipDatabase } from \"./db-<hash>.js\";\n\ninterface Mention {\n    file: string;\n    line: number;\n}\n\ninterface UnusedFile {\n    file: string;\n    loc: number;\n    importedBy: string[];\n}\n\ninterface UnusedDeclaration {\n    file: string;\n    startLine: number;\n    endLine: number;\n    loc: number;\n    symbol: string;\n    symbolId: number;\n    name: string;\n    exported: boolean;\n}\n\ninterface RemovableFile {\n    file: string;\n    loc: number;\n    usedBy: string[];\n}\n\ninterface RemovableDeclaration extends UnusedDeclaration {\n    usedBy: string[];\n}\n\ninterface UnreadDeclaration extends UnusedDeclaration {\n    runs: string;\n}\n\ninterface Removable {\n    files: RemovableFile[];\n    declarations: RemovableDeclaration[];\n    unread: UnreadDeclaration[];\n}\n\ninterface MentionedFile {\n    file: string;\n    loc: number;\n    mention: Mention;\n}\n\ninterface DeadCode extends Removable {\n    mentionedFiles: MentionedFile[];\n    testOnlyFiles: UnusedFile[];\n    testOnlyDeclarations: UnusedDeclaration[];\n    needlessExports: UnusedDeclaration[];\n    openPackages: string[];\n    unknownLoads: Array<{\n        file: string;\n        line: number;\n    }>;\n}\n\ndeclare function dead(db: ScipDatabase, { scope }?: {\n    scope?: string;\n}): DeadCode;\n\nexport { type RemovableDeclaration as a, type RemovableFile as b, type UnusedFile as c, dead as d, type DeadCode as D, type MentionedFile as M, type Removable as R, type UnusedDeclaration as U };\n",
+        "declaration": "import { S as ScipDatabase } from \"./db-<hash>.js\";\n\ninterface Mention {\n    file: string;\n    line: number;\n}\n\ninterface UnusedFile {\n    file: string;\n    loc: number;\n    importedBy: string[];\n}\n\ninterface UnusedDeclaration {\n    file: string;\n    startLine: number;\n    endLine: number;\n    loc: number;\n    symbol: string;\n    symbolId: number;\n    name: string;\n    exported: boolean;\n}\n\ninterface RemovableFile {\n    file: string;\n    loc: number;\n    usedBy: string[];\n}\n\ninterface RemovableDeclaration extends UnusedDeclaration {\n    usedBy: string[];\n}\n\ninterface UnreadDeclaration extends UnusedDeclaration {\n    runs: string;\n}\n\ninterface Removable {\n    files: RemovableFile[];\n    declarations: RemovableDeclaration[];\n    unread: UnreadDeclaration[];\n    published: UnusedDeclaration[];\n}\n\ninterface MentionedFile {\n    file: string;\n    loc: number;\n    mention: Mention;\n}\n\ninterface DeadCode extends Removable {\n    mentionedFiles: MentionedFile[];\n    testOnlyFiles: UnusedFile[];\n    testOnlyDeclarations: UnusedDeclaration[];\n    needlessExports: UnusedDeclaration[];\n    openPackages: string[];\n    unknownLoads: Array<{\n        file: string;\n        line: number;\n    }>;\n}\n\ndeclare function dead(db: ScipDatabase, { scope, published: ownUsesOnly }?: {\n    scope?: string;\n    published?: boolean;\n}): DeadCode;\n\nexport { type RemovableDeclaration as a, type RemovableFile as b, type UnusedFile as c, dead as d, type DeadCode as D, type MentionedFile as M, type Removable as R, type UnusedDeclaration as U };\n",
         "module": "dead-<hash>.d.ts"
       },
       {

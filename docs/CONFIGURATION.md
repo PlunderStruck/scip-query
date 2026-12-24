@@ -2,6 +2,8 @@
 
 `scip-query` works without any configuration. It finds the languages, reads the `tsconfig.json` files and follows `.gitignore`.
 
+The project is the nearest folder, from where you are upwards, that has a `.scipquery.json` or is a git repository. In a folder that the repository ignores, it is that folder. `SCIP_QUERY_PROJECT_ROOT` names another one.
+
 A file `.scipquery.json` in the root of the project holds what it cannot find out: rules for the architecture, code that something outside uses, and a few settings. You write it by hand, and `scip-query doctor` checks it. An editor that knows JSON schemas completes the keys when `$schema` is set.
 
 ```json
@@ -121,7 +123,7 @@ export function onResume() {}
 | -------------------------------- | -------------------------------------------------------------------------------------------- |
 | `SCIP_QUERY_CACHE_DIR`           | The folder for the index of this project. Do not share one between projects                  |
 | `XDG_CACHE_HOME`                 | Where `scip-query/projects/…` goes when nothing else is said. The default is `~/.cache`      |
-| `SCIP_QUERY_PROJECT_ROOT`        | The project to answer about, instead of the current folder                                   |
+| `SCIP_QUERY_PROJECT_ROOT`        | The project to answer about, instead of the one around the current folder                    |
 | `SCIP_QUERY_INDEX_DB`            | Answer from this index file as it is, without bringing it up to date                         |
 | `SCIP_QUERY_SKILLS_HOME`         | The home folder to install skills into                                                       |
 | `SCIP_QUERY_UPDATE_CHECK=0`      | Do not ask npm once a day whether there is a newer version. `NO_UPDATE_NOTIFIER` does it too |

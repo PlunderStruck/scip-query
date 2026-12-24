@@ -31,12 +31,15 @@ export interface DeadCode extends Removable {
 
 /**
  * Code nothing in use needs, with what only that code needed. Rust, Python and others only appear under
- * `declarations`. `scope` limits where it starts.
+ * `declarations`. `scope` limits where it starts. With `published`, users of published packages do not count.
  */
-export function dead(db: ScipDatabase, { scope }: { scope?: string } = {}): DeadCode {
+export function dead(
+  db: ScipDatabase,
+  { scope, published: ownUsesOnly = false }: { scope?: string; published?: boolean } = {},
+): DeadCode {
   const inScope = pathScope(db, scope);
-  const project = new ProjectUse(db);
-  const { files, declarations, unread } = removable(db, project, scope);
+  const project = new ProjectUse(db, { published: ownUsesOnly });
+  const { files, declarations, unread, published } = removable(db, project, scope);
   const { testOnlyFiles, testOnlyDeclarations, needlessExports } = project.halfUsed();
   const gone = new Set<string | number>([
     ...files.map(({ file }) => file),
@@ -48,6 +51,7 @@ export function dead(db: ScipDatabase, { scope }: { scope?: string } = {}): Dead
     files: largestFirst(files),
     declarations: largestFirst(declarations),
     unread: largestFirst(unread),
+    published: largestFirst(published),
     mentionedFiles: largestFirst(
       wanted([...project.mentioned].map(([file, mention]) => ({ file, loc: project.describe(file).loc, mention }))),
     ),
@@ -56,7 +60,8 @@ export function dead(db: ScipDatabase, { scope }: { scope?: string } = {}): Dead
     needlessExports: largestFirst(wanted(needlessExports.filter(staysThere))),
   };
   const isJudged = new Set(project.judged);
-  const places = Object.values(found).flatMap((rows) => rows.map(({ file }) => file));
+  const { published: _, ...going } = found;
+  const places = Object.values(going).flatMap((rows) => rows.map(({ file }) => file));
   return {
     ...found,
     openPackages: openPackages(db, places),

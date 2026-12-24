@@ -157,20 +157,37 @@ function keyedCalls(db: ScipDatabase, documentId: number, file: string, whole: P
   );
   const naming = calls.filter(({ code }) => !code);
   const running = new Set(naming.length > 0 ? thoseNamingCode(db, documentId, naming) : []);
-  return calls
-    .filter((call) => call.code || running.has(call))
-    .map(({ name, key, code: _, ...range }) => ({
-      id: `${file}:${range.startLine + 1}:${range.startChar + 1}`,
-      kind: name.startsWith('@') ? 'decorated' : 'handed',
-      name: keyedName(name, key),
-      file,
-      documentId,
-      ...range,
-      around: whole,
-      symbol: null,
-      isFunction: true,
-      holdsCode: true,
-    }));
+  return calls.filter((call) => call.code || running.has(call)).map((call) => placeOfCall(call, whole));
+}
+
+type Handed = Omit<KeyedCall, 'code'>;
+
+function placeOfCall(
+  { name, key, startLine, startChar, endLine, endChar }: Handed,
+  { file, documentId, ...rest }: Place,
+): Place {
+  return {
+    ...rest,
+    id: `${file}:${startLine + 1}:${startChar + 1}`,
+    kind: name.startsWith('@') ? 'decorated' : 'handed',
+    name: keyedName(name, key),
+    file,
+    documentId,
+    ...{ startLine, startChar, endLine, endChar },
+    around: null,
+    symbol: null,
+    isFunction: true,
+    holdsCode: true,
+  };
+}
+
+/** What a call hands on, also when that is not known to run. */
+export function handedPlace(db: ScipDatabase, documentId: number, file: string, call: Handed): Place {
+  const places = placesOf(db, documentId, file);
+  const own = placeOfCall(call, places.file);
+  const around = places.at({ line: call.startLine, character: call.startChar });
+  for (let at: Place | null = around; at; at = at.around) if (at.id === own.id) return at;
+  return { ...own, around };
 }
 
 /** `app.use('/api', router)` names something that runs, and `translate('greeting', name)` a mere value. */
@@ -205,9 +222,10 @@ function codeAmong(db: ScipDatabase, symbols: ReadonlySet<number>): (symbolId: n
 }
 
 /** `router.post('/pay')` */
-export const keyedName = (name: string, key: string | null): string => `${name}(${key === null ? '' : `'${key}'`})`;
+const keyedName = (name: string, key: string | null): string => `${name}(${key === null ? '' : `'${key}'`})`;
 
-const holds = (
+/** Whether a position is in a place. */
+export const holds = (
   { startLine, startChar, endLine, endChar }: Pick<Place, 'startLine' | 'startChar' | 'endLine' | 'endChar'>,
   { line, character }: Position,
 ): boolean =>

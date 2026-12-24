@@ -2,7 +2,7 @@
 import type { SymbolMatch } from '../domain/types.js';
 import type { ScipDatabase } from '../storage/db.js';
 import { createPerDbCache } from '../storage/per-db-cache.js';
-import { isWithin, placesOf, type Place } from './places.js';
+import { holds, isWithin, placesOf, type Place } from './places.js';
 import { declarationsNamed } from './symbol-lookup.js';
 import { nameInFile } from './symbol-parser.js';
 import { documentUses, isInvocation, type DocumentUse } from './symbol-references.js';
@@ -18,7 +18,7 @@ const PLACED_USES = createPerDbCache<number, readonly { use: DocumentUse; place:
 
 /** Uses in a place. Those in a method of a class or in a handler belong to that. */
 export function contentsOf(db: ScipDatabase, from: Place): Contents {
-  const { documentId, file } = from;
+  const { documentId, file, startLine, endLine } = from;
   const all = PLACED_USES.get(db, documentId, () => {
     const places = placesOf(db, documentId, file);
     return documentUses(db, documentId).map((use) => ({ use, place: places.at(use) }));
@@ -26,7 +26,7 @@ export function contentsOf(db: ScipDatabase, from: Place): Contents {
   const parts = new Map<string, Place>();
   const direct: DocumentUse[] = [];
   for (const { use, place } of all) {
-    if (use.line < from.startLine || use.line > from.endLine || !isWithin(place, from)) continue;
+    if (use.line < startLine || use.line > endLine || !(isWithin(place, from) || isHandedOn(use, from))) continue;
     const part = partAround(place, from);
     if (part) parts.set(part.id, part);
     else direct.push(use);
@@ -34,10 +34,13 @@ export function contentsOf(db: ScipDatabase, from: Place): Contents {
   return { parts: [...parts.values()], direct };
 }
 
+/** What a call hands on is not always known to run, and then no place of its file. */
+const isHandedOn = (use: DocumentUse, from: Place): boolean => from.kind === 'handed' && holds(from, use);
+
 /** The outermost place around another, within a third, that says itself what it does. */
 function partAround(place: Place, from: Place): Place | null {
   let part: Place | null = null;
-  for (let at = place; at.id !== from.id; at = at.around!)
+  for (let at = place; at.id !== from.id && at.id !== from.around?.id; at = at.around!)
     if (at.kind === 'handed' || (at.kind === 'declaration' && at.holdsCode && !from.isFunction)) part = at;
   return part;
 }

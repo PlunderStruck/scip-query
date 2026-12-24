@@ -93,6 +93,8 @@ export interface ScipQueryConfig {
   dbPath: string;
   /** Project root directory */
   projectRoot: string;
+  /** The folder of the project that somebody works in. Paths they name can start there as well as at the root. */
+  folder?: string;
   /** Project-specific externally-live roots for dead-code filtering */
   entryRoots?: EntryRootsConfig;
   /** Machine-readable accepted findings. */

@@ -4,7 +4,7 @@
  * when code in such a file needs it: naming it in an import, an export or its
  * own body is not enough.
  */
-import { entryPoints, type EntryReason } from '../../analysis/entry-points.js';
+import { entryPoints, type Entry, type EntryReason, type Offer } from '../../analysis/entry-points.js';
 import { entryRoots, type EntryRoots } from '../../analysis/entry-roots.js';
 import { fileMentions, memberMentions, type Mention } from '../../analysis/file-mentions.js';
 import { sourceRole } from '../../analysis/source-roles.js';
@@ -108,6 +108,37 @@ export interface Part extends Candidate {
   classId: number | undefined;
 }
 
+/** Files that hand their exports to users outside the index. */
+export class OpenFiles {
+  constructor(
+    private readonly db: ScipDatabase,
+    private readonly ids: ReadonlyMap<string, number>,
+    readonly files: ReadonlySet<string>,
+  ) {}
+
+  /** Whether one of them passes on what another file declares, in an export. */
+  passOn(symbol: string, id: number): boolean {
+    return (this.#naming.get(id) ?? []).some((file) =>
+      fileOccurrences(this.db, file)?.some((one) => one.symbol === symbol && one.form === 'export'),
+    );
+  }
+
+  /** Those that import or export a symbol. */
+  get #naming(): ReadonlyMap<number, readonly string[]> {
+    if (this.#namingOnce) return this.#namingOnce;
+    const files = new Map<number, string[]>();
+    for (const { id, file } of this.db.all<{ id: number; file: string }>(
+      `SELECT DISTINCT m.symbol_id AS id, d.relative_path AS file
+         FROM chunks c JOIN mentions m ON m.chunk_id = c.id JOIN documents d ON d.id = c.document_id
+        WHERE m.role = 2 AND c.document_id IN (SELECT value FROM json_each(?))`,
+      JSON.stringify([...this.files].map((file) => this.ids.get(file))),
+    ))
+      files.set(id, [...(files.get(id) ?? []), file]);
+    return (this.#namingOnce = files);
+  }
+  #namingOnce?: ReadonlyMap<number, readonly string[]>;
+}
+
 /** Who reaches what in the project, and what nobody needs. */
 export class ProjectUse {
   /** Files whose own code the report is about. */
@@ -127,13 +158,19 @@ export class ProjectUse {
   readonly #runs: ReadonlyMap<string, Runs>;
   readonly #graph: FileGraph;
   /** Files whose exports are used by something the index does not show. */
-  readonly #open: ReadonlySet<string>;
+  readonly open: OpenFiles;
+  /** The same without users of published packages. */
+  readonly openAtHome: OpenFiles;
   /** Files of which someone may take the default export without naming it, with those who do. */
   readonly #loaders: ReadonlyMap<string, ReadonlySet<string>>;
   /** Declarations the project names as used from outside, and the classes of such methods. */
   readonly #roots: ReadonlySet<string>;
 
-  constructor(private readonly db: ScipDatabase) {
+  /** With `published`, what a published package offers counts only when the project itself uses it. */
+  constructor(
+    private readonly db: ScipDatabase,
+    { published = false }: { published?: boolean } = {},
+  ) {
     const documents = db.all<{ id: number; file: string; symbol: string; runs: Runs | null }>(
       `SELECT d.id, d.relative_path AS file, g.symbol, r.runs
          FROM documents d
@@ -151,7 +188,13 @@ export class ProjectUse {
 
     this.#graph = new FileGraph(files, this.#imports, named);
 
-    const reasons: Map<string, Reason> = entryPoints(db, files);
+    const entries = entryPoints(db, files);
+    const reasons = this.#reasons(entries, published);
+    const atHome = this.#reasons(entries, true);
+    /** Files that only users of a published package may need, with what else loads them. */
+    const offered = [...entries.keys()]
+      .filter((file) => reasons.get(file) !== atHome.get(file))
+      .map((file) => [file, atHome.get(file)] as const);
     this.judged = files.filter(
       (file) => roles.get(file) === null && !DECLARATION_FILE.test(file) && reasons.get(file) !== 'example',
     );
@@ -176,20 +219,52 @@ export class ProjectUse {
     this.live = this.#graph.reach([...this.#entries].filter((file) => reasons.get(file) !== 'test'));
     this.reached = this.#graph.reach(this.#entries);
     const used = named.filter(({ from }) => this.live.has(from));
-    this.#open = this.#openFiles(reasons, used);
+    this.open = this.#openFiles(reasons, used);
+    this.openAtHome = offered.length === 0 ? this.open : this.#openFiles(new Map([...reasons, ...offered]), used);
     this.#loaders = this.#findLoaders(used);
   }
 
+  /** Why something loads each file, leaving out users of published packages when only the project counts. */
+  #reasons(entries: ReadonlyMap<string, Entry>, isHomeOnly: boolean): Map<string, Reason> {
+    return new Map(
+      [...entries].flatMap(([file, entry]) => {
+        const reason = this.#reasonOf(file, entry, isHomeOnly);
+        return reason ? [[file, reason]] : [];
+      }),
+    );
+  }
+
+  #reasonOf(file: string, { reasons: [first, second], offers }: Entry, isHomeOnly: boolean): Reason | undefined {
+    if (first !== 'package' || offers.length === 0) return first;
+    const isPublic = offers.some(({ isPrivate }) => !isPrivate);
+    if (isPublic && !isHomeOnly) return first;
+    if (offers.every((offer) => this.#isOfferedHere(file, offer))) return second;
+    // The main file of a program is there to be run.
+    return isPublic ? (second ?? 'script') : first;
+  }
+
+  /** Whether the project itself imports what a package offers, so that those imports tell all, or would have to. */
+  #isOfferedHere(file: string, { folder, isNamed }: Offer): boolean {
+    const isOutside = (user: string): boolean =>
+      folder !== '' && !user.startsWith(`${folder}/`) && sourceRole(user, this.db.config.architecture) === null;
+    return !isNamed || this.importersOf(file).some(isOutside);
+  }
+
   /** `named` are files whose path stands in a file that is in use. */
-  #openFiles(reasons: ReadonlyMap<string, Reason>, named: ReadonlyArray<{ from: string; to: string }>): Set<string> {
+  #openFiles(
+    reasons: ReadonlyMap<string, Reason | undefined>,
+    named: ReadonlyArray<{ from: string; to: string }>,
+  ): OpenFiles {
     const passingOn = new Set(
       [...new Set(named.map(({ from }) => from))].filter(
         (file) => reasons.get(file) === 'tool' || this.#getsModulesByPath(file),
       ),
     );
-    return this.#withReexported(
-      new Set([
-        ...[...reasons].flatMap(([file, reason]) => (CLOSED.has(reason) ? [] : [file])),
+    return new OpenFiles(
+      this.db,
+      this.#ids,
+      this.#withReexported([
+        ...[...reasons].flatMap(([file, reason]) => (!reason || CLOSED.has(reason) ? [] : [file])),
         ...this.#passedAround(),
         ...named.flatMap(({ from, to }) => (passingOn.has(from) ? [to] : [])),
       ]),
@@ -284,12 +359,12 @@ export class ProjectUse {
   }
 
   /** Whether there is a reason to keep a declaration nothing needs. `whole` is the class of a method. */
-  staysUnused(part: Part, whole: Part | undefined): boolean {
-    if (whole && this.#hasOpenMethods(whole) && !this.#isPrivate(part)) return true;
+  staysUnused(part: Part, whole: Part | undefined, open: OpenFiles): boolean {
+    if (whole && this.#hasOpenMethods(whole, open) && !this.#isPrivate(part)) return true;
     const fileSymbol = this.#fileSymbols.get(part.file)!;
     const row = { ...part, startChar: part.ranges[0]!.startChar, fileSymbol };
     const isExempt = part.classId === undefined ? this.#isLeftOut(row) : this.#isCalledUnseen(row);
-    return isExempt || this.isKept(part);
+    return isExempt || this.isKept(part, open);
   }
 
   /** Whether a file is there for more than what it declares, or something loads it by a call, which may stay. */
@@ -324,8 +399,8 @@ export class ProjectUse {
   }
 
   /** Whether someone who gets the class without naming it can call its methods. */
-  #hasOpenMethods(whole: Candidate): boolean {
-    return whole.runs === Runs.Decorated || this.#isUsedUnseen(whole);
+  #hasOpenMethods(whole: Candidate, open = this.open): boolean {
+    return whole.runs === Runs.Decorated || this.#isUsedUnseen(whole, open);
   }
 
   /** Leaves out methods that whoever takes their class from outside the index can call. */
@@ -346,8 +421,8 @@ export class ProjectUse {
   }
 
   /** Whether something out of sight may use it, or its author said to keep it. */
-  isKept(one: Candidate): boolean {
-    return this.#isUsedUnseen(one) || this.#isIntended(one);
+  isKept(one: Candidate, open = this.open): boolean {
+    return this.#isUsedUnseen(one, open) || this.#isIntended(one);
   }
 
   #isIntended({ file, startLine, symbol }: Candidate): boolean {
@@ -408,16 +483,16 @@ export class ProjectUse {
   }
 
   /** Whether something the index does not show may use it. */
-  #isUsedUnseen(one: Candidate): boolean {
-    return this.isOpen(one) || (one.exported && this.#isTakenByName(one.file, one.name));
+  #isUsedUnseen(one: Candidate, open = this.open): boolean {
+    return this.isOpen(one, open) || (one.exported && this.#isTakenByName(one.file, one.name));
   }
 
   /** Whether its file or an export hands it to users outside the index. */
-  isOpen({ file, exported, byDefault, symbol, symbolId }: Candidate): boolean {
+  isOpen({ file, exported, byDefault, symbol, symbolId }: Candidate, open: OpenFiles): boolean {
     if (!exported) return false;
-    if (this.#open.has(file) || (byDefault && this.#loaders.has(file))) return true;
+    if (open.files.has(file) || (byDefault && this.#loaders.has(file))) return true;
     if (this.#isUsedInVariant(file, symbol)) return true;
-    return this.#isRepublished(symbol, symbolId) || this.#loadedWhole.has(file);
+    return open.passOn(symbol, symbolId) || this.#loadedWhole.has(file);
   }
 
   /**
@@ -475,28 +550,6 @@ export class ProjectUse {
         .map(({ symbolId }) => symbolId),
     );
   }
-
-  /** Whether a file that is open to others passes it on in an export. */
-  #isRepublished(symbol: string, id: number): boolean {
-    return (this.#namedInOpenFiles.get(id) ?? []).some((file) =>
-      fileOccurrences(this.db, file)?.some((one) => one.symbol === symbol && one.form === 'export'),
-    );
-  }
-
-  /** Files open to others by the symbols that they import or export. */
-  get #namedInOpenFiles(): ReadonlyMap<number, readonly string[]> {
-    if (this.#namedInOpenFilesOnce) return this.#namedInOpenFilesOnce;
-    const files = new Map<number, string[]>();
-    for (const { id, file } of this.db.all<{ id: number; file: string }>(
-      `SELECT DISTINCT m.symbol_id AS id, d.relative_path AS file
-         FROM chunks c JOIN mentions m ON m.chunk_id = c.id JOIN documents d ON d.id = c.document_id
-        WHERE m.role = 2 AND c.document_id IN (SELECT value FROM json_each(?))`,
-      JSON.stringify([...this.#open].map((file) => this.#ids.get(file))),
-    ))
-      files.set(id, [...(files.get(id) ?? []), file]);
-    return (this.#namedInOpenFilesOnce = files);
-  }
-  #namedInOpenFilesOnce?: ReadonlyMap<number, readonly string[]>;
 
   /** Files loaded at run time whose exports nobody names, so that the loader passes them on whole. */
   get #loadedWhole(): ReadonlySet<string> {
@@ -602,7 +655,7 @@ export class ProjectUse {
   }
 
   /** What `export * from` in an open file leads to is open too. */
-  #withReexported(open: ReadonlySet<string>): Set<string> {
+  #withReexported(open: Iterable<string>): Set<string> {
     const graph = new Map<string, string[]>();
     for (const { file, target, form } of this.#imports)
       if (form === 'reexport-all') graph.set(file, [...(graph.get(file) ?? []), target!]);
@@ -715,12 +768,20 @@ export class ProjectUse {
   #loose?: ReadonlySet<string>;
 }
 
+const MODIFIERS = String.raw`^(?:(?:export|default|abstract|declare)\s+)*`;
+const DECORATOR = new RegExp(String.raw`${MODIFIERS}(@[\w$.]+)`);
+const CLASS = new RegExp(String.raw`${MODIFIERS}class\b`);
+const CALL = String.raw`(new\s+)?(?!(?:if|for|while|switch|catch|function|return|typeof|void|await)\b)([\w$][\w$.]*)\s*(?:<[^()]*>)?[(\`]`;
+const FIRST_CALL = new RegExp(String.raw`\b${CALL}`);
+/** `static cache = make()` runs with the class, unlike what stands in its methods. */
+const STATIC_CALL = new RegExp(String.raw`\bstatic\b[^=;{}()]*=\s*${CALL}`);
+
 /** The first call in the source of a declaration, or the decorator in front of it. */
 function whatRuns(source: string): string {
-  const [, decorator] = /^(?:(?:export|default|abstract|declare)\s+)*(@[\w$.]+)/.exec(source) ?? [];
+  const [, decorator] = DECORATOR.exec(source) ?? [];
   if (decorator) return decorator;
   const value = source.slice(source.search(/=(?![=>])/) + 1);
-  const [, made = '', name] = /\b(new\s+)?([\w$][\w$.]*)\s*(?:<[^()]*>)?[(`]/.exec(value) ?? [];
+  const [, made = '', name] = (CLASS.test(source) ? STATIC_CALL.exec(source) : FIRST_CALL.exec(value)) ?? [];
   return name === undefined ? 'code' : `${made && 'new '}${name}()`;
 }
 

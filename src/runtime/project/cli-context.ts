@@ -1,13 +1,23 @@
 import { existsSync } from 'node:fs';
+import { relative } from 'node:path';
 import type { ProjectConfig, ScipQueryConfig } from '../../domain/types.js';
 import { resolveIndexStoragePaths, type IndexStoragePaths } from '../../platform/cache-layout.js';
+import { projectAround } from '../../platform/project-root.js';
 import { withProjectListingCache } from '../../platform/project-listing.js';
 import { ScipDatabase } from '../../storage/db.js';
 import { readSuppressionDir } from '../../storage/suppression-store.js';
 import { loadProjectConfig } from './config.js';
 
+const ROOTS = new Map<string, string>();
+
+/** The project around the current folder, unless the environment names another one. */
 export function resolveProjectRoot(): string {
-  return process.env['SCIP_QUERY_PROJECT_ROOT'] ?? process.cwd();
+  const named = process.env['SCIP_QUERY_PROJECT_ROOT'];
+  if (named) return named;
+  const folder = process.cwd();
+  const root = ROOTS.get(folder) ?? projectAround(folder);
+  ROOTS.set(folder, root);
+  return root;
 }
 
 export interface CliProjectContext {
@@ -38,6 +48,7 @@ export function openProjectDb(projectRoot: string): ScipDatabase {
   const dbConfig: ScipQueryConfig = {
     dbPath: paths.dbPath,
     projectRoot,
+    folder: relative(projectRoot, process.cwd()),
     entryRoots: config.entryRoots,
     suppressions: [...(config.suppressions ?? []), ...readSuppressionDir(projectRoot).suppressions],
     declaredCouplings: config.declaredCouplings,

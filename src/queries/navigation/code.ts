@@ -1,6 +1,8 @@
 /** The source of what somebody names: a declaration, what runs under a text, lines of a file, or a file. */
 import { getSourceLines, splitSearchableSourceLines, getSourceText } from '../../source/source-text.js';
+import { projectFileExists } from '../../source/project-file-boundary.js';
 import type { ScipDatabase } from '../../storage/db.js';
+import { projectPaths } from '../../storage/scip-documents.js';
 import { resolvePlace } from '../../symbols/place-lookup.js';
 
 export interface SourceCode {
@@ -37,7 +39,9 @@ function linesAsked(db: ScipDatabase, asked: string): SourceCode | null {
   const [startLine, endLine] = [Number(from) - 1, Number(to) - 1];
   if (startLine < 0 || endLine < startLine)
     throw new RangeError(`'${asked}' names no lines: they count from 1 upwards.`);
-  return cut(db, { asked, symbol: null, name: asked, file, startLine, endLine });
+  const paths = projectPaths(db, file);
+  const there = paths.find((path) => projectFileExists(db.config.projectRoot, path)) ?? paths.at(-1)!;
+  return cut(db, { asked, symbol: null, name: asked, file: there, startLine, endLine });
 }
 
 function declared(db: ScipDatabase, asked: string): SourceCode | null {

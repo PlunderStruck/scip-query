@@ -97,7 +97,8 @@ fn Loads.read(mut l: Loads, u: project.Unit, call: u32) {
         if !globs && !name.starts_with(b"readdir") && !name.starts_with(b"opendir") { return }
         for one in listed(nodes, arg) {
             let text = path_text(u, one)
-            if !says_nothing(text) { l.lists.push((one, if globs { text } else { "$text/**/*" })) }
+            // Its own folder, but not all below it: that may be the whole project.
+            if text == "." { l.lists.push((one, "./*")) } else if !says_nothing(text) { l.lists.push((one, if globs { text } else { "$text/**/*" })) }
         }
     }
 }

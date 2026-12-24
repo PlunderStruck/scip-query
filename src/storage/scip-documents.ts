@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import type { ScipDatabase } from './db.js';
 import { createPerDbCache } from './per-db-cache.js';
 
@@ -22,26 +23,31 @@ export function pathScope(
   text: string | undefined,
   others: readonly string[] = [],
 ): (file: string) => boolean {
-  const path = text === undefined ? '' : projectPath(db, text);
-  if (path === '') return () => true;
-  const below = (file: string): boolean => file === path || file.startsWith(`${path}/`);
-  const anywhere = (file: string): boolean => `/${file}/`.includes(`/${path}/`);
-  for (const covers of [below, anywhere])
-    if (indexedDocumentPaths(db).some(covers) || others.some(covers)) return covers;
+  if (text === undefined) return () => true;
+  const paths = projectPaths(db, text);
+  const covering = [...paths.map(isBelow), ...paths.map((path) => (file: string) => `/${file}/`.includes(`/${path}/`))];
+  for (const covers of covering) if (indexedDocumentPaths(db).some(covers) || others.some(covers)) return covers;
   throw new Error(`No indexed file is at '${text}' or below it.`);
 }
 
+const isBelow =
+  (path: string) =>
+  (file: string): boolean =>
+    path === '' || file === path || file.startsWith(`${path}/`);
+
 /** Indexed files at a path, below it, or whose path ends with it. More than one when it says too little. */
 export function filesAt(db: ScipDatabase, text: string): readonly string[] {
-  const path = projectPath(db, text);
-  const paths = indexedDocumentPaths(db);
-  if (path === '') return paths;
-  if (db.get('SELECT 1 FROM documents WHERE relative_path = ?', path)) return [path];
-  const below = paths.filter((file) => file.startsWith(`${path}/`));
-  if (below.length > 0) return below;
-  const ending = paths.filter((file) => file.endsWith(`/${path}`));
+  const all = indexedDocumentPaths(db);
+  const asked = projectPaths(db, text);
+  for (const path of asked) {
+    if (db.get('SELECT 1 FROM documents WHERE relative_path = ?', path)) return [path];
+    const below = all.filter(isBelow(path));
+    if (below.length > 0) return below;
+  }
+  const path = asked.at(-1)!;
+  const ending = all.filter((file) => file.endsWith(`/${path}`));
   if (ending.length > 0 || !path.includes('/')) return ending;
-  return paths.filter((file) => file.includes(`/${path}/`));
+  return all.filter((file) => file.includes(`/${path}/`));
 }
 
 /** Indexed files with this name, whatever their extension, or else those in folders with this name. */
@@ -65,9 +71,16 @@ export function fileAt(db: ScipDatabase, text: string): string | null {
   return files[0] ?? null;
 }
 
-/** A path as the index writes it. */
-function projectPath({ config }: ScipDatabase, text: string): string {
+/** What a path can be as the index writes it: from the folder that somebody works in, and from the root of the project. */
+export function projectPaths({ config }: ScipDatabase, text: string): string[] {
   const path = text.trim().replaceAll('\\', '/');
   const root = `${config.projectRoot.replaceAll('\\', '/')}/`;
-  return (path.startsWith(root) ? path.slice(root.length) : path).replace(/^(?:\.\/)+|^\.$|\/+$/g, '');
+  if (`${path}/`.startsWith(root)) return [inProject(path.slice(root.length))];
+  const folder = (config.folder ?? '').replaceAll('\\', '/');
+  const inFolder = inProject(posix.join(folder, path));
+  return folder === '' || folder.startsWith('..') || inFolder.startsWith('..')
+    ? [inProject(path)]
+    : [inFolder, inProject(path)];
 }
+
+const inProject = (path: string): string => posix.normalize(path || '.').replace(/^\.$|\/+$/g, '');

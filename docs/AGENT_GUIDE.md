@@ -86,6 +86,7 @@ scip-query similar
 - Values that nobody reads although making them does something, such as `const app = register()`. They stay.
 - What only tests use.
 - Where code loads files by a path that only running it tells.
+- How much of what the published packages of the project offer nothing here uses. It stays, because others may use it. When you know that nobody does, `--published` treats it like the rest.
 
 With `--patch` you get a patch for `git apply`, but only if the TypeScript compiler finds nothing missing afterwards. An import stays as `import './setup'` when nothing else loads that file and loading it does something.
 

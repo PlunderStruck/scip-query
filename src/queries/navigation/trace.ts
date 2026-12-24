@@ -233,30 +233,33 @@ export interface TraceBetween {
    */
   relation: 'leads' | 'led' | 'common' | 'none';
   start: Traced | null;
-  /** Every shortest way, from what comes first. */
+  /** The ways from what comes first, in the order of the code. */
   ways: TraceNode[];
+  /** Whether these are all the ways, and not only the shortest. */
+  complete: boolean;
 }
 
-/** How one place in the code leads to another. Null when one of the two is nothing. */
-export function traceBetween(db: ScipDatabase, first: string, second: string): TraceBetween | null {
+/** How one place in the code leads to another. Null when one of the two is nothing. `room` is the number of steps to show. */
+export function traceBetween(
+  db: ScipDatabase,
+  first: string,
+  second: string,
+  { room = Infinity }: Pick<TraceOptions, 'room'> = {},
+): TraceBetween | null {
   const [from, to] = [resolvePlace(db, first), resolvePlace(db, second)];
   if (!from || !to) return null;
   const between = { from: described(from), to: described(to) };
-  let [toFirst, toSecond] = [new Ways(db, from, to, 'calls'), new Ways(db, to, from, 'calls')];
   // Reading a value that holds a function says less than a call does.
-  if (toFirst.starts.length + toSecond.starts.length === 0)
-    [toFirst, toSecond] = [new Ways(db, from, to, 'all'), new Ways(db, to, from, 'all')];
-  if (toSecond.starts.length > 0)
-    return { ...between, relation: 'leads', start: between.from, ways: toSecond.from(from) };
-  if (toFirst.starts.length > 0) return { ...between, relation: 'led', start: between.to, ways: toFirst.from(to) };
-  const common = nearest(toFirst, toSecond);
-  if (!common) return { ...between, relation: 'none', start: null, ways: [] };
-  return {
-    ...between,
-    relation: 'common',
-    start: described(common),
-    ways: [...toFirst.from(common), ...toSecond.from(common)],
-  };
+  for (const along of ['calls', 'all'] as const) {
+    const [toSecond, toFirst] = [new Ways(db, to, from, along, room), new Ways(db, from, to, along, room)];
+    if (toSecond.exist) return { ...between, relation: 'leads', start: between.from, ...toSecond.fromGoal() };
+    if (toFirst.exist) return { ...between, relation: 'led', start: between.to, ...toFirst.fromGoal() };
+    const common = along === 'all' ? nearest(toFirst, toSecond) : null;
+    if (!common) continue;
+    const ways = [...toFirst.shortestFrom(common), ...toSecond.shortestFrom(common)];
+    return { ...between, relation: 'common', start: described(common), ways, complete: false };
+  }
+  return { ...between, relation: 'none', start: null, ways: [], complete: true };
 }
 
 /** The place with the shortest ways to both. */
@@ -273,73 +276,187 @@ function nearest(one: Ways, other: Ways): Place | null {
 
 interface Reached {
   place: Place;
+  /** Steps from it to the end. */
   distance: number;
-  /** The steps from it that are one closer to the end. */
+  /** Those from it to all that leads to the end. */
   steps: Step[];
 }
 
-/** Everything that leads to a place, until something in `goal` does. */
+/** A step on a way, with where it goes out from. */
+type Leg = readonly [from: Reached, step: Step];
+
+/** Steps by the place they go out from. */
+class Chosen {
+  readonly #steps = new Map<string, Step[]>();
+  size = 0;
+
+  has = ([from, step]: Leg): boolean => this.from(from.place).includes(step);
+
+  add = ([{ place }, step]: Leg): void => {
+    this.#steps.set(place.id, [...this.from(place), step]);
+    this.size += 1;
+  };
+
+  from = ({ id }: Place): Step[] => this.#steps.get(id) ?? [];
+}
+
+/** Ways that are this much longer than the shortest one still say something, or up to twice as long as a short one. */
+const LONGER = 3;
+
+/** Everything that leads to a place. When `goal` is among it, only what is on ways from there, and with little `room` only on short ones. */
 class Ways {
   readonly reached = new Map<string, Reached>();
-  /** Where in the goal the shortest ways begin. */
-  readonly starts: Reached[] = [];
+  /** Where in the goal ways begin. */
+  readonly #starts: Reached[] = [];
+  /** Longer ways than this are not looked for. */
+  #longest = Infinity;
 
   constructor(
     private readonly db: ScipDatabase,
-    end: Place,
-    goal: Place,
+    private readonly end: Place,
+    private readonly goal: Place,
     private readonly along: 'calls' | 'all',
+    private readonly room: number,
   ) {
     this.reached.set(end.id, { place: end, distance: 0, steps: [] });
     let level = [end];
-    for (let distance = 1; level.length > 0 && this.starts.length === 0; distance++) {
-      const next = this.#oneFurther(level, distance);
-      for (const [id, one] of next) this.reached.set(id, one);
-      const found = [...next.values()];
-      this.starts.push(...found.filter((one) => begins(one, goal)));
-      level = found.map(({ place }) => place);
+    for (let distance = 1; level.length > 0 && distance <= this.#longest; distance++) {
+      const found = this.#oneFurther(level, distance);
+      const starts = found.filter((one) => begins(one, goal));
+      if (starts.length > 0 && !this.exist && room !== Infinity) this.#longest = distance + Math.min(distance, LONGER);
+      this.#starts.push(...starts);
+      // A way that comes back to where it began is another way from there.
+      level = found.filter((one) => !starts.includes(one)).map(({ place }) => place);
     }
   }
 
-  /** What leads to these places and was not reached before. */
-  #oneFurther(level: readonly Place[], distance: number): Map<string, Reached> {
-    const above = stepsAbove(this.db, level, { whole: distance === 1 });
-    const next = new Map<string, Reached>();
-    for (const place of level) {
-      for (const step of above.get(place.id)!.steps) {
-        const readsValue = step.relationship === 'use' && !place.isFunction;
-        if (this.reached.has(step.to.id) || (readsValue && this.along === 'calls')) continue;
-        const known = next.get(step.to.id) ?? { place: step.to, distance, steps: [] };
-        known.steps.push({ ...step, to: place });
-        next.set(step.to.id, known);
+  get exist(): boolean {
+    return this.#starts.length > 0;
+  }
+
+  /** Notes each step from somewhere to these places. Returns what was not reached before. */
+  #oneFurther(level: readonly Place[], distance: number): Reached[] {
+    const found: Reached[] = [];
+    const passed = new Set<string>();
+    // A call of an interface is one step to each class behind it, however many go through it.
+    let targets = level.map((place) => ({ place, called: place }));
+    while (targets.length > 0) {
+      const members = targets.map(({ called }) => called);
+      const above = stepsAbove(this.db, members, { whole: distance === 1, apart: this.goal });
+      const into = targets.flatMap(({ place, called }) =>
+        above
+          .get(called.id)!
+          .steps.filter((step) => this.#counts(step, called))
+          .map((step) => ({ step, place, called })),
+      );
+      targets = [];
+      for (const { step, place, called } of into) {
+        const pass = `${step.to.id} ${place.id}`;
+        if (passed.has(pass)) continue;
+        passed.add(pass);
+        if (step.relationship === 'base' && !isWithin(step.to, this.goal)) targets.push({ place, called: step.to });
+        else this.#note({ ...step, ...(called !== place && through(called)) }, place, distance, found);
       }
     }
-    return next;
+    return found;
   }
 
-  /** The shortest ways from a place, each step once. */
-  from(start: Place): TraceNode[] {
+  /** Whether a step above a place belongs on a way to the end. */
+  #counts({ to, relationship }: Step, called: Place): boolean {
+    const readsValue = relationship === 'use' && !called.isFunction;
+    return !isWithin(to, this.end) && !(readsValue && this.along === 'calls');
+  }
+
+  #note(step: Step, to: Place, distance: number, found: Reached[]): void {
+    const known = this.reached.get(step.to.id);
+    const from = known ?? { place: step.to, distance, steps: [] };
+    from.steps.push({ ...step, to });
+    if (known) return;
+    this.reached.set(step.to.id, from);
+    found.push(from);
+  }
+
+  /** The ways from the goal, the shortest first, and longer ones as long as there is room for all their steps. */
+  fromGoal(): Pick<TraceBetween, 'ways' | 'complete'> {
+    const arrivals = this.#arrivals(this.#starts);
+    const legs = [...arrivals.values()].flatMap(({ at, way }) =>
+      at.steps.map((step) => ({ at, way, step, length: way.length + 1 + this.reached.get(step.to.id)!.distance })),
+    );
+    const chosen = new Chosen();
+    for (const { at, way, step, length } of legs.sort((left, right) => left.length - right.length)) {
+      if (chosen.has([at, step])) continue;
+      const added = [...way, [at, step] as const, ...this.#onward(step)].filter((leg) => !chosen.has(leg));
+      const isRoom = length <= this.#longest && chosen.size + added.length <= this.room;
+      if (chosen.size > 0 && !isRoom) break;
+      added.forEach(chosen.add);
+    }
+    const own = this.#starts.find(({ place }) => place.id === this.goal.id);
+    const parts = this.#starts.filter((one) => one !== own && chosen.from(one.place).length > 0);
     const shown = new Set<string>();
-    const go = ({ steps }: Reached): TraceNode[] =>
-      steps.map((step) => {
+    return {
+      ways: [
+        ...(own ? this.#tree(own.place, chosen, shown) : []),
+        ...parts.map(({ place }) => {
+          const site = { file: place.file, line: place.startLine };
+          const node = nodeOf({ to: place, relationship: 'part', site, within: [] }, NOTHING);
+          return { ...node, next: this.#tree(place, chosen, shown) };
+        }),
+      ],
+      complete: this.#longest === Infinity && chosen.size === legs.length,
+    };
+  }
+
+  /** Every shortest way from a place. */
+  shortestFrom(place: Place): TraceNode[] {
+    const chosen = new Chosen();
+    const reached = new Set([this.reached.get(place.id)!]);
+    for (const one of reached)
+      for (const step of this.#closer(one)) {
+        chosen.add([one, step]);
+        reached.add(this.reached.get(step.to.id)!);
+      }
+    return this.#tree(place, chosen, new Set());
+  }
+
+  #closer = ({ steps, distance }: Reached): Step[] =>
+    steps.filter(({ to }) => this.reached.get(to.id)!.distance === distance - 1);
+
+  /** A shortest way from where a step goes to the end. */
+  #onward({ to }: Step): Leg[] {
+    const at = this.reached.get(to.id)!;
+    const [step] = this.#closer(at);
+    return step ? [[at, step], ...this.#onward(step)] : [];
+  }
+
+  /** What can be reached from the starts, each place with a shortest way there. */
+  #arrivals(starts: readonly Reached[]): Map<string, { at: Reached; way: readonly Leg[] }> {
+    const arrivals = new Map(starts.map((at) => [at.place.id, { at, way: [] as readonly Leg[] }]));
+    for (const { at, way } of arrivals.values())
+      for (const step of at.steps)
+        if (!arrivals.has(step.to.id))
+          arrivals.set(step.to.id, { at: this.reached.get(step.to.id)!, way: [...way, [at, step]] });
+    return arrivals;
+  }
+
+  #tree(place: Place, chosen: Chosen, shown: Set<string>): TraceNode[] {
+    return chosen
+      .from(place)
+      .sort((left, right) => left.site.line - right.site.line)
+      .map((step) => {
         const node = nodeOf(step, NOTHING);
-        const next = this.reached.get(step.to.id)!;
-        if (next.steps.length === 0) return node;
-        if (shown.has(step.to.id)) return { ...node, omitted: next.steps.length, why: 'elsewhere' };
+        const omitted = chosen.from(step.to).length;
+        if (shown.has(step.to.id)) return omitted > 0 ? { ...node, omitted, why: 'elsewhere' } : node;
         shown.add(step.to.id);
-        return { ...node, next: go(next) };
+        return { ...node, next: this.#tree(step.to, chosen, shown) };
       });
-    const own = this.reached.get(start.id);
-    if (own) return go(own);
-    return this.starts.map((one) => ({
-      ...nodeOf(
-        { to: one.place, relationship: 'part', site: { file: one.place.file, line: one.place.startLine }, within: [] },
-        NOTHING,
-      ),
-      next: go(one),
-    }));
   }
 }
+
+/** How a step is called that goes by a member of an interface or a base class. */
+const through = ({ name }: Place): Pick<Step, 'relationship' | 'through'> => ({
+  relationship: 'possible-call',
+  through: name.replace(/\.[^.]+$/, ''),
+});
 
 /** Whether a way that begins somewhere begins in the goal, which can be a call that hands on some of its code. */
 const begins = ({ place, steps }: Reached, goal: Place): boolean =>

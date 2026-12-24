@@ -51,6 +51,9 @@ export function symbolNotice(db: ScipDatabase, query: string): string[] {
   return resolution.match ? choiceNotice(query, resolution) : libraryNotice(db, query);
 }
 
+/** Calls named besides the one that is shown, enough for every method of a route. */
+const OTHERS = 6;
+
 /** The same for a place, which may be code that only a text such as `router.post('/pay')` names. */
 export function placeNotice(
   db: ScipDatabase,
@@ -60,8 +63,11 @@ export function placeNotice(
   if (symbol !== null) return symbolNotice(db, asked);
   const others = handedCalled(db, asked).filter((one) => one.file !== file || one.startLine !== startLine);
   if (others.length === 0 || name === file) return [];
-  const places = others.slice(0, 3).map((one) => `${one.name} (${one.file}:${displayLine(one.startLine)})`);
-  return [`${count(others.length + 1, 'call')} fit '${asked}'. Others: ${places.join('; ')}. Name one by its line.`];
+  const places = others.slice(0, OTHERS).map((one) => `${one.name} (${one.file}:${displayLine(one.startLine)})`);
+  const rest = others.length > OTHERS ? `; ${others.length - OTHERS} more` : '';
+  return [
+    `${count(others.length + 1, 'call')} fit '${asked}'. Others: ${places.join('; ')}${rest}. Name one like that.`,
+  ];
 }
 
 function libraryNotice(db: ScipDatabase, query: string): string[] {

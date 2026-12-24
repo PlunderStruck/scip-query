@@ -43,6 +43,8 @@ function traced(text: string): string[] {
     /^What leads to it.*\n([^]*?)(?:^What it sets off.*\n([^]*))?$(?![^])/m.exec(text) ?? [];
   const found: string[] = [];
   const around: { indent: number; file: string }[] = [];
+  /** Where something is that stands elsewhere in the tree is said only once. */
+  const placed = new Map<string, string>();
   for (const [side, rows] of [
     ['up', up],
     ['down', down],
@@ -53,10 +55,14 @@ function traced(text: string): string[] {
       if (indent === 0 || line.trim().startsWith('… ')) continue;
       while (around.length > 0 && around.at(-1)!.indent >= indent) around.pop();
       const [, name, file, at] = /^ +(\S.*?) {2}(\S*):(\d+)(?: |$)/.exec(line) ?? [];
-      if (name === undefined) found.push(...list(line.trim()).map((one) => `${side} ${unmarked(one)}`));
+      if (name === undefined && line.includes(' ^')) {
+        const [again] = line.trim().split('  ');
+        found.push(`${side} ${unmarked(again!)} ${placed.get(unmarked(again!))}`);
+      } else if (name === undefined) found.push(...list(line.trim()).map((one) => `${side} ${unmarked(one)}`));
       else {
         const place = file || (around.at(-1)?.file ?? HUB);
         found.push(`${side} ${unmarked(name)} ${place}:${at}`);
+        placed.set(unmarked(name), `${place}:${at}`);
         around.push({ indent, file: place });
       }
     }

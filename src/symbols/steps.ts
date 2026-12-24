@@ -6,9 +6,10 @@ export interface Step {
   to: Place;
   /**
    * `possible-call`: the call names a member of an interface or a base class, so another implementation may run.
+   * `base`: a member of an interface or a base class that this one stands for, so whoever calls that may run this.
    * `use`: names a function or hands it on, or reads a value. `part`: what stands in a file, class or object, or runs under a text.
    */
-  relationship: 'call' | 'possible-call' | 'use' | 'part';
+  relationship: 'call' | 'possible-call' | 'base' | 'use' | 'part';
   /** Where the first call or use stands. */
   site: { file: string; line: number };
   /** The interface or class whose member the call names, when `to` is only one of those that may run. */

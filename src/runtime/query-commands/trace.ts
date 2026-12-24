@@ -46,7 +46,7 @@ export const traceCommandDescriptor: CommandDescriptor = queryCommand<Trace | Tr
   {
     query: ({ db, args, opts }) => {
       const [from, to] = [stringArg(args, 0), optionalStringArg(args, 1)];
-      if (to !== undefined && to !== from) return traceBetween(db, from, to);
+      if (to !== undefined && to !== from) return traceBetween(db, from, to, { room: rowLimit(opts, ROWS) });
       return trace(db, from, { depth: numberOptionValue(opts, 'depth'), room: rowLimit(opts, ROWS) });
     },
     toJson: (result, { db, args }) => {
@@ -94,14 +94,19 @@ function oneTrace(db: ScipDatabase, asked: string, found: Trace, limit: number):
   );
 }
 
-function waysBetween({ from, to, relation, start, ways }: TraceBetween, notices: readonly string[], limit: number) {
+function waysBetween(
+  { from, to, relation, start, ways, complete }: TraceBetween,
+  notices: readonly string[],
+  limit: number,
+) {
   if (relation === 'none')
     return [...notices, `Neither ${from.name} nor ${to.name} leads to the other, and nothing leads to both.`];
-  const text = new TraceText(start!, limit);
+  const text = new TraceText(start!, limit, [from, to]);
   const [first, last] = relation === 'led' ? [to, from] : [from, to];
+  const which = complete ? 'Every way' : 'The shortest ways (--full for all)';
   const said = {
-    leads: 'Every shortest way',
-    led: `It is the other way around: ${first.name} leads to ${last.name}. Every shortest way`,
+    leads: which,
+    led: `It is the other way around: ${first.name} leads to ${last.name}. ${which}`,
     common: `Neither leads to the other. Closest to both is ${start!.name}`,
   }[relation];
   return sections([...notices, said, titleOf(start!), ...text.rows(ways)], [...text.notes]);
@@ -125,10 +130,14 @@ const OPEN = '? goes through an interface or a base class, so something else may
 
 class TraceText {
   readonly notes = new Set<string>();
+  /** Code whose place was printed already. */
+  readonly #placed = new Set<string | null>();
 
   constructor(
     private readonly start: Traced,
     private readonly limit: number,
+    /** Where ways end, over and over. */
+    private readonly ends: readonly Traced[] = [],
   ) {}
 
   /** One row for each function. */
@@ -160,15 +169,18 @@ class TraceText {
   }
 
   #row(node: TraceNode, file: string, indent: string, ofFunction = true): string {
-    const place = `${node.file === file ? '' : node.file}:${displayLine(node.line)}`;
+    const place = `  ${node.file === file ? '' : node.file}:${displayLine(node.line)}`;
+    const again = node.why === 'elsewhere' || this.ends.some(({ symbol }) => symbol === node.symbol);
+    const known = again && this.#placed.has(node.symbol);
+    this.#placed.add(node.symbol);
     const within = node.within.length > 0 ? `  in ${fewNames(node.within, FEW)}` : '';
-    return `${indent}${this.#name(node, ofFunction)}  ${place}${within}${extras(node)}`;
+    return `${indent}${this.#name(node, ofFunction)}${known ? '' : place}${within}${extras(node)}`;
   }
 
   #name({ symbol, name, relationship, through, omitted, why }: TraceNode, ofFunction = true): string {
     const shown = name.replace(/^(.*)\.<constructor>\(\)$/, 'new $1()');
     if (symbol !== null && symbol === this.start.symbol) return `${shown} (a circle, back at the start)`;
-    if (relationship === 'possible-call') this.notes.add(OPEN);
+    if (relationship === 'possible-call' || relationship === 'base') this.notes.add(OPEN);
     if (why) this.notes.add(WHY[why].note);
     const mark = why ? WHY[why].mark.replace('n', `${omitted}`) : '';
     // Of a value everybody knows that it is only named.
@@ -181,6 +193,7 @@ const HOW: Readonly<Record<TraceNode['relationship'], string>> = {
   call: '',
   part: '',
   'possible-call': ' ?',
+  base: ' ?',
   use: ' (passed on)',
 };
 

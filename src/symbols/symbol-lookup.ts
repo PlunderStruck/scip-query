@@ -7,6 +7,7 @@ import { fileAt } from '../storage/scip-documents.js';
 import { fileOccurrences } from '../storage/scip-occurrences.js';
 import { declarationAtLines } from './declaration-owner.js';
 import { nameInFile, parseSymbol, plainName, UNNAMED } from './symbol-parser.js';
+import { callsWithTextLike, isNoSymbol } from './text-lookup.js';
 
 const NOTHING: SymbolResolution = { match: null, candidates: [], total: 0 };
 const RESOLUTIONS = createPerDbCache<string, SymbolResolution>();
@@ -21,9 +22,8 @@ export function resolveSymbol(db: ScipDatabase, pattern: string): SymbolResoluti
     const exact = declarationsOf(db, 'symbol', [pattern.trim()]);
     const placed = exact.length > 0 ? exact : declaredAtLine(db, pattern);
     if (placed.length > 0) return resolutionOf(placed);
-    const [, made] = /^new ([\w$.]+)\(.*\)$/.exec(pattern.trim()) ?? [];
-    const constructed = made ? bestNamed(db, `${made}.constructor`) : [];
-    const equals = constructed.length > 0 ? constructed : bestNamed(db, made ?? pattern);
+    if (isNoSymbol(pattern)) return NOTHING;
+    const equals = calledSo(db, pattern);
     // What tests declare is mostly stand-ins, so `useState` means the library's.
     if (equals[0] && isTest(equals[0]) && usedLibrarySymbols(db, pattern).length > 0) return NOTHING;
     const first = equals
@@ -33,6 +33,13 @@ export function resolveSymbol(db: ScipDatabase, pattern: string): SymbolResoluti
       );
     return resolutionOf(first, equals.length);
   });
+}
+
+/** The symbols a name fits best. `new Pool(…)` is the constructor of `Pool`, or `Pool` when it has none. */
+function calledSo(db: ScipDatabase, pattern: string): ReturnType<typeof bestNamed> {
+  const [, made] = /^new ([\w$.]+)\(.*\)$/.exec(pattern.trim()) ?? [];
+  const constructed = made ? bestNamed(db, `${made}.constructor`) : [];
+  return constructed.length > 0 ? constructed : bestNamed(db, made ?? pattern);
 }
 
 export const findFirstSymbolMatch = (db: ScipDatabase, pattern: string): SymbolMatch | null =>
@@ -190,7 +197,7 @@ export const librarySymbols = (db: ScipDatabase, text: string): LibrarySymbol[] 
 
 function usedLibrarySymbols(db: ScipDatabase, text: string): LibrarySymbol[] {
   const pattern = parsePattern(text);
-  if (pattern.name === '') return [];
+  if (pattern.name === '' || isNoSymbol(text)) return [];
   return db
     .all<{ id: number; symbol: string; uses: number }>(
       `SELECT gs.id, gs.symbol, (SELECT COUNT(*) FROM mentions m WHERE m.symbol_id = gs.id) AS uses
@@ -323,6 +330,10 @@ function filesLike(db: ScipDatabase, text: string, name: string, limit: number):
 export function nearestNames(db: ScipDatabase, text: string, limit = 5): string[] {
   const [, file] = FILE.exec(text) ?? [];
   if (file !== undefined) return filesLike(db, text, file, limit);
+  if (isNoSymbol(text))
+    return callsWithTextLike(db, text, limit).map(
+      ({ name, key, file: path, startLine }) => `${name}('${key}') (${path}:${startLine + 1})`,
+    );
   const { name } = parsePattern(text);
   if (name === '') return [];
   const elsewhere = symbolsNamed(db, name);

@@ -93,7 +93,8 @@ pub fn gather(p: project.Program, files: FileNames, told: infer.Told) -> Doc nee
             if !b.decls[s.decl.to_u64()].text.exists() { continue }
             if s.use_ == DECLARES {
                 let body = body_of(u, b.decls[s.decl.to_u64()])
-                if body.1 != 0 || s.decl == 0 { doc.bodies.push(Body { lo: body.0, hi: body.1, decl: s.decl, exported: way_out(own, b.decls[s.decl.to_u64()].symbol), runs: when_loaded(u, b.decls[s.decl.to_u64()]) }) }
+                let run = signatures(u, b.decls[s.decl.to_u64()])
+                if (body.1 != 0 || s.decl == 0) && !run.goes_on { doc.bodies.push(Body { lo: std.num.min(body.0, run.lo), hi: body.1, decl: s.decl, exported: way_out(own, b.decls[s.decl.to_u64()].symbol), runs: when_loaded(u, b.decls[s.decl.to_u64()]) }) }
             }
         }
         doc.used.push(s.unit.to_u64() << 32 | s.decl.to_u64())
@@ -307,6 +308,39 @@ pub fn body_of(u: project.Unit, d: ts.Decl) -> (u32, u32) {
         }
         _ => (0, 0),
     }
+}
+
+/// Signatures of one function right after each other, up to a declaration of it.
+@derive(Copy)
+struct Signatures {
+    /// Where the first one starts.
+    lo: u32
+    count: u32
+    /// The next one belongs to them too.
+    goes_on: bool
+}
+
+fn signatures(u: project.Unit, d: ts.Decl) -> Signatures {
+    let nodes = u.tree.nodes
+    let b = u.bound
+    let n = nodes[d.node.to_u64()]
+    let out = Signatures { lo: n.lo, count: 0, goes_on: false }
+    if !(n.kind is .Function | .Method | .MethodSignature | .Constructor) { return out }
+    let at = b.symbols[d.symbol.to_u64()].first
+    while at != 0 {
+        let one = b.decls[at.to_u64()]
+        let k = nodes[one.node.to_u64()]
+        if out.count == 0 { out.lo = k.lo }
+        let bare = ts.child(nodes, one.node, .Body) == 0
+        if bare { out.count += 1 }
+        let after = b.decls[one.next.to_u64()].node
+        let goes_on = bare && one.next != 0 && k.next == after && nodes[after.to_u64()].kind == k.kind
+        if one.node == d.node { out.goes_on = goes_on; break }
+        if !goes_on { out.count = 0 }
+        at = one.next
+    }
+    if out.count == 0 { out.lo = n.lo }
+    out
 }
 
 /// Whether a value's name tells other files what it is, rather than only where it stands.

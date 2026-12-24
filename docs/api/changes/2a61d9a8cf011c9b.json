@@ -1,0 +1,79 @@
+{
+  "acceptedAt": "2026-12-24T23:12:33.429Z",
+  "automaticClassification": "breaking",
+  "baselineDigest": "2a61d9a8cf011c9b34e091f1bdd07343266b1dd38fd549a9c678abf666611121",
+  "changes": [
+    {
+      "classification": "additive",
+      "kind": "signature-changed",
+      "message": "ScipQueryConfig changed from interface ScipQueryConfig { dbPath: string; projectRoot: string; entryRoots?: EntryRootsConfig; suppressions?: FindingSuppression[]; declaredCouplings?: DeclaredCouplingConfig[]... to interface ScipQueryConfig { dbPath: string; projectRoot: string; folder?: string; entryRoots?: EntryRootsConfig; suppressions?: FindingSuppression[]; declaredCouplings?: Declare....",
+      "target": ".:ScipQueryConfig"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "Removable changed from interface Removable { files: RemovableFile[]; declarations: RemovableDeclaration[]; unread: UnreadDeclaration[]; } to interface Removable { files: RemovableFile[]; declarations: RemovableDeclaration[]; unread: UnreadDeclaration[]; published: UnusedDeclaration[]; }.",
+      "target": "./queries:Removable"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "TraceBetween changed from interface TraceBetween { from: Traced; to: Traced; relation: 'leads' | 'led' | 'common' | 'none'; start: Traced | null; ways: TraceNode[]; } to interface TraceBetween { from: Traced; to: Traced; relation: 'leads' | 'led' | 'common' | 'none'; start: Traced | null; ways: TraceNode[]; complete: boolean; }.",
+      "target": "./queries:TraceBetween"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "dead changed from declare function dead(db: ScipDatabase, { scope }?: { scope?: string; }): DeadCode; to declare function dead(db: ScipDatabase, { scope, published: ownUsesOnly }?: { scope?: string; published?: boolean; }): DeadCode;.",
+      "target": "./queries:dead"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "traceBetween changed from declare function traceBetween(db: ScipDatabase, first: string, second: string): TraceBetween | null; to declare function traceBetween(db: ScipDatabase, first: string, second: string, { room }?: Pick<TraceOptions, 'room'>): TraceBetween | null;.",
+      "target": "./queries:traceBetween"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "dead changed from declare function dead(db: ScipDatabase, { scope }?: { scope?: string; }): DeadCode; to declare function dead(db: ScipDatabase, { scope, published: ownUsesOnly }?: { scope?: string; published?: boolean; }): DeadCode;.",
+      "target": "./queries/dead:dead"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "TraceBetween changed from interface TraceBetween { from: Traced; to: Traced; relation: 'leads' | 'led' | 'common' | 'none'; start: Traced | null; ways: TraceNode[]; } to interface TraceBetween { from: Traced; to: Traced; relation: 'leads' | 'led' | 'common' | 'none'; start: Traced | null; ways: TraceNode[]; complete: boolean; }.",
+      "target": "./queries/trace:TraceBetween"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "traceBetween changed from declare function traceBetween(db: ScipDatabase, first: string, second: string): TraceBetween | null; to declare function traceBetween(db: ScipDatabase, first: string, second: string, { room }?: Pick<TraceOptions, 'room'>): TraceBetween | null;.",
+      "target": "./queries/trace:traceBetween"
+    },
+    {
+      "classification": "additive",
+      "kind": "referenced-signature-changed",
+      "message": "S changed from interface ScipQueryConfig { dbPath: string; projectRoot: string; entryRoots?: EntryRootsConfig; suppressions?: FindingSuppression[]; declaredCouplings?: DeclaredCouplingConfig[]... to interface ScipQueryConfig { dbPath: string; projectRoot: string; folder?: string; entryRoots?: EntryRootsConfig; suppressions?: FindingSuppression[]; declaredCouplings?: Declare....",
+      "target": "config-types-<hash>.d.ts:S"
+    },
+    {
+      "classification": "breaking",
+      "kind": "referenced-signature-changed",
+      "message": "R changed from interface Removable { files: RemovableFile[]; declarations: RemovableDeclaration[]; unread: UnreadDeclaration[]; } to interface Removable { files: RemovableFile[]; declarations: RemovableDeclaration[]; unread: UnreadDeclaration[]; published: UnusedDeclaration[]; }.",
+      "target": "dead-<hash>.d.ts:R"
+    },
+    {
+      "classification": "breaking",
+      "kind": "referenced-signature-changed",
+      "message": "d changed from declare function dead(db: ScipDatabase, { scope }?: { scope?: string; }): DeadCode; to declare function dead(db: ScipDatabase, { scope, published: ownUsesOnly }?: { scope?: string; published?: boolean; }): DeadCode;.",
+      "target": "dead-<hash>.d.ts:d"
+    }
+  ],
+  "classification": "breaking",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "d763580e3aca55a724efd377b5300acc349fd9f6d5c22e237bb89c400c4c4919",
+  "reason": "trace shows all ways between two places and says when it left some out, dead tells apart what only users of published packages could need, and a configuration can name the folder a command runs in",
+  "schemaVersion": 1
+}

@@ -18,10 +18,15 @@ test('a scope keeps what is at a path or below it, and one that fits nothing is 
       await withProject(files, (db, project) => {
         project.commitAll();
         const all = dead(db);
+        const going = new Set([...all.files.map(({ file }) => file), ...all.declarations.map(({ symbol }) => symbol)]);
         for (const written of [scope, `./${scope}/`, `${project.root}/${scope}`]) {
           const found = dead(db, { scope: written });
           expect(found).toEqual(dead(db, { scope }));
-          expect(found.needlessExports).toEqual(all.needlessExports.filter(({ file }) => isBelow(file)));
+          // What only unused code outside the scope needs stays, and with it an export that may be needless.
+          expect(found.needlessExports.filter(({ file, symbol }) => !going.has(file) && !going.has(symbol))).toEqual(
+            all.needlessExports.filter(({ file }) => isBelow(file)),
+          );
+          expect(found.needlessExports.filter(({ file }) => !isBelow(file))).toEqual([]);
         }
         expect(health(db, { scope }).findings.map(({ id }) => id)).toEqual(
           health(db)

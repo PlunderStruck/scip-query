@@ -18,19 +18,31 @@ interface Use extends SymbolReference {
 
 interface Users {
   uses: Use[];
-  /** Members of interfaces and base classes that so many call that they are steps of their own. */
+  /** Members of interfaces and base classes that are steps of their own, because many call them. */
   through: SymbolMatch[];
 }
 
 /** With more calls than this of a member of an interface, listing them for each class behind it says little of any of them. */
 const FEW = 20;
 
-/**
- * Who calls, hands on or reads places. `whole` also counts uses of everything declared in a place that is no function,
- * such as the methods of a class.
- */
-export function stepsAbove(db: ScipDatabase, places: readonly Place[], { whole = false } = {}): Map<string, Steps> {
-  const uses = usesOf(db, new Map(places.map((place) => [place.id, symbolsOf(db, place, whole)])));
+interface StepsAboveOptions {
+  /** Also counts uses of everything declared in a place that is no function, such as the methods of a class. */
+  whole?: boolean;
+  /** Whose members are steps of their own, however few call them. */
+  apart?: Place;
+}
+
+/** Who calls, hands on or reads places. */
+export function stepsAbove(
+  db: ScipDatabase,
+  places: readonly Place[],
+  { whole = false, apart }: StepsAboveOptions = {},
+): Map<string, Steps> {
+  const uses = usesOf(
+    db,
+    new Map(places.map((place) => [place.id, symbolsOf(db, place, whole)])),
+    new Set(apart && symbolsOf(db, apart, true).map(({ symbolId }) => symbolId)),
+  );
   const above = new Above(
     db,
     [...uses.values()].flatMap((one) => one.uses),
@@ -45,7 +57,11 @@ function symbolsOf(db: ScipDatabase, place: Place, whole: boolean): SymbolMatch[
   return [...(place.symbol ? [place.symbol] : []), ...inside.map(({ symbol }) => symbol!)];
 }
 
-function usesOf(db: ScipDatabase, symbols: ReadonlyMap<string, readonly SymbolMatch[]>): Map<string, Users> {
+function usesOf(
+  db: ScipDatabase,
+  symbols: ReadonlyMap<string, readonly SymbolMatch[]>,
+  apart: ReadonlySet<number>,
+): Map<string, Users> {
   const all = once([...symbols.values()].flat());
   const references = symbolReferences(db, all);
   const declarations = dispatchDeclarations(db, all);
@@ -53,7 +69,7 @@ function usesOf(db: ScipDatabase, symbols: ReadonlyMap<string, readonly SymbolMa
   const calls = new Map(
     [...symbolReferences(db, bases)].map(([id, uses]) => [id, uses.filter(({ form }) => isInvocation(form))]),
   );
-  const open = bases.filter(({ symbolId }) => calls.get(symbolId)!.length > FEW);
+  const open = bases.filter(({ symbolId }) => apart.has(symbolId) || calls.get(symbolId)!.length > FEW);
   const aboveOpen = dispatchDeclarations(db, open);
   const isOpen = new Set(open.map(({ symbolId }) => symbolId));
   const usersOf = (symbol: SymbolMatch): Users => {
@@ -109,7 +125,7 @@ class Above {
     this.#addAround(steps, target);
     for (const base of through) {
       const site = { file: base.relativePath, line: base.startLine };
-      steps.add({ to: placeOfSymbol(this.db, base), relationship: 'possible-call', site });
+      steps.add({ to: placeOfSymbol(this.db, base), relationship: 'base', site });
     }
     for (const use of uses) {
       const user = this.#userOf(use, target);

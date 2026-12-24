@@ -72,7 +72,17 @@ pub fn heading(p: project.Program, unit: u32, decl: u32, mut out: Vec<u8>) -> bo
         }
         _ => flat(u.src[from.to_u64()..end.to_u64()], mut out),
     }
+    let more = overloads(u, d)
+    if more != 0 { out.push_bytes(std.bytes.of_str(" (+${more} overload${if more == 1 { "" } else { "s" }})")) }
     true
+}
+
+/// Signatures that callers can choose from besides this one.
+fn overloads(u: project.Unit, d: ts.Decl) -> u32 {
+    let last = d
+    while signatures(u, last).goes_on { last = u.bound.decls[last.next.to_u64()] }
+    let count = signatures(u, last).count
+    if count == 0 { 0 } else { count - 1 }
 }
 
 /// `(id: string) => Promise<User>` for a function written as a value.

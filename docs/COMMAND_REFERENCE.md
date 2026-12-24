@@ -138,11 +138,12 @@ scip-query similar createReader openReader
 
 Files and code nothing uses, with all that only they needed, and what only tests use.
 
-| Option      | What it does                                                                           |
-| ----------- | -------------------------------------------------------------------------------------- |
-| `--patch`   | Print a patch for git apply that takes it out, once the compiler finds nothing missing |
-| `--exports` | Also exports only their own file uses                                                  |
-| `--full`    | Print every row, not the 30 largest of each kind, and what used each of them           |
+| Option        | What it does                                                                           |
+| ------------- | -------------------------------------------------------------------------------------- |
+| `--patch`     | Print a patch for git apply that takes it out, once the compiler finds nothing missing |
+| `--exports`   | Also exports only their own file uses                                                  |
+| `--published` | Also what published packages offer and nothing here uses                               |
+| `--full`      | Print every row, not the 30 largest of each kind, and what used each of them           |
 
 ```bash
 scip-query dead

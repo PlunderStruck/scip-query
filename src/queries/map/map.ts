@@ -1,8 +1,7 @@
-import { isAbsolute, relative } from 'node:path';
 import { entryPoints, isExample, type EntryReason } from '../../analysis/entry-points.js';
 import { sourceRole, type LeftOut } from '../../analysis/source-roles.js';
 import { architectureBoundaryForFile } from '../../domain/architecture-config.js';
-import { indexedDocumentPaths } from '../../storage/scip-documents.js';
+import { indexedDocumentPaths, projectPaths } from '../../storage/scip-documents.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { fileGraph } from '../../symbols/file-dep-graph.js';
 import { resolveFile } from '../../symbols/target.js';
@@ -44,7 +43,7 @@ export interface MapStart {
 
 /** What is where, and how it is connected: the parts of a project or folder, or what a file declares. */
 export function map(db: ScipDatabase, target?: string): PartsMap | FileMap {
-  const { architecture, projectRoot } = db.config;
+  const { architecture } = db.config;
   const code = indexedDocumentPaths(db).filter((file) => !file.endsWith('.json'));
   const boundaryOf = (file: string): string | null => architectureBoundaryForFile(architecture, file);
   if (target === undefined && architecture?.boundaries.length) {
@@ -65,7 +64,7 @@ export function map(db: ScipDatabase, target?: string): PartsMap | FileMap {
       (file) => boundaryOf(file) ?? file.split('/')[0]!,
     );
   }
-  const folder = target === undefined ? '' : folderNamed(code, projectRoot, target);
+  const folder = target === undefined ? '' : folderNamed(db, code, target);
   if (folder === null) return fileMap(db, resolveFile(db, target!));
   const below = folder ? code.filter((file) => file.startsWith(`${folder}/`)) : code;
   const [counted, leftOut] = programAmong(db, below);
@@ -123,12 +122,14 @@ function startsAmong(db: ScipDatabase, files: ReadonlySet<string>): MapStart[] {
   const imported = new Set<string>();
   for (const [file, targets] of graph)
     if (roleOf(db, file) === null) for (const target of targets) imported.add(target);
-  const starts = [...entryPoints(db, code)].filter(
-    ([file, reason]) =>
-      files.has(file) &&
-      !NO_STARTS.has(reason) &&
-      (reason === 'package' || reason === 'configured' || !imported.has(file)),
-  );
+  const starts = [...entryPoints(db, code)]
+    .map(([file, { reasons }]) => [file, reasons[0]!] as const)
+    .filter(
+      ([file, reason]) =>
+        files.has(file) &&
+        !NO_STARTS.has(reason) &&
+        (reason === 'package' || reason === 'configured' || !imported.has(file)),
+    );
   const behind = filesBehind(
     graph,
     starts.map(([file]) => file),
@@ -139,15 +140,14 @@ function startsAmong(db: ScipDatabase, files: ReadonlySet<string>): MapStart[] {
 }
 
 /** A folder by its path, or by the end of its path when only one folder ends that way. Null when there is none. */
-function folderNamed(files: readonly string[], projectRoot: string, selector: string): string | null {
-  const path = (isAbsolute(selector) ? relative(projectRoot, selector) : selector)
-    .replaceAll('\\', '/')
-    .replace(/^\.\/|\/+$/g, '')
-    // As the map of a project calls the files right in a folder.
-    .replace(/(?:^|\/)\*$/, '');
-  if (path === '' || path === '.') return '';
-  if (files.some((file) => file.startsWith(`${path}/`))) return path;
-  if (files.includes(path)) return null;
+function folderNamed(db: ScipDatabase, files: readonly string[], selector: string): string | null {
+  // As the map of a project calls the files right in a folder.
+  const paths = projectPaths(db, selector.replace(/(?:^|[/\\])\*$/, ''));
+  for (const path of paths) {
+    if (path === '' || files.some((file) => file.startsWith(`${path}/`))) return path;
+    if (files.includes(path)) return null;
+  }
+  const path = paths.at(-1)!;
   const matches = new Set(
     files.flatMap((file) => {
       const at = `/${file}`.indexOf(`/${path}/`);

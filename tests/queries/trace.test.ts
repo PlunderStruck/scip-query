@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { trace, traceBetween, type TraceNode } from '../../src/queries/navigation/trace.js';
+import type { ScipDatabase } from '../../src/storage/db.js';
 import { checkPrograms, checkProgramsWith, type IndexedProgram } from '../support/check-programs.js';
 import { MAIN, type Unit } from '../support/program.js';
 import { withProject } from '../support/project.js';
@@ -26,11 +27,13 @@ class Calls {
     return found;
   }
 
-  /** How many calls away everything is that a place reaches. */
-  distances(start: Place, way: Way): Map<Place, number> {
+  /** How many calls away everything is that a place reaches, without going on from the end. */
+  distances(start: Place, way: Way, end?: Place): Map<Place, number> {
     const found = new Map([[start, 0]]);
-    for (const [place, steps] of found)
+    for (const [place, steps] of found) {
+      if (place === end) continue;
       for (const next of this.around(place, way).keys()) if (!found.has(next)) found.set(next, steps + 1);
+    }
     return found;
   }
 
@@ -149,50 +152,71 @@ test('trace stops at the room it has, and counts what it leaves out', async () =
   });
 });
 
-test('trace between two places finds every shortest way, or the nearest place that leads to both', async () => {
-  await checkPrograms((program) => {
+test('trace between two places finds every way, or the shortest there is room for, or the nearest place that leads to both', async () => {
+  await checkProgramsWith(fc.integer({ min: 0, max: 12 }), (program, room) => {
     const calls = new Calls(program);
+    /** The steps of all ways from one place to another, with the length of the shortest way that takes each. */
+    const steps = (from: Unit, to: Unit): Map<Edge, number> => {
+      const [there, onward] = [calls.distances(from, 'down', to), calls.distances(to, 'up', from)];
+      return new Map(
+        [...there].flatMap(([place, before]) =>
+          place === to
+            ? []
+            : [...calls.around(place, 'down')].flatMap(([next, line]) =>
+                onward.has(next) && next !== from
+                  ? [[calls.edge(place, next, line), before + 1 + onward.get(next)!] as const]
+                  : [],
+              ),
+        ),
+      );
+    };
     for (const first of program.units)
       for (const second of program.units) {
         if (first === second) continue;
-        const { relation, start, ways } = traceBetween(program.db, first.selector, second.selector)!;
+        const { relation, start, ways, complete } = traceBetween(program.db, first.selector, second.selector)!;
         const [down, up] = [calls.distances(first, 'down'), calls.distances(first, 'up')];
         const above = calls.distances(second, 'up');
-        const common = [...up].flatMap(([place, steps]) =>
-          place && above.has(place) ? [{ place, steps: steps + above.get(place)! }] : [],
+        const common = [...up].flatMap(([place, far]) =>
+          place && above.has(place) ? [{ place, far: far + above.get(place)! }] : [],
         );
         expect(relation).toBe(
           down.has(second) ? 'leads' : up.has(second) ? 'led' : common.length > 0 ? 'common' : 'none',
         );
+        expect(complete).toBe(relation !== 'common');
         if (relation === 'none') {
           expect([start, ways]).toEqual([null, []]);
           continue;
         }
         const from = program.unitOf(start!.symbol!)!;
-        const ends = relation === 'leads' ? [second] : relation === 'led' ? [first] : [first, second];
-        if (relation === 'leads') expect(from).toBe(first);
-        if (relation === 'led') expect(from).toBe(second);
-        if (relation === 'common')
-          expect(common.find(({ place }) => place === from)!.steps).toBe(Math.min(...common.map(({ steps }) => steps)));
+        const edges = (nodes: readonly TraceNode[]): Edge[] =>
+          [...rowsOf(calls, from, nodes)]
+            .map(({ under, place, node }) => calls.edge(under, place, node.site.line))
+            .sort();
+        if (relation === 'common') {
+          expect(common.find(({ place }) => place === from)!.far).toBe(Math.min(...common.map(({ far }) => far)));
+          const shortest = [first, second].flatMap((end) => {
+            const all = steps(from, end);
+            return [...all].flatMap(([edge, length]) => (length === Math.min(...all.values()) ? [edge] : []));
+          });
+          expect(edges(ways)).toEqual(shortest.sort());
+          continue;
+        }
+        const [begin, end] = relation === 'leads' ? [first, second] : [second, first];
+        expect(from).toBe(begin);
+        const all = steps(begin, end);
+        expect(edges(ways)).toEqual([...all.keys()].sort());
 
-        const wanted = ends.flatMap((end) => {
-          const toEnd = calls.distances(end, 'up');
-          const fromStart = calls.distances(from, 'down');
-          const length = toEnd.get(from)!;
-          const isOnWay = (place: Place, steps: number): boolean =>
-            fromStart.get(place) === steps && toEnd.get(place) === length - steps;
-          return [...fromStart].flatMap(([place, steps]) =>
-            isOnWay(place, steps)
-              ? [...calls.around(place, 'down')].flatMap(([next, line]) =>
-                  isOnWay(next, steps + 1) ? [calls.edge(place, next, line)] : [],
-                )
-              : [],
-          );
-        });
-        const found = [...rowsOf(calls, from, ways)].map(({ under, place, node }) =>
-          calls.edge(under, place, node.site.line),
-        );
-        expect(found.sort()).toEqual(wanted.sort());
+        const some = traceBetween(program.db, first.selector, second.selector, { room })!;
+        const shown = edges(some.ways);
+        const shortest = Math.min(...all.values());
+        const lengths = shown.map((edge) => all.get(edge)!);
+        expect(lengths.filter((length) => length === shortest).length).toBeGreaterThanOrEqual(shortest);
+        expect(Math.max(...lengths)).toBeLessThanOrEqual(2 * shortest);
+        expect(shown.length).toBeLessThanOrEqual(Math.max(room, shortest));
+        if (some.complete) expect(shown).toEqual(edges(ways));
+        // It ends nowhere but at the end, unless the rest stands elsewhere.
+        for (const { place, node } of rowsOf(calls, from, some.ways))
+          expect(node.next.length + node.omitted > 0).toBe(place !== end);
       }
   });
 });
@@ -219,7 +243,7 @@ test('whoever calls through an interface leads to every class behind it, also wh
         'src/users.ts': `import type { File0, Sink${bases - 1} } from './sink.js';\n${numbered(
           open,
           (at) => `export function open${at}(sink: Sink${bases - 1}): void {\n  sink.write();\n}`,
-        )}\n${numbered(sure, (at) => `export function sure${at}(file: File0): void {\n  file.write();\n}`)}\n`,
+        )}\n${open > 0 ? `export function start(sink: Sink${bases - 1}): void {\n  open0(sink);\n}` : ''}\n${numbered(sure, (at) => `export function sure${at}(file: File0): void {\n  file.write();\n}`)}\n`,
       };
       await withProject(files, async (db) => {
         for (let at = 0; at < classes; at++) {
@@ -233,18 +257,29 @@ test('whoever calls through an interface leads to every class behind it, also wh
               .map((name) => `${name} ${name.startsWith('sure') || open > MANY ? 'call' : 'possible-call'}`)
               .sort(),
           );
-          const through = rows.filter((row) => !callers.includes(row));
+          const through = rows.filter((row) => !callers.includes(row) && row.name !== 'start()');
           expect(through.map(({ name, relationship }) => [name, relationship])).toEqual(
-            open > MANY ? [[`Sink${bases - 1}.write()`, 'possible-call']] : [],
+            open > MANY ? [[`Sink${bases - 1}.write()`, 'base']] : [],
           );
-          for (const { name } of callers.slice(0, 3))
-            expect(traceBetween(db, name.replace('()', ''), `File${at}.write`)!.relation).toBe('leads');
+          const target = `File${at}.write()`;
+          for (const { name } of callers.slice(0, 3)) expect(wayTo(db, name, target)).toEqual(['leads', target]);
+          if (open > 0) expect(wayTo(db, 'start', target)).toEqual(['leads', `open0() > ${target}`]);
+          for (let base = 0; base < bases; base++)
+            expect(wayTo(db, `Sink${base}.write`, target)).toEqual(['leads', target]);
         }
       });
     }),
     { numRuns: RUNS },
   );
 });
+
+/** How one leads to the other, and by which steps: `a() > b()`, with a comma between ways. */
+function wayTo(db: ScipDatabase, from: string, to: string): [relation: string, ways: string] {
+  const { relation, ways } = traceBetween(db, from, to)!;
+  const said = (nodes: readonly TraceNode[]): string =>
+    nodes.map(({ name, next }) => (next.length > 0 ? `${name} > ${said(next)}` : name)).join(', ');
+  return [relation, said(ways)];
+}
 
 /** Calls of an interface that are listed for each class. With more, the interface is a step of its own. */
 const MANY = 20;

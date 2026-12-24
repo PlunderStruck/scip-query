@@ -103,6 +103,8 @@ class Writer {
   readonly #modules: Module[] = [];
   readonly #main: string[] = [];
   readonly #mainImports = new Map<string, string[]>();
+  /** Files that load those around them, with their lines. */
+  readonly #loaders = new Map<string, string[]>();
   readonly #idle = new Set<string>();
   /** Modules of which only the names that some code writes down can be used. */
   readonly #closed = new Set<Module>();
@@ -126,14 +128,21 @@ class Writer {
       Array.from({ length: 1 + this.#choose(3) }, () => this.#module(`src/${folder}`)),
     );
     for (const modules of byFolder) this.#load(modules);
-    const uses = [...this.#modules.flatMap((one) => one.uses), ...this.#main].join('\n');
+    const uses = [
+      ...this.#modules.flatMap((one) => one.uses),
+      ...this.#main,
+      ...[...this.#loaders.values()].flat(),
+    ].join('\n');
     // Whoever loads something by a path may ask it for `run`.
     const needed = new Set(['run', ...(uses.match(/\w+/g) ?? [])]);
     const files = {
       'package.json': JSON.stringify({ name: 'example', type: this.format, scripts: { start: `node ${START}` } }),
       'src/kit.js': `${KIT.text}${this.#exporting(KIT.names)}`,
       ...Object.fromEntries(this.#modules.map((one) => [one.file, this.#moduleText(one)])),
-      [START]: this.#mainText(),
+      ...Object.fromEntries(
+        [...this.#loaders].map(([file, lines]) => [file, this.#loaderText(file, lines, new Map())]),
+      ),
+      [START]: this.#loaderText(START, [...this.#main, "console.log('end');"], this.#mainImports),
     };
     return {
       [fc.toStringMethod]: () =>
@@ -202,6 +211,7 @@ class Writer {
       () => ['', `for (const name of ${listed}) {`, ...this.#take(`\`./${folder}/\${name}.js\``), '}'],
       () => ['', `for (const name of ${listed}) {`, ...this.#take(`'./${folder}/' + name + '.js'`), '}'],
       () => this.#listing(folder),
+      () => this.#lookAround(folder),
       () => modules.flatMap(({ name }) => this.#take(this.#joined(`'${folder}', '${name}.js'`))),
       () => ['', `for (const name of ${listed}) {`, ...this.#take(this.#joined(`'${folder}', name + '.js'`)), '}'],
       () => {
@@ -277,6 +287,21 @@ class Writer {
     return [`for (const file of ${list}.filter((one) => one.endsWith('.js')).sort()) {`, ...this.#take(path), '}'];
   }
 
+  /** `readdir(__dirname)` in a file beside the modules, which finds each of them in some list. */
+  #lookAround(folder: string): string[] {
+    const file = `src/${folder}/all.js`;
+    const own = this.format === 'module' ? ['here', 'import.meta.dirname'] : ['here', '__dirname'];
+    this.#loaders.set(file, [
+      `const names = readdirSync(${this.#one(own)}).filter((one) => one.endsWith('.js') && one !== 'all.js').sort();`,
+      'const found = names.map((name) => ({ path: join(here, name) }));',
+      'for (const one of found) {',
+      ...this.#take(this.format === 'module' ? '`file://${one.path}`' : 'one.path'),
+      '}',
+    ]);
+    this.#mainImports.set(file, []);
+    return [];
+  }
+
   #exporting(names: readonly string[]): string {
     if (names.length === 0) return '';
     return this.format === 'module'
@@ -310,7 +335,7 @@ class Writer {
     ].join('\n');
   }
 
-  #mainText(): string {
+  #loaderText(file: string, body: readonly string[], imports: ReadonlyMap<string, readonly string[]>): string {
     const helpers: Array<[string, readonly string[]]> = [
       ['node:child_process', ['execFileSync']],
       ['node:fs', ['readdirSync']],
@@ -319,7 +344,7 @@ class Writer {
     ];
     const isModule = this.format === 'module';
     const here = isModule ? 'const here = dirname(fileURLToPath(import.meta.url));' : 'const here = __dirname;';
-    const lines = this.#main.some((line) => /\bhere\b/.test(line)) ? [here, ...this.#main] : this.#main;
+    const lines = body.some((line) => /\bhere\b/.test(line)) ? [here, ...body] : body;
     const words = new Set(lines.join('\n').match(/\w+/g));
     const heads = helpers.flatMap(([from, all]) => {
       const names = all.filter((name) => words.has(name));
@@ -332,10 +357,9 @@ class Writer {
     });
     return [
       ...heads,
-      ...(words.has('say') ? [this.#importing(START, 'src/kit.js', ['say'])] : []),
-      ...[...this.#mainImports].map(([file, names]) => this.#importing(START, file, names)),
+      ...(words.has('say') ? [this.#importing(file, 'src/kit.js', ['say'])] : []),
+      ...[...imports].map(([other, names]) => this.#importing(file, other, names)),
       ...lines,
-      "console.log('end');",
       '',
     ].join('\n');
   }
