@@ -37,6 +37,9 @@ export function danglingNames(
   });
 }
 
+/** The compiler writes paths with `/` on Windows too. */
+const slashed = (path: string): string => path.replaceAll('\\', '/');
+
 const nameAndFile = ({ file, name }: DanglingName): string => `${name}\n${file}`;
 
 /** Files grouped by the closest tsconfig.json, or jsconfig.json, above them. */
@@ -87,8 +90,8 @@ class NameCheck {
     private readonly gone: ReadonlySet<string>,
     private readonly options: TypeScript.CompilerOptions,
   ) {
-    this.#roots = new Set(files.map((file) => join(root, file)));
-    this.#edited = new Map([...edits].map(([file, text]) => [join(root, file), text]));
+    this.#roots = new Set(files.map((file) => slashed(join(root, file))));
+    this.#edited = new Map([...edits].map(([file, text]) => [slashed(join(root, file)), text]));
   }
 
   run(): DanglingName[] {
@@ -110,7 +113,7 @@ class NameCheck {
 
   #report(source: TypeScript.SourceFile, node: TypeScript.Node, name: string): void {
     const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
-    this.#dangling.push({ file: relative(this.root, source.fileName), line, name });
+    this.#dangling.push({ file: slashed(relative(this.root, source.fileName)), line, name });
   }
 
   #host(): TypeScript.CompilerHost {
