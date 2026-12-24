@@ -80,7 +80,6 @@ export function diffImpact(db: ScipDatabase, opts: { base?: string } = {}): Diff
   const changedSymbols: ChangedSymbol[] = [];
   for (const definition of definitions) {
     const files = users.get(definition.symbolId) ?? new Set<string>();
-    if (!isReported(definition, files.size)) continue;
     const { symbol, relativePath, startLine, endLine } = definition;
     changedSymbols.push({
       symbol,
@@ -392,17 +391,9 @@ function definitionTouchesChangedRange(
 const touches = (one: Omit<ChangedLineRange, 'file'>, other: ChangedLineRange): boolean =>
   one.startLine <= other.endLine && other.startLine <= one.endLine;
 
-function isDiffImpactCandidate(definition: IndexedDefinition): boolean {
-  if (isModuleLikeSymbol(definition.symbol)) return false;
-  if (definition.parentTypeName !== null && !isCallableSymbol(definition.symbol)) return false;
-  return true;
-}
-
-function isReported(definition: IndexedDefinition, fanIn: number): boolean {
-  if (isCallableSymbol(definition.symbol)) return true;
-  if (definition.isTypeLike) return true;
-  return definition.parentTypeName === null && fanIn > 0;
-}
+/** A field changes along with its type. */
+const isDiffImpactCandidate = ({ symbol, parentTypeName }: IndexedDefinition): boolean =>
+  !isModuleLikeSymbol(symbol) && (parentTypeName === null || isCallableSymbol(symbol));
 
 function collectSnapshotRenames(
   snapshot: GitDiffSnapshot,

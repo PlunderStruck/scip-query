@@ -15,35 +15,31 @@ export interface IndexedProgram extends Program {
 }
 
 /** Index random programs and compare what a query says with what the program is. */
-export async function checkPrograms(check: (program: IndexedProgram) => void | Promise<void>): Promise<void> {
+export const checkPrograms = (check: (program: IndexedProgram) => void | Promise<void>): Promise<void> =>
+  checkProgramsWith(fc.constant(null), check);
+
+/** The same with something random to do to each program. */
+export async function checkProgramsWith<T>(
+  choices: fc.Arbitrary<T>,
+  check: (program: IndexedProgram, choice: T) => void | Promise<void>,
+): Promise<void> {
   await fc.assert(
-    fc.asyncProperty(programs, (program) =>
-      withProject(program.files, (db, project) => {
-        const bySymbol = new Map<string, Unit>();
-        for (const unit of program.units) {
-          const { match } = resolveSymbol(db, unit.selector);
-          if (!match || bySymbol.has(match.symbol)) throw new Error(`${unit.selector} finds ${match?.symbol}`);
-          bySymbol.set(match.symbol, unit);
-        }
-        return check({ ...program, db, project, unitOf: (symbol) => bySymbol.get(symbol) });
-      }),
+    fc.asyncProperty(programs, choices, (program, choice) =>
+      withProject(program.files, (db, project) =>
+        check({ ...program, db, project, unitOf: unitsIn(db, program) }, choice),
+      ),
     ),
     { numRuns: RUNS },
   );
 }
 
-/** Each key's values, without repeats. */
-export function grouped<Row, Value>(
-  rows: readonly Row[],
-  keyOf: (row: Row) => string,
-  valueOf: (row: Row) => Value,
-): Map<string, Set<Value>> {
-  const groups = new Map<string, Set<Value>>();
-  for (const row of rows) {
-    const key = keyOf(row);
-    const group = groups.get(key);
-    if (group) group.add(valueOf(row));
-    else groups.set(key, new Set([valueOf(row)]));
+/** Finds the unit behind a symbol of an index of the program, whichever lines it now is on. */
+export function unitsIn(db: ScipDatabase, { units }: Program): IndexedProgram['unitOf'] {
+  const bySymbol = new Map<string, Unit>();
+  for (const unit of units) {
+    const { match } = resolveSymbol(db, unit.selector);
+    if (!match || bySymbol.has(match.symbol)) throw new Error(`${unit.selector} finds ${match?.symbol}`);
+    bySymbol.set(match.symbol, unit);
   }
-  return groups;
+  return (symbol) => bySymbol.get(symbol);
 }
