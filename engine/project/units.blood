@@ -1,0 +1,258 @@
+namespace project
+
+/// Where a module path leads: a file, or a `declare module` block inside one.
+@derive(Copy, Eq, Hash)
+pub struct Module { unit: u32, table: u32 }
+
+pub const MISSING: Module = Module { unit: 0xFFFFFFFF, table: 0 }
+pub fn Module.found(m: Module) -> bool { m.unit != 0xFFFFFFFF }
+
+/// A symbol of some file. Symbol 0 is the file itself.
+@derive(Copy, Eq, Hash)
+pub struct Ref { unit: u32, symbol: u32 }
+
+/// One parsed and bound source file.
+pub struct Unit {
+    /// Relative to the root, or absolute outside it.
+    path: str
+    src: Vec<u8>
+    tree: ts.Tree
+    bound: ts.Bound
+    prefix: str
+    library: bool
+    config: u32
+    /// Where each of its module paths leads.
+    links: Vec<Module>
+    /// It was listed, but there is nothing to read, as when git still tracks a file someone deleted.
+    missing: bool
+}
+
+/// How far a unit is with being read.
+const READ: u32 = 0
+/// It is known to exist, and empty until someone asks for what is in it.
+const UNREAD: u32 = 1
+const ASKED_FOR: u32 = 2
+
+pub fn Unit.source(u: Unit) -> ts.Source { ts.Source { src: u.src, nodes: u.tree.nodes } }
+
+struct Job { path: str, prefix: str, config: u32, library: bool, unread: bool = false }
+
+/// How much of a project to read, and as of when.
+pub struct View {
+    /// Folder with earlier versions of files that have changed since, at the same paths. An empty file was not there yet.
+    older: str = ""
+    /// The files to read. The others only count as existing.
+    only: Option<Set<str>> = .None
+}
+
+/// A file whose declarations reach files that do not import it, and the configuration it is read with.
+@derive(Eq, Hash, std.Json)
+pub struct Speaker { path: str, config: u32 }
+
+/// A file as it was, by its path from the root.
+fn read_as_of(root: str, older: str, path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    if older.len() != 0 && !path.starts_with("/") {
+        if (try std.sys.Fs.read(std.path.join(older, path))).ok() is .Some(data) { return .Some(data) }
+    }
+    (try std.sys.Fs.read(std.path.join(root, path))).ok()
+}
+
+fn load_unit(root: str, older: str, job: Job) -> Unit needs { std.sys.Fs } {
+    let read: Option<Vec<u8>> = if job.unread { .Some([]) } else { read_as_of(root, older, job.path) }
+    let missing = read is .None
+    let src: Vec<u8> = read ?? []
+    let language = ts.Language.of(job.path)
+    let tree = ts.parse(src, language, [])
+    let bound = ts.bind(src, tree, job.prefix, job.library, !language.types)
+    Unit { path: job.path.clone(), src: move src, tree: move tree, bound: move bound, prefix: job.prefix.clone(), library: job.library, config: job.config, links: [], missing }
+}
+
+/// Hash of what other files can learn from the file at `path`, or 0 when there is none.
+pub fn face_of(root: str, path: str) -> u64 needs { std.sys.Fs } {
+    let prefixes = Prefixes.new(root)
+    let u = load_unit(root, "", Job { path: path.clone(), prefix: prefixes.of(path), config: 0, library: false })
+    if u.missing { 0 } else { ts.face(u.source(), u.tree.root, u.bound, ts.Language.of(path).types) }
+}
+
+fn View.skips(v: View, file: str) -> bool { if v.only is .Some(only) { !only.contains(file) && !file.ends_with(".d.ts") } else { false } }
+
+/// What one folder contributes to the files below it.
+struct Folder { path: str, manifest: str, has_config: bool, has_modules: bool }
+
+fn look(root: str, older: str, path: str) -> Folder needs { std.sys.Fs } {
+    let full = std.path.join(root, path)
+    Folder {
+        path: path.clone(),
+        manifest: manifest_prefix(full),
+        has_config: config_names().any { name => (std.sys.Fs.exists(std.path.join(full, name)) ?? false) || (older.len() != 0 && (std.sys.Fs.exists(std.path.join(older, std.path.join(path, name))) ?? false)) },
+        has_modules: std.sys.Fs.exists(std.path.join(full, "node_modules")) ?? false,
+    }
+}
+
+pub struct Program {
+    root: str
+    units: Vec<Unit>
+    reads: Vec<std.sync.Atomic<u32>>
+    /// Unit of each path.
+    paths: Map<str, u32>
+    configs: Vec<Config>
+    /// Folders with a `node_modules`, absolute, deepest first.
+    module_roots: Vec<str>
+    /// Names usable without an import, and modules declared by name.
+    globals: Map<u64, Vec<Ref>>
+    declared_modules: Map<u64, Module>
+    /// `declare module '*.svg'`
+    wild_modules: Vec<WildModule>
+    /// Blocks that add to another module, by the module they add to.
+    additions: Map<Module, Vec<Module>>
+    /// `declare module` blocks written inside modules.
+    adding: Vec<Ref>
+    /// Where the compiler's library files are when the project has no compiler of its own.
+    fallback_libs: str
+    /// Names several files declare together, and the group each is in.
+    groups: Vec<Vec<Ref>>
+    shared: Map<Ref, u32>
+    /// Units with something for files that do not import them.
+    speakers: Vec<u32>
+    /// Leave files that nobody asked for unread.
+    lazy: bool
+}
+
+pub struct WildModule { before: str, after: str, module: Module }
+
+/// Read, parse and bind `files`, given relative to `root`.
+pub fn Program.load(root: str, files: Vec<str>, libs: str) -> Program needs { std.sys.Fs, std.tasks.Tasks } { Program.open(root, files, libs, View {}) }
+
+pub fn Program.open(root: str, files: Vec<str>, libs: str, seen_as: View) -> Program needs { std.sys.Fs, std.tasks.Tasks } {
+    let seen: Set<str> = Set.new()
+    let folders: Vec<str> = []
+    for file in files {
+        let folder = folder_of(file)
+        while !seen.contains(folder) {
+            seen.insert(folder.clone())
+            folders.push(folder.clone())
+            if folder.len() == 0 { break }
+            folder = folder_of(folder)
+        }
+    }
+    let looked = std.tasks.par_map_dynamic(folders, 32) { f => look(root, seen_as.older, f) }
+    // Shorter paths first, so a folder's parent is named before it.
+    looked.sort_by { a, b => a.path.len().cmp(b.path.len()) }
+    let prefixes: Map<str, str> = Map.with_capacity(looked.len())
+    let nearest: Map<str, u32> = Map.with_capacity(looked.len())
+    let configs: Vec<Config> = [Config.empty("")]
+    let module_roots: Vec<str> = []
+    for f in looked {
+        let parent = folder_of(f.path)
+        let prefix = f.manifest.clone()
+        if prefix.len() == 0 {
+            prefix = if f.path.len() == 0 { "scip-typescript npm . . " } else { child_prefix(prefixes.get_cloned(parent) ?? "", leaf_of(f.path)) }
+        }
+        prefixes.insert(f.path.clone(), move prefix)
+        let config = if f.path.len() == 0 { 0 } else { nearest.get_cloned(parent) ?? 0 }
+        if f.has_config { config = configs.len().to_u32(); configs.push(Config.load(root, seen_as.older, f.path)) }
+        nearest.insert(f.path.clone(), config)
+        if f.has_modules { module_roots.push(std.path.join(root, f.path)) }
+    }
+    module_roots.reverse()
+    let above = folder_of(root)
+    while above.len() > 1 {
+        if std.sys.Fs.exists(std.path.join(above, "node_modules")) ?? false { module_roots.push(above.clone()) }
+        above = folder_of(above)
+    }
+    let jobs: Vec<Job> = Vec.with_capacity(files.len())
+    let paths: Map<str, u32> = Map.with_capacity(files.len())
+    for file in files {
+        let folder = folder_of(file)
+        paths.insert(file.clone(), jobs.len().to_u32())
+        jobs.push(Job { path: file.clone(), prefix: child_prefix(prefixes.get_cloned(folder) ?? "", leaf_of(file)), config: nearest.get_cloned(folder) ?? 0, library: false, unread: seen_as.skips(file) })
+    }
+    let units = std.tasks.par_map_dynamic(jobs, 8) { j => load_unit(root, seen_as.older, j) }
+    let reads: Vec<std.sync.Atomic<u32>> = Vec.with_capacity(jobs.len())
+    for j in jobs { reads.push(std.sync.Atomic.new(if j.unread { UNREAD } else { READ })) }
+    for u in units { if u.missing { paths.remove(u.path) } }
+    let p = Program {
+        root: root.clone(), units: move units, reads: move reads, paths: move paths, configs: move configs, module_roots: move module_roots,
+        globals: Map.new(), declared_modules: Map.new(), wild_modules: [], additions: Map.new(), adding: [], fallback_libs: libs.clone(), groups: [], shared: Map.new(), speakers: [], lazy: false,
+    }
+    p.collect_globals(0)
+    p
+}
+
+/// Start over with what every unit offers to files that do not import it.
+fn Program.gather_globals(mut p: Program) {
+    p.globals = Map.new()
+    p.declared_modules = Map.new()
+    p.wild_modules = []
+    p.additions = Map.new()
+    p.adding = []
+    p.groups = []
+    p.shared = Map.new()
+    p.speakers = []
+    p.collect_globals(0)
+}
+
+/// The files that offer something to files that do not import them, in the order their offers count.
+pub fn Program.spoken(p: Program) -> Vec<Speaker> {
+    let out: Vec<Speaker> = []
+    for id in p.speakers { let u = p.units[id.to_u64()]; out.push(Speaker { path: u.path.clone(), config: u.config }) }
+    out
+}
+
+/// Note what units from `first` on offer to files that do not import them.
+fn Program.collect_globals(mut p: Program, first: u64) {
+    let globals: Vec<(u64, Ref)> = []
+    let modules: Vec<(u64, str, Module)> = []
+    for i in first..p.units.len() {
+        let u = p.units[i]
+        let before = globals.len() + modules.len() + p.adding.len()
+        let c = p.configs[u.config.to_u64()]
+        if !u.library && !c.selects(u.path) { continue }
+        let b = u.bound
+        let is_module = b.is_module || (c.force_modules && !u.path.ends_with(".d.ts"))
+        let at = b.tables[0].first
+        while at != 0 {
+            let s = b.symbols[at.to_u64()]
+            if s.name == ts.GLOBALS { gather(u, i.to_u32(), s, mut globals) }
+            else if (s.flags & ts.MEMBER) != 0 {
+                let d = b.decls[s.first.to_u64()]
+                // `declare module 'x' { global { … } }` speaks for everyone too.
+                if d.members == 0 || !(u.tree.nodes[d.node.to_u64()].kind is .Module) { at = s.sibling; continue }
+                let inner = b.find(d.members, ts.GLOBALS, false)
+                if inner != 0 { gather(u, i.to_u32(), b.symbols[inner.to_u64()], mut globals) }
+                if b.is_module { p.adding.push(Ref { unit: i.to_u32(), symbol: at }) }
+                else {
+                    let name = ts.text(u.src, u.tree.nodes[d.name.to_u64()])
+                    modules.push((s.name, std.text.from_utf8_lossy(name[1..name.len() - 1]), Module { unit: i.to_u32(), table: d.members }))
+                }
+            }
+            else if !is_module { globals.push((s.name, Ref { unit: i.to_u32(), symbol: at })) }
+            at = s.sibling
+        }
+        if globals.len() + modules.len() + p.adding.len() != before { p.speakers.push(i.to_u32()) }
+    }
+    for g in globals { p.globals.push_entry(g.0, g.1) }
+    for m in modules {
+        if (try m.1.find("*")).ok() is .Some(at) {
+            let before: view str = m.1[0..at]
+            let after: view str = m.1[at + 1..]
+            p.wild_modules.push(WildModule { before: before.to_owned(), after: after.to_owned(), module: m.2 })
+        } else if p.declared_modules.get_cloned(m.0) is .Some(known) { p.additions.push_entry(known, m.2) }
+        else if !m.1.starts_with(".") { p.declared_modules.insert(m.0, m.2) }
+    }
+}
+
+/// Names inside each `declare global` block.
+fn gather(u: Unit, id: u32, block: ts.Symbol, mut out: Vec<(u64, Ref)>) {
+    let decl = block.first
+    while decl != 0 {
+        let d = u.bound.decls[decl.to_u64()]
+        let at = u.bound.tables[d.members.to_u64()].first
+        while at != 0 {
+            let s = u.bound.symbols[at.to_u64()]
+            out.push((s.name, Ref { unit: id, symbol: at }))
+            at = s.sibling
+        }
+        decl = d.next
+    }
+}

@@ -1,0 +1,62 @@
+namespace project
+
+/// Reads package manifests to name what files declare: the nearest named package, then one step per folder.
+pub struct Prefixes { root: str, known: Map<str, str> }
+
+pub fn Prefixes.new(root: str) -> Prefixes { Prefixes { root: root.clone(), known: Map.new() } }
+
+/// What the name of every declaration under `path` starts with. `path` is relative to the root.
+pub fn Prefixes.of(mut p: Prefixes, path: str) -> str needs { std.sys.Fs } {
+    if p.known.get_view_str(path) is .Some(found) { return found.to_owned() }
+    let named = manifest_prefix(std.path.join(p.root, path))
+    if named.len() == 0 {
+        if path.len() == 0 { named = "scip-typescript npm . . " }
+        else {
+            named = child_prefix(p.of(folder_of(path)), leaf_of(path))
+        }
+    }
+    p.known.insert(path.clone(), named.clone())
+    named
+}
+
+pub fn child_prefix(parent: str, name: str) -> str {
+    let out: Vec<u8> = []
+    out.push_str(parent)
+    ts.push_name(mut out, name, 0, false)
+    out.push('/')
+    std.text.from_utf8_lossy(out)
+}
+
+/// `a/b` of `a/b/c`, and nothing for a name alone.
+pub fn folder_of(path: str) -> str {
+    if rfind_slash(path) is .Some(at) { let folder: view str = path[0..at]; return folder.to_owned() }
+    ""
+}
+
+/// `c` of `a/b/c`.
+pub fn leaf_of(path: str) -> str {
+    if rfind_slash(path) is .Some(at) { let leaf: view str = path[at + 1..]; return leaf.to_owned() }
+    path.clone()
+}
+
+pub fn rfind_slash(path: str) -> Option<u64> {
+    let i = path.len()
+    while i > 0 {
+        i -= 1
+        if path.byte(i) == '/' { return .Some(i) }
+    }
+    .None
+}
+
+/// Empty without a manifest that has a name. One that only says `{ "type": "module" }` belongs to the package around it.
+priv fn manifest_prefix(folder: str) -> str needs { std.sys.Fs } {
+    let data: Vec<u8> = std.sys.Fs.read(std.path.join(folder, "package.json")) ?? []
+    if data.len() == 0 { return "" }
+    let c = std.json.Cursor.new(data)
+    let name = (c.opt_str("name") ?? .None) ?? ""
+    if name.len() == 0 { return "" }
+    let version = (c.opt_str("version") ?? .None) ?? "HEAD"
+    // The compiler's own library files ship in a package named for the platform.
+    if name.starts_with("@typescript/typescript-") { name = "typescript" }
+    "scip-typescript npm $name $version "
+}

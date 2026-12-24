@@ -1,0 +1,168 @@
+namespace infer
+
+/// A type in words, for tests and debugging.
+pub fn Checker.show(c: Checker, p: project.Program, t: u32, depth: u64) -> str {
+    if depth == 0 { return "…" }
+    let n = c.at(t)
+    match n.is_ {
+        .Text => "'${std.text.from_utf8_lossy(c.letters_of(n.a))}'",
+        .Digits => std.text.from_utf8_lossy(c.letters_of(n.a)),
+        .Named => "${name_of(p, n.a, n.b)}${c.show_list(p, n.c, depth, "<", ", ", ">")}",
+        .Param => "${name_of(p, n.a, n.b)}?",
+        .Self_ => "this(${name_of(p, n.a, n.b)})",
+        .Shape => {
+            let k = node_of(p, n.a, n.b)
+            let src = ts.text(p.unit(n.a).src, k)
+            let words_ = std.text.from_utf8_lossy(src[0..std.num.min(src.len(), 60)]).replace("\n", " ")
+            "${k.kind}@${short(p, n.a)}:${line_of(p, n.a, k.lo)}{$words_}${c.show_mapper(p, n.c, depth)}"
+        }
+        .Value => "typeof ${if n.b == 0 { "module ${short(p, n.a)}" } else { name_of(p, n.a, n.b) }}${c.show_mapper(p, n.c, depth)}",
+        .EnumMember => "member ${name_of(p, n.a, n.b)}",
+        .Union => c.show_list(p, n.a, depth, "(", " | ", ")"),
+        .Both => c.show_list(p, n.a, depth, "(", " & ", ")"),
+        .Tuple => c.show_list(p, n.a, depth, "[", ", ", "]"),
+        .KeyOf => "keyof ${c.show(p, n.a, depth - 1)}",
+        .At => "${c.show(p, n.a, depth - 1)}[${c.show(p, n.b, depth - 1)}]",
+        .Cond => "cond@${short(p, n.a)}:${line_of(p, n.a, node_of(p, n.a, n.b).lo)}${c.show_mapper(p, n.c, depth)}",
+        .Pattern => "pattern",
+        .Later => "later ${name_of(p, n.a, n.b)}${c.show_list(p, n.c, depth, "<", ", ", ">")}",
+        .Reversed => "reversed(${c.show(p, n.a, depth - 1)})",
+        .Unique => "unique ${name_of(p, n.a, n.b)}",
+        _ => "${n.is_}",
+    }
+}
+fn Checker.show_list(c: Checker, p: project.Program, list: u32, depth: u64, open: str, between: str, close: str) -> str {
+    if c.size(list) == 0 { return "" }
+    let out = open.clone()
+    for i in 0..std.num.min(c.size(list), 12) { if i != 0 { out.push(between) }; out.push(c.show(p, c.item(list, i), depth - 1)) }
+    if c.size(list) > 12 { out.push(" … ${c.size(list)}") }
+    out.push(close)
+    out
+}
+fn Checker.show_mapper(c: Checker, p: project.Program, mapper: u32, depth: u64) -> str {
+    if mapper == 0 { return "" }
+    let out = "<<"
+    let i: u64 = 0
+    while i < c.size(mapper) {
+        if i != 0 { out.push(", ") }
+        out.push("${name_of(p, c.item(mapper, i), c.item(mapper, i + 1))}=${c.show(p, c.item(mapper, i + 2), depth - 1)}")
+        i += 3
+    }
+    out.push(">>")
+    out
+}
+fn name_of(p: project.Program, unit: u32, symbol: u32) -> str {
+    let d = decl_of(p, unit, symbol_of(p, project.Ref { unit, symbol }).first)
+    if d.name == 0 { return "?" }
+    std.text.from_utf8_lossy(words(p, unit, d.name))
+}
+fn short(p: project.Program, unit: u32) -> str { project.leaf_of(p.unit(unit).path) }
+fn line_of(p: project.Program, unit: u32, at: u32) -> u64 {
+    let line: u64 = 1
+    let src = p.unit(unit).src
+    for i in 0..at.to_u64() { if src[i] == '\n' { line += 1 } }
+    line
+}
+
+/// What every step of the expression around a place is thought to be.
+pub fn Checker.explain(mut c: Checker, p: project.Program, unit: u32, line: u64, column: u64) -> str {
+    c.fuel = FUEL * 10
+    c.tracing = true
+    c.trace = ""
+    let u = p.unit(unit)
+    let at: u64 = 0
+    let row: u64 = 0
+    while at < u.src.len() && row < line { if u.src[at] == '\n' { row += 1 }; at += 1 }
+    at += column
+    let best: u32 = 0
+    for i in 1..u.tree.nodes.len() {
+        let n = u.tree.nodes[i]
+        if n.lo.to_u64() == at && n.first == 0 && n.hi > n.lo { best = i.to_u32() }
+    }
+    if best == 0 { return "nothing at that place\n" }
+    let out = "node ${node_of(p, unit, best).kind} role ${node_of(p, unit, best).role is .Name} parent ${node_of(p, unit, up(p, unit, best)).kind}\n"
+    let holder = up(p, unit, best)
+    match node_of(p, unit, holder).kind {
+        .PropertyAssignment | .Shorthand | .Method => {
+            let object = up(p, unit, holder)
+            let wanted = c.expected(p, unit, object, false)
+            out.push("expected ${if wanted == MISSING { "nothing" } else { c.show(p, wanted, 5) }}\n")
+            if wanted == MISSING { return out }
+            let options = c.options(c.force(p, wanted))
+            for o in options {
+                let before = c.fuel
+                let q = c.property(p, o, ts.key_name(p.unit(unit).source(), best))
+                let middle = c.fuel
+                let t = c.type_of_prop(p, q)
+                out.push("  in ${c.show(p, o, 2)}: prop $q [${before - middle}] of type ${c.show(p, t, 4)} [${middle - c.fuel}]\n")
+                let init = kid(p, unit, holder, .Init)
+                let v = if init != 0 { c.type_of(p, unit, init) } else { UNSURE }
+                let last = c.fuel
+                out.push("    value ${c.show(p, v, 3)} fits ${c.fits(p, v, t)} [${last - c.fuel}]\n")
+            }
+            let last = c.fuel
+            let narrow = c.narrowed_by_literal(p, unit, object, wanted)
+            out.push("narrowed ${c.show(p, narrow, 3)} [${last - c.fuel}]\n")
+        }
+        .JsxAttribute => {
+            let t = c.props_of_tag(p, unit, up(p, unit, up(p, unit, holder)))
+            out.push("props ${c.show(p, t, 5)}\n")
+            c.explain_node(p, unit, kid(p, unit, up(p, unit, up(p, unit, holder)), .Name), 0, mut out)
+        }
+        .BindingElement => { let t = c.pattern_type(p, unit, up(p, unit, holder)); out.push("pattern of ${c.show(p, t, 5)}\n") }
+        _ => {
+            let from = if node_of(p, unit, best).role is .Name { holder } else { best }
+            while node_of(p, unit, up(p, unit, from)).kind is .Call | .Await | .Access && node_of(p, unit, up(p, unit, from)).first == from { from = up(p, unit, from) }
+            let above = up(p, unit, best)
+            while node_of(p, unit, above).kind is .QualifiedName { above = up(p, unit, above) }
+            if node_of(p, unit, above).kind is .TypeReference { let w = c.written(p, unit, above, 0); let g = c.force(p, w); out.push("written ${c.show(p, w, 5)} = ${c.show(p, g, 5)}\n") }
+            else { c.explain_node(p, unit, from, 0, mut out) }
+        }
+    }
+    out.push("steps ${FUEL * 10 - c.fuel}, cut ${c.cut}\n")
+    out.push(c.trace.clone())
+    out
+}
+fn Checker.explain_node(mut c: Checker, p: project.Program, unit: u32, id: u32, depth: u64, mut out: str) {
+    if id == 0 || depth > 7 { return }
+    let n = node_of(p, unit, id)
+    let src = ts.text(p.unit(unit).src, n)
+    let text = std.text.from_utf8_lossy(src[0..std.num.min(src.len(), 70)]).replace("\n", " ")
+    let before = c.fuel
+    let t = c.type_of(p, unit, id)
+    let f = c.force(p, t)
+    for _i in 0..depth { out.push("  ") }
+    out.push("${n.kind} `$text` : ${c.show(p, f, 5)}  [${before - c.fuel}]\n")
+    match n.kind {
+        .Access | .ElementAccess | .NonNull | .Await | .Paren | .Spread | .Unary => c.explain_node(p, unit, n.first, depth + 1, mut out),
+        .Binary => { c.explain_node(p, unit, n.first, depth + 1, mut out); c.explain_node(p, unit, kid(p, unit, id, .Right), depth + 1, mut out) }
+        .Conditional => { c.explain_node(p, unit, kid(p, unit, id, .Then), depth + 1, mut out); c.explain_node(p, unit, kid(p, unit, id, .Else), depth + 1, mut out) }
+        .Call | .New => {
+            c.explain_node(p, unit, n.first, depth + 1, mut out)
+            let call = c.resolve(p, unit, id)
+            if call != MISSING && c.calls[call.to_u64()].sig > 1 {
+                let sig = c.calls[call.to_u64()].sig
+                let m = c.call_mapper(p, call, true)
+                for _i in 0..depth { out.push("  ") }
+                out.push("  via ${c.show(p, sig, 4)} with ${c.show_mapper(p, m, 4)}\n")
+            }
+            if depth < 3 { for a in kids(p, unit, id, .Arg) { c.explain_node(p, unit, a, depth + 2, mut out) } }
+        }
+        .Ident => {
+            if p.path(unit, id, 0) is .Some(r) {
+                if r.symbol != 0 {
+                    let d = decl_of(p, r.unit, symbol_of(p, r).first)
+                    let k = node_of(p, r.unit, d.node)
+                    for _i in 0..depth { out.push("  ") }
+                    let whole = c.value_of(p, r)
+                    let w = c.force(p, whole)
+                    out.push("  declared by ${k.kind} ${short(p, r.unit)}:${line_of(p, r.unit, k.lo)} : ${c.show(p, w, 5)}\n")
+                    for other in p.places(r) { if other != r { out.push("  same as ${name_of(p, other.unit, other.symbol)} in ${p.unit(other.unit).path}\n") } }
+                    let init = kid(p, r.unit, d.node, .Init)
+                    if init != 0 && depth < 6 && kid(p, r.unit, d.node, .Type) == 0 && k.kind is .VarDecl { c.explain_node(p, r.unit, init, depth + 2, mut out) }
+                }
+            } else { out.push("  no declaration\n") }
+        }
+        _ => {}
+    }
+}

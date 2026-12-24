@@ -12,6 +12,8 @@ reports/
 .env
 target/
 crates/*/target/
+# Blood build cache of the indexing engine
+engine/.blood/
 # npm run build:scip-windows output — release assets uploaded to GitHub
 # Releases before publish, never committed or bundled into the npm package.
 vendor/

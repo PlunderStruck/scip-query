@@ -1,0 +1,692 @@
+namespace ts
+
+fn Binder.children(mut b: Binder, s: Source, id: u32, c: At) {
+    let at = s.nodes[id.to_u64()].first
+    while at != 0 {
+        b.visit(s, at, c)
+        at = s.nodes[at.to_u64()].next
+    }
+}
+
+/// `c` for the children of a node without a name of its own.
+@inline
+fn At.inside(c: At, kind: Kind) -> At {
+    let inner = c
+    inner.of = NONE
+    if !(kind >= .UnionType || kind is .FunctionType | .ConstructorType | .TypeQuery | .ArrayType | .TupleType | .TupleMember | .OptionalType | .RestType | .ExpressionWithTypeArguments) { inner.annotates = NONE }
+    inner.owner = false
+    inner.top = false
+    inner.outer = 0
+    inner
+}
+
+/// `c` for the children of a declaration called `name`.
+@inline
+fn At.under(c: At, name: Span) -> At {
+    let inner = c
+    inner.of = name
+    inner.annotates = name
+    inner.owner = false
+    inner.top = false
+    inner.outer = 0
+    inner.names_of = NONE
+    inner
+}
+
+fn At.with_table(c: At, table: u32) -> At { let inner = c; inner.table = table; inner }
+
+/// Text of the node's name as written, or empty.
+fn written(s: Source, name: u32) -> [u8] { if name == 0 { s.src[0..0] } else { text(s.src, s.nodes[name.to_u64()]) } }
+
+fn Binder.visit(mut b: Binder, s: Source, id: u32, given: At) {
+    let c = given
+    if id == c.body && id != 0 { c.place += 1; c.body = 0 }
+    let n = s.nodes[id.to_u64()]
+    match n.kind {
+        .Ident => b.mention(s, id, c.table, VALUE),
+        .None | .PrivateIdent | .Str | .TemplateFull | .Num | .BigInt | .Regex | .Literal | .This | .Super | .ImportKeyword
+            | .MetaProperty | .Debugger | .Empty | .Break | .Continue | .Omitted | .KeywordType | .ThisType | .JsxText | .JsxNamespacedName => {}
+        .Block | .Switch | .For | .ForIn | .ForOf | .CatchClause => {
+            let inner = c.inside(n.kind)
+            inner.table = b.open(c.table, id)
+            b.children(s, id, inner)
+            b.close(inner.table)
+        }
+        .VarStatement => { let inner = c; inner.outer = n.flags; b.children(s, id, inner) }
+        .VarList => {
+            let inner = c
+            inner.name_flags = VALUE | (if (n.flags & CONST) != 0 { FIXED } else { 0 })
+            inner.names_in = if (n.flags & (CONST | LET)) != 0 { c.table } else { c.hoist }
+            inner.names_of = c.of
+            b.children(s, id, inner)
+        }
+        .VarDecl => b.variable(s, id, n, c),
+        .BindingElement => b.binding_element(s, id, n, c),
+        .Parameter => b.parameter(s, id, n, c),
+        .TypeParameter => b.type_parameter(s, id, n, c),
+        .Function | .FunctionExpression | .Arrow | .Method | .Constructor | .Getter | .Setter | .MethodSignature
+            | .CallSignature | .ConstructSignature | .IndexSignature | .FunctionType | .ConstructorType => b.function(s, id, n, c),
+        .StaticBlock => {
+            let inner = c.inside(n.kind)
+            b.function_body(s, child(s.nodes, id, .Body), inner)
+        }
+        .Class | .ClassExpression | .Interface => b.class(s, id, n, c),
+        .TypeAlias => {
+            let name = child(s.nodes, id, .Name)
+            let named = b.name(c.of, written(s, name), .Type)
+            b.declare(c.table, key_name(s, name), TYPE | exported(n.flags), id, name, named)
+            let inner = c.under(named)
+            inner.table = b.open(c.table, id)
+            if c.top { inner.owner = true; inner.place = b.place(named) }
+            b.rest(s, id, name, inner)
+            b.close(inner.table)
+        }
+        .Enum => {
+            let name = child(s.nodes, id, .Name)
+            let named = b.name(c.of, written(s, name), .Type)
+            let decl = b.declare(c.table, key_name(s, name), VALUE | TYPE | SPACES | exported(n.flags | c.outer), id, name, named)
+            let inner = c.under(named)
+            inner.table = b.open(c.table, id)
+            b.b.decls[decl.to_u64()].members = inner.table
+            if c.top { inner.owner = true; inner.place = b.place(named) }
+            b.rest(s, id, name, inner)
+            b.close(inner.table)
+        }
+        .EnumMember => {
+            let name = child(s.nodes, id, .Name)
+            let named = b.name(c.of, written(s, name), .Term)
+            b.declare(c.table, key_name(s, name), VALUE | TYPE, id, name, named)
+            let inner = c.under(named)
+            if c.owner { inner.owner = true; inner.place = b.place(named) }
+            b.rest(s, id, name, inner)
+        }
+        .Module => b.module(s, id, n, c),
+        .ModuleBlock => b.children(s, id, c),
+        .Property | .PropertySignature => {
+            let name = child(s.nodes, id, .Name)
+            let named = b.name(c.of, written(s, name), .Term)
+            b.declare(c.members, key_name(s, name), VALUE | MEMBER | on_class(n.flags), id, name, named)
+            let inner = c.under(named)
+            if c.owner { inner.owner = true; inner.place = b.place(named) }
+            b.rest(s, id, name, inner)
+        }
+        .Object => {
+            let named = b.counted(s, id, NONE, b"objectLiteral", 1, c.place)
+            let inner = c.under(named)
+            inner.annotates = NONE
+            inner.members = b.open(c.table, id)
+            b.children(s, id, inner)
+            b.close(inner.members)
+            b.b.of[id.to_u64()] = inner.members
+        }
+        .TypeLiteral => {
+            let named = b.counted(s, id, c.annotates, b"typeLiteral", 2, c.place)
+            let inner = c.under(named)
+            inner.members = b.open(c.table, id)
+            b.children(s, id, inner)
+            b.close(inner.members)
+            b.b.of[id.to_u64()] = inner.members
+        }
+        .PropertyAssignment | .Shorthand => {
+            let name = child(s.nodes, id, .Name)
+            let raw = written(s, name)
+            let named = b.counted(s, id, NONE, raw, hash_name(raw), c.place)
+            b.declare(c.members, key_name(s, name), VALUE | MEMBER, id, name, named)
+            let inner = c.under(named)
+            if n.kind is .Shorthand { b.mention(s, name, c.table, VALUE) }
+            b.rest(s, id, name, inner)
+        }
+        .JsxAttribute => {
+            let inner = c.inside(n.kind)
+            b.rest(s, id, child(s.nodes, id, .Name), inner)
+        }
+        .JsxOpening | .JsxSelfClosing | .JsxClosing => {
+            let inner = c.inside(n.kind)
+            let name = child(s.nodes, id, .Name)
+            if name != 0 && !is_intrinsic(written(s, name)) { b.visit(s, name, inner) }
+            b.rest(s, id, name, inner)
+        }
+        .Access => {
+            let inner = c.inside(n.kind)
+            b.visit(s, n.first, inner)
+        }
+        .QualifiedName => b.leftmost(s, id, c.table, SPACES),
+        .TypeReference => {
+            let name = child(s.nodes, id, .Name)
+            let named = b.name(c.of, written(s, name), .Meta)
+            if s.nodes[name.to_u64()].kind is .Ident { b.mention(s, name, c.table, TYPE) } else { b.leftmost(s, name, c.table, SPACES) }
+            b.rest(s, id, name, c.under(named))
+        }
+        .TypeQuery => {
+            let name = child(s.nodes, id, .Name)
+            b.leftmost(s, name, c.table, VALUE)
+            b.rest(s, id, name, c.inside(n.kind))
+        }
+        .TypePredicate => {
+            let name = child(s.nodes, id, .Name)
+            if s.nodes[name.to_u64()].kind is .Ident { b.mention(s, name, c.table, VALUE) }
+            b.rest(s, id, name, c.inside(n.kind))
+        }
+        .TupleMember => b.rest(s, id, child(s.nodes, id, .Name), c.inside(n.kind)),
+        .MappedType => {
+            let inner = c.inside(n.kind)
+            inner.table = b.open(c.table, id)
+            b.children(s, id, inner)
+            b.close(inner.table)
+        }
+        .ConditionalType => {
+            let inner = c.inside(n.kind)
+            let waiting = b.inferred.len()
+            b.visit(s, child(s.nodes, id, .Expr), inner)
+            b.visit(s, child(s.nodes, id, .Constraint), inner)
+            let seen = b.open(c.table, id)
+            for i in waiting..b.inferred.len() {
+                let node = b.inferred[i]
+                let name = child(s.nodes, node, .Name)
+                b.declare(seen, key_name(s, name), TYPE, node, name, NONE)
+            }
+            b.inferred.truncate(waiting)
+            b.visit(s, child(s.nodes, id, .Then), inner.with_table(seen))
+            b.close(seen)
+            b.visit(s, child(s.nodes, id, .Else), inner)
+        }
+        .InferType => {
+            let parameter = n.first
+            b.inferred.push(parameter)
+            b.rest(s, parameter, child(s.nodes, parameter, .Name), c.under(NONE))
+        }
+        .ImportType => {
+            let path = child(s.nodes, id, .Specifier)
+            if path != 0 && s.nodes[path.to_u64()].kind is .LiteralType { b.specifier(s, s.nodes[path.to_u64()].first) }
+            b.b.of[id.to_u64()] = path
+            let at = n.first
+            let inner = c.inside(n.kind)
+            while at != 0 {
+                if s.nodes[at.to_u64()].role is .TypeArg { b.visit(s, at, inner) }
+                at = s.nodes[at.to_u64()].next
+            }
+        }
+        .Heritage => b.heritage(s, id, n, c),
+        .Call => {
+            let callee = child(s.nodes, id, .Expr)
+            let loads = s.nodes[callee.to_u64()].kind is .ImportKeyword
+                || (s.nodes[callee.to_u64()].kind is .Ident && std.slice.eq(written(s, callee), b"require"))
+            if loads {
+                let path = child(s.nodes, id, .Arg)
+                if path != 0 && s.nodes[path.to_u64()].kind is .Str | .TemplateFull { b.specifier(s, path) }
+            }
+            b.children(s, id, c.inside(n.kind))
+        }
+        .Import => b.import_statement(s, id, n, c),
+        .ImportEquals => b.import_equals(s, id, n, c),
+        .Export => b.export_statement(s, id, n, c),
+        .ExportAssignment => b.export_value(s, id, n, c),
+        .NamespaceExportDeclaration => {}
+        _ => b.children(s, id, c.inside(n.kind)),
+    }
+}
+
+/// Every child but the name.
+fn Binder.rest(mut b: Binder, s: Source, id: u32, name: u32, c: At) {
+    let at = s.nodes[id.to_u64()].first
+    while at != 0 {
+        if at != name { b.visit(s, at, c) }
+        else if s.nodes[at.to_u64()].kind is .ComputedName {
+            let inner = c.inside(.ComputedName)
+            b.visit(s, s.nodes[at.to_u64()].first, inner)
+        }
+        at = s.nodes[at.to_u64()].next
+    }
+}
+
+/// `a` in `a.b.c`.
+fn Binder.leftmost(mut b: Binder, s: Source, id: u32, table: u32, meaning: u32) {
+    let at = id
+    while s.nodes[at.to_u64()].kind is .QualifiedName | .Access { at = s.nodes[at.to_u64()].first }
+    if s.nodes[at.to_u64()].kind is .Ident { b.mention(s, at, table, meaning) }
+}
+
+fn exported(flags: u16) -> u32 { if (flags & EXPORT) != 0 { EXPORTED } else { 0 } }
+fn on_class(flags: u16) -> u32 { if (flags & STATIC) != 0 { ON_CLASS } else { 0 } }
+
+/// `<div>` and `<my-tag>` are elements, `<Card>` and `<ui.Card>` are values.
+pub fn is_intrinsic(name: [u8]) -> bool {
+    if name.len() == 0 { return true }
+    let dashed = false
+    for i in 0..name.len() { if name[i] == '.' { return false }; if name[i] == '-' { dashed = true } }
+    dashed || (name[0] >= 'a' && name[0] <= 'z')
+}
+
+/// Declare a variable-like name where it is visible. A `var` may restate a parameter.
+fn Binder.local(mut b: Binder, s: Source, node: u32, name: u32, table: u32, params: u32, flags: u32, named: Span) -> u32 {
+    let key = key_name(s, name)
+    if params != 0 && table != params {
+        let same = b.b.find(params, key, false)
+        if same != 0 { return b.attach(same, flags, node, name, named) }
+    }
+    b.declare(table, key, flags, node, name, named)
+}
+
+fn Binder.variable(mut b: Binder, s: Source, id: u32, n: Node, given: At) {
+    let c = given
+    let name = child(s.nodes, id, .Name)
+    let plain = s.nodes[name.to_u64()].kind is .Ident
+    let named = b.name(c.of, written(s, name), .Term)
+    let init = child(s.nodes, id, .Init)
+    if n.role is .Param {
+        // `catch (error)`
+        c.names_in = c.table
+        c.name_flags = VALUE
+        c.names_of = NONE
+    }
+    if plain {
+        let params = if c.names_in == c.hoist && c.names_in != c.table { c.params } else { 0 }
+        b.local(s, id, name, c.names_in, params, c.name_flags | exported(c.outer), named)
+        if b.script && init != 0 { b.required(s, init, name, WHOLE) }
+    } else { b.pattern(s, name, c) }
+    let inner = c.under(named)
+    if c.top && plain {
+        inner.owner = true
+        inner.place = b.place(named)
+        if init != 0 && s.nodes[init.to_u64()].kind is .Arrow | .FunctionExpression { inner.body = child(s.nodes, init, .Body) }
+    }
+    b.rest(s, id, name, inner)
+}
+
+/// `const x = require('y')` in JavaScript imports it.
+fn Binder.required(mut b: Binder, s: Source, init: u32, name: u32, wanted: u64) {
+    let n = s.nodes[init.to_u64()]
+    if !(n.kind is .Call) { return }
+    let callee = child(s.nodes, init, .Expr)
+    let path = child(s.nodes, init, .Arg)
+    if !(s.nodes[callee.to_u64()].kind is .Ident) || !std.slice.eq(written(s, callee), b"require") { return }
+    if path == 0 || !(s.nodes[path.to_u64()].kind is .Str) { return }
+    b.specifier(s, path)
+    let symbol = b.b.decls[b.b.decls.len() - 1].symbol
+    b.b.imports.push(Import { specifier: b.b.of[path.to_u64()], name: wanted, node: name })
+    b.b.symbols[symbol.to_u64()].flags |= ALIAS
+    b.b.symbols[symbol.to_u64()].source = b.b.imports.len().to_u32()
+}
+
+/// Names of a pattern, not the initializer of what holds it.
+fn Binder.pattern(mut b: Binder, s: Source, id: u32, c: At) {
+    let inner = c.inside(s.nodes[id.to_u64()].kind)
+    inner.names_in = c.names_in
+    inner.name_flags = c.name_flags
+    inner.names_of = c.names_of
+    inner.outer = c.outer
+    b.children(s, id, inner)
+}
+
+fn Binder.binding_element(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
+    let name = child(s.nodes, id, .Name)
+    let key = child(s.nodes, id, .PropertyName)
+    if key != 0 && s.nodes[key.to_u64()].kind is .ComputedName { b.visit(s, s.nodes[key.to_u64()].first, c.inside(n.kind)) }
+    let named = NONE
+    if s.nodes[name.to_u64()].kind is .Ident {
+        named = b.name(c.names_of, written(s, name), .Term)
+        let params = if c.names_in == c.hoist && c.names_in != c.table { c.params } else { 0 }
+        b.local(s, id, name, c.names_in, params, (c.name_flags & ~FIXED) | exported(c.outer), named)
+    } else if name != 0 { b.pattern(s, name, c) }
+    let init = child(s.nodes, id, .Init)
+    if init != 0 { b.visit(s, init, c.under(named)) }
+}
+
+fn Binder.parameter(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
+    let name = child(s.nodes, id, .Name)
+    let plain = s.nodes[name.to_u64()].kind is .Ident
+    let named = b.name(c.of, written(s, name), .Param)
+    let inner = c.under(named)
+    if c.owner { inner.owner = true; inner.place = b.place(named) }
+    if plain {
+        if (n.flags & PROPERTY) != 0 && c.members != 0 { b.declare(c.members, key_name(s, name), VALUE | MEMBER, id, name, named) }
+        b.declare(c.table, key_name(s, name), VALUE, id, name, named)
+    } else {
+        let names = inner
+        names.names_in = c.table
+        names.name_flags = VALUE
+        b.pattern(s, name, names)
+    }
+    b.rest(s, id, name, inner)
+}
+
+fn Binder.type_parameter(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
+    let name = child(s.nodes, id, .Name)
+    let named = b.name(c.of, written(s, name), .TypeParam)
+    b.declare(c.table, key_name(s, name), TYPE, id, name, named)
+    let inner = c.under(named)
+    if c.owner { inner.owner = true; inner.place = b.place(named) }
+    b.rest(s, id, name, inner)
+}
+
+/// Anything with parameters.
+fn Binder.function(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
+    let name = child(s.nodes, id, .Name)
+    let raw = written(s, name)
+    let named = NONE
+    let owner = c.owner
+    let outside = c.table
+    let own_table: u32 = 0
+    match n.kind {
+        .Function => {
+            let by_default = name == 0 && (n.flags & DEFAULT) != 0 && s.nodes[b.b.parent[id.to_u64()].to_u64()].kind is .SourceFile
+            named = if by_default { b.name(c.of, b"default", .Method) } else if name != 0 { b.name(c.of, raw, .Method) } else { NONE }
+            owner = c.top && name != 0
+            if name != 0 {
+                let decl = b.declare(c.table, key_name(s, name), VALUE | exported(n.flags), id, name, named)
+                if (n.flags & DEFAULT) != 0 { b.export(c.table, DEFAULT_NAME, .Local, b.b.decls[decl.to_u64()].symbol) }
+            } else if by_default { b.default_symbol(c.table, id, named) }
+        }
+        .FunctionExpression | .Arrow => {
+            owner = false
+            if id == c.default_value { named = b.name(Span { at: 0, len: 0 }, b"default", .Method) }
+            if name != 0 {
+                own_table = b.open(c.table, id)
+                outside = own_table
+                b.declare(own_table, key_name(s, name), VALUE, id, name, NONE)
+            }
+        }
+        .Method | .MethodSignature => {
+            named = b.name(c.of, raw, .Method)
+            b.declare(c.members, key_name(s, name), VALUE | MEMBER | on_class(n.flags), id, name, named)
+        }
+        .Getter | .Setter => {
+            named = b.name(c.of, raw, if n.kind is .Getter { .Getter } else { .Setter })
+            b.declare(c.members, key_name(s, name), VALUE | MEMBER | on_class(n.flags), id, name, named)
+        }
+        .Constructor => {
+            named = b.name(c.of, b"<constructor>", .Method)
+            b.declare(c.members, CONSTRUCTOR, VALUE | MEMBER, id, 0, named)
+        }
+        _ => { owner = false }
+    }
+    let inner = c.under(named)
+    inner.table = b.open(outside, id)
+    inner.hoist = inner.table
+    inner.params = 0
+    if n.kind is .FunctionType | .ConstructorType { inner.annotates = c.annotates }
+    if !(n.kind is .Constructor) { inner.members = 0 }
+    if owner { inner.owner = true; inner.place = b.place(named); inner.body = child(s.nodes, id, .Body) }
+    let at = n.first
+    while at != 0 {
+        let k = s.nodes[at.to_u64()]
+        if at == name {
+            if k.kind is .ComputedName { b.visit(s, k.first, c.inside(k.kind)) }
+        }
+        else if k.role is .Body && k.kind is .Block { b.function_body(s, at, inner) }
+        else if k.role is .Body { b.visit(s, at, inner.inside(.Arrow)) }
+        else { b.visit(s, at, inner) }
+        at = k.next
+    }
+    b.close(inner.table)
+    if own_table != 0 { b.close(own_table) }
+}
+
+/// A block that `var` declares into. `c.table` holds the parameters.
+fn Binder.function_body(mut b: Binder, s: Source, id: u32, c: At) {
+    if id == 0 { return }
+    let inner = c.inside(.Block)
+    if id == c.body { inner.place += 1; inner.body = 0 }
+    inner.table = b.open(c.table, id)
+    inner.hoist = inner.table
+    inner.params = c.table
+    b.children(s, id, inner)
+    b.close(inner.table)
+}
+
+pub const CONSTRUCTOR: u64 = 3
+
+fn Binder.class(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
+    let name = child(s.nodes, id, .Name)
+    let named = if name != 0 { b.name(c.of, written(s, name), .Type) } else { NONE }
+    let outside = c.table
+    let decl: u32 = 0
+    if n.kind is .ClassExpression {
+        outside = b.open(c.table, id)
+        decl = b.declare(outside, key_name(s, name), VALUE | TYPE, id, name, named)
+    } else {
+        let flags = (if n.kind is .Class { VALUE | TYPE } else { TYPE }) | exported(n.flags)
+        if name == 0 { decl = b.default_symbol(c.table, id, NONE) }
+        else {
+            decl = b.declare(c.table, key_name(s, name), flags, id, name, named)
+            if (n.flags & DEFAULT) != 0 { b.export(c.table, DEFAULT_NAME, .Local, b.b.decls[decl.to_u64()].symbol) }
+        }
+    }
+    let inner = c.under(named)
+    inner.table = b.open(outside, id)
+    inner.members = b.open(inner.table, id)
+    b.close(inner.members)
+    b.b.decls[decl.to_u64()].members = inner.members
+    if c.top && name != 0 && !(n.kind is .ClassExpression) { inner.owner = true; inner.place = b.place(named) }
+    b.rest(s, id, name, inner)
+    b.close(inner.table)
+    if n.kind is .ClassExpression { b.close(outside) }
+}
+
+fn Binder.heritage(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
+    let inner = c.inside(n.kind)
+    let of_class = (n.flags & GLOBAL) == 0 && !(s.nodes[b.b.parent[id.to_u64()].to_u64()].kind is .Interface)
+    let at = n.first
+    while at != 0 {
+        let expression = s.nodes[at.to_u64()].first
+        let kind = s.nodes[expression.to_u64()].kind
+        if kind is .Ident { b.mention(s, expression, c.table, if of_class { VALUE | TYPE } else { TYPE }) }
+        else if !of_class || is_path(s, expression) { b.leftmost(s, expression, c.table, if of_class { VALUE | SPACES } else { SPACES }) }
+        else { b.visit(s, expression, inner) }
+        let argument = s.nodes[expression.to_u64()].next
+        while argument != 0 {
+            b.visit(s, argument, inner)
+            argument = s.nodes[argument.to_u64()].next
+        }
+        at = s.nodes[at.to_u64()].next
+    }
+}
+
+/// `a.b.c`, made of names alone.
+pub fn is_path(s: Source, id: u32) -> bool {
+    let at = id
+    while s.nodes[at.to_u64()].kind is .Access | .QualifiedName { at = s.nodes[at.to_u64()].first }
+    s.nodes[at.to_u64()].kind is .Ident
+}
+
+fn Binder.module(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
+    let name = child(s.nodes, id, .Name)
+    let body = child(s.nodes, id, .Body)
+    let named = b.name(c.of, written(s, name), .Space)
+    let quoted = s.nodes[name.to_u64()].kind is .Str
+    if quoted { b.specifier(s, name) }
+    // Neither `declare global` nor `declare module 'x'` is a name the file can use.
+    let hidden = if quoted || (n.flags & GLOBAL) != 0 { MEMBER } else { 0 }
+    let flags = SPACES | hidden | exported(n.flags) | (if holds_values(s, body) { VALUE } else { 0 })
+    let key = if (n.flags & GLOBAL) != 0 { GLOBALS } else { key_name(s, name) }
+    let decl = b.declare(c.table, key, flags, id, name, named)
+    let inner = c.under(named)
+    inner.table = b.open(c.table, id)
+    inner.hoist = inner.table
+    inner.params = 0
+    b.b.decls[decl.to_u64()].members = inner.table
+    if c.top { inner.owner = true; inner.place = b.place(named); inner.body = body; inner.top = true }
+    if body != 0 { b.visit(s, body, inner) }
+    b.close(inner.table)
+}
+
+pub const GLOBALS: u64 = 4
+
+/// Whether a namespace holds more than types.
+fn holds_values(s: Source, body: u32) -> bool {
+    if body == 0 { return true }
+    if s.nodes[body.to_u64()].kind is .Module { return holds_values(s, child(s.nodes, body, .Body)) }
+    let at = s.nodes[body.to_u64()].first
+    while at != 0 {
+        let k = s.nodes[at.to_u64()]
+        match k.kind {
+            .Interface | .TypeAlias => {}
+            .Module => { if holds_values(s, child(s.nodes, at, .Body)) { return true } }
+            .Import | .ImportEquals => { if (k.flags & EXPORT) != 0 { return true } }
+            _ => return true,
+        }
+        at = k.next
+    }
+    false
+}
+
+// Imports and exports
+
+fn Binder.specifier(mut b: Binder, s: Source, node: u32) {
+    let hash = key_name(s, node)
+    for i in 0..b.b.specifiers.len() {
+        if b.b.specifiers[i].hash == hash { b.b.of[node.to_u64()] = i.to_u32(); return }
+    }
+    b.b.of[node.to_u64()] = b.b.specifiers.len().to_u32()
+    b.b.specifiers.push(Specifier { hash, node })
+}
+
+fn Binder.export(mut b: Binder, table: u32, name: u64, via: Via, target: u32) {
+    if table == 0 { b.b.is_module = true }
+    b.b.exports.push(Export { table, name, via, target })
+}
+
+/// The unnamed value of `export default`.
+fn Binder.default_symbol(mut b: Binder, table: u32, node: u32, named: Span) -> u32 {
+    let decl = b.declare(table, DEFAULT_NAME, VALUE | TYPE | MEMBER | EXPORTED, node, 0, named)
+    b.export(table, DEFAULT_NAME, .Local, b.b.decls[decl.to_u64()].symbol)
+    decl
+}
+
+/// Give `name` in `table` the meaning of `wanted` in another module.
+fn Binder.alias(mut b: Binder, s: Source, table: u32, node: u32, name: u32, specifier: u32, wanted: u64, flags: u32) -> u32 {
+    b.b.imports.push(Import { specifier, name: wanted, node })
+    let key = key_name(s, name)
+    let symbol = b.b.find(table, key, false)
+    if symbol == 0 { symbol = b.symbol(table, key, ALIAS | flags) } else { b.b.symbols[symbol.to_u64()].flags |= ALIAS | flags }
+    b.b.symbols[symbol.to_u64()].source = b.b.imports.len().to_u32()
+    b.b.of[name.to_u64()] = symbol
+    symbol
+}
+
+fn Binder.import_statement(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
+    b.b.is_module = b.b.is_module || c.table == 0
+    let path = child(s.nodes, id, .Specifier)
+    if path == 0 || !(s.nodes[path.to_u64()].kind is .Str) { return }
+    b.specifier(s, path)
+    let from = b.b.of[path.to_u64()]
+    let clause = child(s.nodes, id, .Clause)
+    if clause == 0 { return }
+    let name = child(s.nodes, clause, .Name)
+    if name != 0 { b.alias(s, c.table, clause, name, from, DEFAULT_NAME, 0) }
+    let bindings = child(s.nodes, clause, .Clause)
+    if bindings == 0 { return }
+    if s.nodes[bindings.to_u64()].kind is .NamespaceImport {
+        b.alias(s, c.table, bindings, child(s.nodes, bindings, .Name), from, WHOLE, 0)
+        return
+    }
+    let at = s.nodes[bindings.to_u64()].first
+    while at != 0 {
+        let local = child(s.nodes, at, .Name)
+        let property = child(s.nodes, at, .PropertyName)
+        let symbol = b.alias(s, c.table, at, local, from, key_name(s, if property != 0 { property } else { local }), 0)
+        if property != 0 { b.b.of[property.to_u64()] = symbol }
+        at = s.nodes[at.to_u64()].next
+    }
+}
+
+fn Binder.import_equals(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
+    if c.table == 0 { b.b.is_module = true }
+    let name = child(s.nodes, id, .Name)
+    let value = child(s.nodes, id, .Expr)
+    if s.nodes[value.to_u64()].kind is .ExternalModuleReference {
+        let path = child(s.nodes, value, .Specifier)
+        if path == 0 || !(s.nodes[path.to_u64()].kind is .Str) { return }
+        b.specifier(s, path)
+        b.alias(s, c.table, id, name, b.b.of[path.to_u64()], EQUALS, exported(n.flags))
+        return
+    }
+    if s.nodes[value.to_u64()].kind is .Ident { b.mention(s, value, c.table, ANY) } else { b.leftmost(s, value, c.table, SPACES) }
+    let _ = b.alias(s, c.table, id, name, NO_SPECIFIER, 0, exported(n.flags))
+}
+
+/// Marks an import that names something in reach, as in `import a = b.c`.
+pub const NO_SPECIFIER: u32 = 0xFFFFFFFF
+
+fn Binder.export_statement(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
+    if c.table == 0 { b.b.is_module = true }
+    let path = child(s.nodes, id, .Specifier)
+    let clause = child(s.nodes, id, .Clause)
+    if path != 0 {
+        if !(s.nodes[path.to_u64()].kind is .Str) { return }
+        b.specifier(s, path)
+    }
+    let from = b.b.of[path.to_u64()]
+    if clause == 0 {
+        b.b.imports.push(Import { specifier: from, name: WHOLE, node: id })
+        b.export(c.table, 0, .Star, b.b.imports.len().to_u32())
+        return
+    }
+    if s.nodes[clause.to_u64()].kind is .NamespaceExport {
+        let name = child(s.nodes, clause, .Name)
+        b.b.imports.push(Import { specifier: from, name: WHOLE, node: clause })
+        b.b.of[clause.to_u64()] = b.b.imports.len().to_u32()
+        b.export(c.table, key_name(s, name), .From, b.b.imports.len().to_u32())
+        return
+    }
+    let at = s.nodes[clause.to_u64()].first
+    while at != 0 {
+        let name = child(s.nodes, at, .Name)
+        let property = child(s.nodes, at, .PropertyName)
+        let source = if property != 0 { property } else { name }
+        if path != 0 {
+            b.b.imports.push(Import { specifier: from, name: key_name(s, source), node: at })
+            b.b.of[at.to_u64()] = b.b.imports.len().to_u32()
+            b.export(c.table, key_name(s, name), .From, b.b.imports.len().to_u32())
+        } else {
+            b.mention(s, source, c.table, ANY)
+            b.export(c.table, key_name(s, name), .All, at)
+        }
+        at = s.nodes[at.to_u64()].next
+    }
+}
+
+fn Binder.export_value(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
+    if c.table == 0 { b.b.is_module = true }
+    let value = child(s.nodes, id, .Expr)
+    let bare = unwrapped(s, value)
+    let kind = s.nodes[bare.to_u64()].kind
+    let equals = (n.flags & STAR) != 0
+    let by_name = kind is .Ident || (kind is .Access && is_path(s, bare))
+    let inner = c.inside(n.kind)
+    if by_name || equals || kind is .Access {
+        if kind is .Ident && bare == value { b.mention(s, value, c.table, ANY) }
+        else if by_name && bare == value { b.leftmost(s, value, c.table, ANY) }
+        else { b.visit(s, value, inner) }
+        b.export(c.table, if equals { EQUALS } else { DEFAULT_NAME }, .All, id)
+        return
+    }
+    let callable = kind is .Arrow | .FunctionExpression
+    let named = if s.nodes[b.b.parent[id.to_u64()].to_u64()].kind is .SourceFile { b.name(c.of, b"default", if callable { .Method } else { .Term }) } else { NONE }
+    b.default_symbol(c.table, id, named)
+    if callable { inner.default_value = bare }
+    inner.of = named
+    b.visit(s, value, inner)
+}
+
+/// Parentheses and type assertions keep the identity of what they wrap.
+pub fn unwrapped(s: Source, id: u32) -> u32 {
+    let at = id
+    while s.nodes[at.to_u64()].kind is .Paren | .As | .Satisfies | .NonNull | .TypeAssertion { at = child(s.nodes, at, .Expr) }
+    at
+}
+
+/// Whether a string literal is a module path.
+pub fn is_module_path(s: Source, b: Bound, id: u32) -> bool {
+    let parent = b.parent[id.to_u64()]
+    match s.nodes[parent.to_u64()].kind {
+        .Import | .Export | .ExternalModuleReference => true,
+        .LiteralType => s.nodes[b.parent[parent.to_u64()].to_u64()].kind is .ImportType && s.nodes[parent.to_u64()].role is .Specifier,
+        .Call => {
+            let callee = child(s.nodes, parent, .Expr)
+            child(s.nodes, parent, .Arg) == id && (s.nodes[callee.to_u64()].kind is .ImportKeyword
+                || (s.nodes[callee.to_u64()].kind is .Ident && std.slice.eq(written(s, callee), b"require")))
+        }
+        _ => false,
+    }
+}

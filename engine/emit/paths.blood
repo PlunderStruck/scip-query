@@ -1,0 +1,122 @@
+namespace emit
+
+/// Files of the project by the name they have without folder and ending, for strings that hold a path.
+pub struct FileNames { by_name: Map<str, Vec<u32>> }
+
+/// Folders that compiled files go to, in place of `src` or of nothing.
+const OUTPUTS: [str; 4] = ["dist/", "build/", "out/", "lib/"]
+
+pub fn FileNames.of(p: project.Program, own: Vec<u32>) -> FileNames {
+    let by_name: Map<str, Vec<u32>> = Map.with_capacity(own.len())
+    for id in own {
+        let path = p.about(id).path
+        let stem = without_ending(path)
+        if stem.len() != 0 { by_name.push_entry(project.leaf_of(stem), id) }
+    }
+    FileNames { by_name }
+}
+
+/// Places where a string or template of the file holds the path of a file of the project, as in `new Worker('./pool.js')`.
+/// Nothing tells a path from other text for certain, so this only says that the file is named there.
+fn named_files(p: project.Program, files: FileNames, id: u32) -> Vec<Import> {
+    let u = p.unit(id)
+    let nodes = u.tree.nodes
+    let out: Vec<Import> = []
+    for i in 1..nodes.len() {
+        let n = nodes[i]
+        if !(n.kind is .Str | .TemplateFull | .Template) || n.hi - n.lo < 5 || ts.is_module_path(u.source(), u.bound, i.to_u32()) { continue }
+        let at = n.lo.to_u64() + 1
+        let end = n.hi.to_u64() - 1
+        while at < end {
+            if !in_path(u.src[at]) { at += 1; continue }
+            let from = at
+            while at < end && in_path(u.src[at]) { at += 1 }
+            if at - from > 200 || !may_name_file(u.src, from, at) { continue }
+            // Inside a template the same string is a node of its own.
+            if out.len() != 0 && out[out.len() - 1].lo >= from.to_u32() { continue }
+            let text = std.text.from_utf8_lossy(u.src[from..at])
+            let found = files.find(p, u, text)
+            for target in found {
+                if target != id { out.push(Import { lo: from.to_u32(), hi: at.to_u32(), how: NAMES_FILE, types: false, leads: TO_FILE, target }) }
+            }
+            // Kept so that a file that turns up there later is known to be named here.
+            if found.len() == 0 && may_turn_up(text) { out.push(Import { lo: from.to_u32(), hi: at.to_u32(), how: NAMES_FILE, types: false, leads: NOWHERE, target: NO_UNIT }) }
+        }
+    }
+    out
+}
+
+fn in_path(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '/' || c == '.' || c == '_' || c == '-' || c == '@' || c == '(' || c == ')' || c == '[' || c == ']' || c == '+' }
+
+/// The text up to `end` starts at the folder it is in, or may end like a source file.
+fn may_name_file(src: Vec<u8>, from: u64, end: u64) -> bool {
+    if end - from < 4 { return false }
+    let first = src[from]
+    let second = src[from + 1]
+    if first == '.' && (second == '/' || (second == '.' && src[from + 2] == '/')) { return true }
+    let last = src[end - 1]
+    (last == 's' || last == 'x') && (src[end - 3] == '.' || src[end - 4] == '.')
+}
+
+const CODE: [str; 8] = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"]
+
+/// `a/b` of `a/b.ts`; nothing for a file that holds no code.
+fn without_ending(path: str) -> str {
+    if path.ends_with(".d.ts") || path.ends_with(".d.mts") || path.ends_with(".d.cts") { return "" }
+    for ending in CODE { if path.ends_with(ending) { return path[0..path.len() - ending.len()].clone() } }
+    ""
+}
+
+fn may_turn_up(text: str) -> bool {
+    if text.starts_with("//") || text.contains("node_modules") { return false }
+    text.starts_with("./") || text.starts_with("../") || without_ending(text).len() != 0
+}
+
+/// The files `text` may mean: seen from the nearest folder where it leads somewhere, else any whose path ends in it.
+fn FileNames.find(files: FileNames, p: project.Program, u: project.Unit, text: str) -> Vec<u32> {
+    if text.starts_with("//") || text.contains("node_modules") { return [] }
+    let folder = project.folder_of(u.path)
+    if text.starts_with("./") || text.starts_with("../") {
+        if p.file_at(u, std.path.join(folder, text)) is .Some(id) { return [id] }
+        if without_ending(text).len() == 0 { return [] }
+    }
+    let rest = text.clone()
+    loop {
+        if rest.starts_with("./") { rest = rest[2..].clone() }
+        else if rest.starts_with("../") { rest = rest[3..].clone() }
+        else if rest.starts_with("/") { rest = rest[1..].clone() }
+        else { break }
+    }
+    let stem = without_ending(rest)
+    if stem.len() == 0 { return [] }
+    let bare = !rest.contains("/")
+    let known = files.by_name.get_cloned(project.leaf_of(stem)) ?? []
+    loop {
+        if from_above(p, u, folder, rest) is .Some(id) { return [id] }
+        for output in OUTPUTS {
+            if rest.starts_with(output) {
+                let source: view str = rest[output.len()..]
+                if from_above(p, u, folder, "src/$source") is .Some(id) { return [id] }
+                if from_above(p, u, folder, source.to_owned()) is .Some(id) { return [id] }
+            }
+        }
+        let tail = "/${without_ending(rest)}"
+        let out: Vec<u32> = []
+        for id in known { if without_ending(p.about(id).path).ends_with(tail) { out.push(id) } }
+        // A bare name such as `index.js` says too little when many files have it.
+        if bare { return if out.len() == 1 { out } else { [] } }
+        if out.len() != 0 { return out }
+        rest = rest[((try rest.find("/")).ok() ?? 0) + 1..].clone()
+        if !rest.contains("/") { return [] }
+    }
+}
+
+/// `text` seen from `folder` and from each folder above it, nearest first.
+fn from_above(p: project.Program, u: project.Unit, folder: str, text: str) -> Option<u32> {
+    let at = folder.clone()
+    loop {
+        if p.file_at(u, std.path.join(at, text)) is .Some(id) { return .Some(id) }
+        if at.len() == 0 { return .None }
+        at = project.folder_of(at)
+    }
+}

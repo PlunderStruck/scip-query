@@ -1,0 +1,531 @@
+namespace ts
+
+/// Token kinds. Order matters: reserved words, then words reserved only in strict code, then
+/// words that are ordinary names everywhere except in the positions the parser asks about.
+@derive(Copy, Eq, Ord)
+@repr(u8)
+pub enum Tok {
+    End, Unknown,
+    Ident, Private, Str, Num, BigInt, Regex, TemplateFull, TemplateHead, TemplateMiddle, TemplateTail,
+    JsxText,
+    LBrace, RBrace, LParen, RParen, LBracket, RBracket,
+    Dot, DotDotDot, Semi, Comma, QuestionDot, Lt, LtSlash, Gt, LtEq, GtEq, EqEq, NotEq, EqEqEq, NotEqEq, Arrow,
+    Plus, Minus, Star, StarStar, Slash, Percent, PlusPlus, MinusMinus, LtLt, GtGt, GtGtGt, Amp, Bar, Caret,
+    Not, Tilde, AmpAmp, BarBar, Question, QuestionQuestion, Colon, At, Hash, Backtick,
+    Assign, PlusAssign, MinusAssign, StarAssign, StarStarAssign, SlashAssign, PercentAssign, LtLtAssign,
+    GtGtAssign, GtGtGtAssign, AmpAssign, BarAssign, BarBarAssign, AmpAmpAssign, QuestionQuestionAssign, CaretAssign,
+    Break, Case, Catch, Class, Const, Continue, Debugger, Default, Delete, Do, Else, Enum, Export, Extends,
+    False, Finally, For, Function, If, Import, In, InstanceOf, New, Null, Return, Super, Switch, This, Throw,
+    True, Try, TypeOf, Var, Void, While, With,
+    Implements, Interface, Let, Package, PrivateKw, Protected, Public, Static, Yield,
+    Abstract, Accessor, Any, As, Asserts, Assert, BigIntKw, Boolean, Constructor, Declare, Defer, Get, Infer,
+    Intrinsic, Is, KeyOf, Module, Namespace, Never, Number, Object, Out, Override, Readonly, Require, Satisfies,
+    Set, String, Symbol, Type, Undefined, Unique, UnknownKw, Using, From, Global, Async, Await, Of,
+}
+
+pub fn Tok.is_word(t: Tok) -> bool { t is .Ident || t >= .Break }
+pub fn Tok.is_reserved(t: Tok) -> bool { t >= .Break && t <= .With }
+pub fn Tok.is_assignment(t: Tok) -> bool { t >= .Assign && t <= .CaretAssign }
+
+priv const SPACE: u8 = 1
+priv const WORD_START: u8 = 2
+priv const DIGIT: u8 = 4
+
+priv fn classes() -> [u8; 256] {
+    let t: [u8; 256] = [0; 256]
+    for i in 0..256 {
+        let b: u8 = i.to_u8()
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 11 || b == 12 { t[i] = SPACE }
+        else if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || b == '$' || b >= 128 { t[i] = WORD_START }
+        else if b >= '0' && b <= '9' { t[i] = DIGIT }
+    }
+    t
+}
+priv const CLASS: [u8; 256] = classes()
+
+@inline
+pub fn is_word_byte(b: u8) -> bool { (CLASS[b.to_u64()] & 6) != 0 }
+
+/// Reads tokens on demand, because whether `/` divides, `<` opens a tag or `}` resumes a template
+/// depends on what the parser expects there.
+@derive(Copy)
+pub struct Scan {
+    src: [u8]
+    /// Where the next token's leading space starts.
+    pos: u64
+    /// The current token.
+    tok: Tok
+    lo: u64
+    hi: u64
+    /// Whether a line break precedes the current token.
+    newline: bool
+    /// End of the token before the current one.
+    prev: u64
+}
+
+pub fn Scan.new(src: [u8]) -> Scan {
+    let start: u64 = 0
+    if src.len() >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF { start = 3 }
+    if src.len() >= start + 2 && src[start] == '#' && src[start + 1] == '!' { start = std.bytes.find_byte(src, start, src.len(), '\n') }
+    Scan { src, pos: start, tok: .End, lo: start, hi: start, newline: false, prev: start }
+}
+
+@inline
+@overflow(wrap)
+pub fn Scan.byte(s: Scan, at: u64) -> u8 { if at < s.src.len() { s.src[at] } else { 0 } }
+
+/// Skip space and comments from `at`. Returns the next token's start and whether a line ended before it.
+@overflow(wrap)
+priv fn skip_trivia(src: [u8], from: u64) -> (u64, bool) {
+    let at = from
+    let newline: bool = false
+    let end = src.len()
+    while at < end {
+        let b = src[at]
+        if b == ' ' || b == '\t' { at += 1; continue }
+        if b == '\n' || b == '\r' { newline = true; at += 1; continue }
+        if b == '/' && at + 1 < end {
+            let c = src[at + 1]
+            if c == '/' { at = std.bytes.find_byte2(src, at + 2, end, '\n', '\r'); continue }
+            if c == '*' {
+                let close = at + 2
+                loop {
+                    close = std.bytes.find_byte2(src, close, end, '*', '\n')
+                    if close >= end { break }
+                    if src[close] == '\n' { newline = true; close += 1; continue }
+                    if close + 1 < end && src[close + 1] == '/' { break }
+                    close += 1
+                }
+                at = if close + 2 < end { close + 2 } else { end }
+                continue
+            }
+            break
+        }
+        if b == 11 || b == 12 { at += 1; continue }
+        if b < 0x80 { break }
+        if b == 0xC2 && at + 1 < end && src[at + 1] == 0xA0 { at += 2; continue }
+        if at + 2 < end {
+            let c = src[at + 1]
+            let d = src[at + 2]
+            if b == 0xE2 && c == 0x80 && (d == 0xA8 || d == 0xA9) { newline = true; at += 3; continue }
+            if b == 0xEF && c == 0xBB && d == 0xBF { at += 3; continue }
+            if (b == 0xE2 && c == 0x80 && ((d >= 0x80 && d <= 0x8B) || d == 0xAF)) || (b == 0xE3 && c == 0x80 && d == 0x80) { at += 3; continue }
+        }
+        break
+    }
+    (at, newline)
+}
+
+@inline
+@overflow(wrap)
+priv fn word_end(src: [u8], from: u64) -> u64 {
+    let at = from
+    let end = src.len()
+    while at < end {
+        let b = src[at]
+        if (CLASS[b.to_u64()] & 6) == 0 {
+            // `\u0061` inside a name.
+            if b == '\\' && at + 1 < end && src[at + 1] == 'u' {
+                at += 2
+                if at < end && src[at] == '{' { at = std.bytes.find_byte(src, at, end, '}') + 1 }
+                continue
+            }
+            break
+        }
+        // A line separator or no-break space ends a name even though its bytes look like letters.
+        if b >= 0xC2 {
+            let (after, _) = skip_trivia(src, at)
+            if after != at { break }
+        }
+        at += 1
+    }
+    if at > end { end } else { at }
+}
+
+/// Move to the next token.
+@overflow(wrap)
+pub fn Scan.next(mut s: Scan) {
+    s.prev = s.hi
+    let (lo, newline) = skip_trivia(s.src, s.pos)
+    s.lo = lo
+    s.newline = newline
+    let end = s.src.len()
+    if lo >= end { s.tok = .End; s.lo = end; s.hi = end; s.pos = end; return }
+    let b = s.src[lo]
+    let class = CLASS[b.to_u64()]
+    if class == WORD_START {
+        let hi = word_end(s.src, lo + 1)
+        s.tok = if b >= 'a' && b <= 'y' { keyword(s.src, lo, hi) } else { .Ident }
+        s.hi = hi
+        s.pos = hi
+        return
+    }
+    if class == DIGIT { s.number(); return }
+    let c = s.byte(lo + 1)
+    let (tok, len): (Tok, u64) = match b {
+        '{' => (.LBrace, 1),
+        '}' => (.RBrace, 1),
+        '(' => (.LParen, 1),
+        ')' => (.RParen, 1),
+        '[' => (.LBracket, 1),
+        ']' => (.RBracket, 1),
+        ';' => (.Semi, 1),
+        ',' => (.Comma, 1),
+        ':' => (.Colon, 1),
+        '~' => (.Tilde, 1),
+        '@' => (.At, 1),
+        '"' | '\'' => { s.string(b); return }
+        '`' => { s.template(lo + 1, .TemplateFull, .TemplateHead); return }
+        '.' => {
+            if c >= '0' && c <= '9' { s.number(); return }
+            if c == '.' && s.byte(lo + 2) == '.' { (.DotDotDot, 3) } else { (.Dot, 1) }
+        }
+        '=' => {
+            if c == '=' { if s.byte(lo + 2) == '=' { (.EqEqEq, 3) } else { (.EqEq, 2) } }
+            else if c == '>' { (.Arrow, 2) }
+            else { (.Assign, 1) }
+        }
+        '!' => if c == '=' { if s.byte(lo + 2) == '=' { (.NotEqEq, 3) } else { (.NotEq, 2) } } else { (.Not, 1) }
+        '<' => {
+            if c == '<' { if s.byte(lo + 2) == '=' { (.LtLtAssign, 3) } else { (.LtLt, 2) } }
+            else if c == '=' { (.LtEq, 2) }
+            else if c == '/' && s.byte(lo + 2) != '/' && s.byte(lo + 2) != '*' { (.LtSlash, 2) }
+            else { (.Lt, 1) }
+        }
+        // Longer forms are read only where an operator is expected: `Array<Array<T>>`.
+        '>' => (.Gt, 1),
+        '+' => if c == '+' { (.PlusPlus, 2) } else if c == '=' { (.PlusAssign, 2) } else { (.Plus, 1) }
+        '-' => if c == '-' { (.MinusMinus, 2) } else if c == '=' { (.MinusAssign, 2) } else { (.Minus, 1) }
+        '*' => {
+            if c == '*' { if s.byte(lo + 2) == '=' { (.StarStarAssign, 3) } else { (.StarStar, 2) } }
+            else if c == '=' { (.StarAssign, 2) }
+            else { (.Star, 1) }
+        }
+        '/' => if c == '=' { (.SlashAssign, 2) } else { (.Slash, 1) }
+        '%' => if c == '=' { (.PercentAssign, 2) } else { (.Percent, 1) }
+        '&' => {
+            if c == '&' { if s.byte(lo + 2) == '=' { (.AmpAmpAssign, 3) } else { (.AmpAmp, 2) } }
+            else if c == '=' { (.AmpAssign, 2) }
+            else { (.Amp, 1) }
+        }
+        '|' => {
+            if c == '|' { if s.byte(lo + 2) == '=' { (.BarBarAssign, 3) } else { (.BarBar, 2) } }
+            else if c == '=' { (.BarAssign, 2) }
+            else { (.Bar, 1) }
+        }
+        '^' => if c == '=' { (.CaretAssign, 2) } else { (.Caret, 1) }
+        '?' => {
+            if c == '?' { if s.byte(lo + 2) == '=' { (.QuestionQuestionAssign, 3) } else { (.QuestionQuestion, 2) } }
+            else if c == '.' && !(s.byte(lo + 2) >= '0' && s.byte(lo + 2) <= '9') { (.QuestionDot, 2) }
+            else { (.Question, 1) }
+        }
+        '#' => {
+            if (CLASS[c.to_u64()] & WORD_START) != 0 {
+                let hi = word_end(s.src, lo + 1)
+                (.Private, hi - lo)
+            } else { (.Hash, 1) }
+        }
+        '\\' => {
+            let hi = word_end(s.src, lo)
+            if hi > lo { (.Ident, hi - lo) } else { (.Unknown, 1) }
+        }
+        _ => (.Unknown, 1),
+    }
+    s.tok = tok
+    s.hi = lo + len
+    s.pos = s.hi
+}
+
+@overflow(wrap)
+fn Scan.string(mut s: Scan, quote: u8) {
+    let end = s.src.len()
+    let at = s.lo + 1
+    loop {
+        at = std.bytes.find_byte3(s.src, at, end, quote, '\\', '\n')
+        if at >= end { at = end; break }
+        let b = s.src[at]
+        if b == quote { at += 1; break }
+        if b == '\n' { break }
+        at += 2
+    }
+    s.tok = .Str
+    s.hi = if at > end { end } else { at }
+    s.pos = s.hi
+}
+
+/// Read template text from `from` to its closing backtick (`full`) or the next `${` (`part`).
+@overflow(wrap)
+fn Scan.template(mut s: Scan, from: u64, full: Tok, part: Tok) {
+    let end = s.src.len()
+    let at = from
+    let tok = full
+    loop {
+        at = std.bytes.find_byte3(s.src, at, end, '`', '\\', '$')
+        if at >= end { at = end; break }
+        let b = s.src[at]
+        if b == '`' { at += 1; break }
+        if b == '\\' { at += 2; continue }
+        if s.byte(at + 1) == '{' { at += 2; tok = part; break }
+        at += 1
+    }
+    s.tok = tok
+    s.hi = if at > end { end } else { at }
+    s.pos = s.hi
+}
+
+/// The current `}` closes a `${…}`: read on from it as template text.
+pub fn Scan.resume_template(mut s: Scan) { s.template(s.lo + 1, .TemplateTail, .TemplateMiddle) }
+
+@overflow(wrap)
+fn Scan.number(mut s: Scan) {
+    let at = s.lo
+    let first = s.src[at]
+    let radix = s.byte(at + 1) | 32
+    let tok: Tok = .Num
+    if first == '0' && (radix == 'x' || radix == 'b' || radix == 'o') {
+        at += 2
+        while is_word_byte(s.byte(at)) { at += 1 }
+        if s.src[at - 1] == 'n' { tok = .BigInt }
+    } else {
+        let dot: bool = false
+        loop {
+            let b = s.byte(at)
+            if (b >= '0' && b <= '9') || b == '_' { at += 1; continue }
+            if b == '.' && !dot { dot = true; at += 1; continue }
+            if b == 'e' || b == 'E' {
+                dot = true
+                at += 1
+                let sign = s.byte(at)
+                if sign == '+' || sign == '-' { at += 1 }
+                continue
+            }
+            if b == 'n' { tok = .BigInt; at += 1 }
+            break
+        }
+    }
+    s.tok = tok
+    s.hi = at
+    s.pos = at
+}
+
+/// The current `>` as the longest operator it starts.
+@overflow(wrap)
+pub fn Scan.rescan_greater(mut s: Scan) {
+    if !(s.tok is .Gt) { return }
+    let a = s.byte(s.lo + 1)
+    let b = s.byte(s.lo + 2)
+    let c = s.byte(s.lo + 3)
+    let (tok, len): (Tok, u64) =
+        if a == '=' { (.GtEq, 2) }
+        else if a != '>' { (.Gt, 1) }
+        else if b == '=' { (.GtGtAssign, 3) }
+        else if b != '>' { (.GtGt, 2) }
+        else if c == '=' { (.GtGtGtAssign, 4) }
+        else { (.GtGtGt, 3) }
+    s.tok = tok
+    s.hi = s.lo + len
+    s.pos = s.hi
+}
+
+/// The current `/` or `/=` as the start of a regular expression.
+@overflow(wrap)
+pub fn Scan.rescan_regex(mut s: Scan) {
+    let end = s.src.len()
+    let at = s.lo + 1
+    let in_class: bool = false
+    while at < end {
+        let b = s.src[at]
+        if b == '\n' || b == '\r' { break }
+        if b == '\\' { at += 2; continue }
+        if b == '[' { in_class = true }
+        else if b == ']' { in_class = false }
+        else if b == '/' && !in_class {
+            at += 1
+            while is_word_byte(s.byte(at)) { at += 1 }
+            break
+        }
+        at += 1
+    }
+    s.tok = .Regex
+    s.hi = if at > end { end } else { at }
+    s.pos = s.hi
+}
+
+/// `<<`, `<=` and `</` as a lone `<`, for `f<<T>(x: T) => void>()`.
+pub fn Scan.rescan_less(mut s: Scan) {
+    if s.tok is .LtLt | .LtEq | .LtLtAssign | .LtSlash { s.tok = .Lt; s.hi = s.lo + 1; s.pos = s.hi }
+}
+
+/// `**=`, `*=` as a lone `*`; `?.`/`??` as a lone `?`.
+pub fn Scan.rescan_question(mut s: Scan) {
+    if s.tok is .QuestionDot | .QuestionQuestion | .QuestionQuestionAssign { s.tok = .Question; s.hi = s.lo + 1; s.pos = s.hi }
+}
+
+/// The next piece of a JSX body: text, `{`, `<` or `</`.
+@overflow(wrap)
+pub fn Scan.next_jsx_child(mut s: Scan) {
+    s.prev = s.hi
+    s.jsx_child_from(s.pos)
+}
+
+/// Read the current token again as JSX content.
+pub fn Scan.rescan_jsx_child(mut s: Scan) { s.jsx_child_from(s.prev) }
+
+@overflow(wrap)
+fn Scan.jsx_child_from(mut s: Scan, from: u64) {
+    let end = s.src.len()
+    s.lo = from
+    s.newline = false
+    if from >= end { s.tok = .End; s.lo = end; s.hi = end; s.pos = end; return }
+    let b = s.src[from]
+    if b == '{' { s.tok = .LBrace; s.hi = from + 1; s.pos = s.hi; return }
+    if b == '<' {
+        let slash = s.byte(from + 1) == '/'
+        s.tok = if slash { .LtSlash } else { .Lt }
+        s.hi = if slash { from + 2 } else { from + 1 }
+        s.pos = s.hi
+        return
+    }
+    let at = std.bytes.find_byte2(s.src, from, end, '{', '<')
+    s.tok = .JsxText
+    s.hi = at
+    s.pos = at
+}
+
+/// The current word extended over the dashes a JSX name may hold: `aria-label`.
+@overflow(wrap)
+pub fn Scan.rescan_jsx_name(mut s: Scan) {
+    if !s.tok.is_word() { return }
+    let at = s.hi
+    while is_word_byte(s.byte(at)) || s.byte(at) == '-' { at += 1 }
+    if at != s.hi { s.tok = .Ident; s.hi = at; s.pos = at }
+}
+
+/// The value after `name=` in JSX: its strings have no escapes and may span lines.
+@overflow(wrap)
+pub fn Scan.next_jsx_value(mut s: Scan) {
+    let (lo, _) = skip_trivia(s.src, s.pos)
+    let b = s.byte(lo)
+    if b != '"' && b != '\'' { s.next(); return }
+    s.prev = s.hi
+    let end = s.src.len()
+    let close = std.bytes.find_byte(s.src, lo + 1, end, b)
+    s.tok = .Str
+    s.lo = lo
+    s.hi = if close < end { close + 1 } else { end }
+    s.pos = s.hi
+}
+
+/// The word in `src[lo..hi]`, packed eight bytes at a time so each candidate is one comparison.
+@overflow(wrap)
+priv fn keyword(src: [u8], lo: u64, hi: u64) -> Tok {
+    let len = hi - lo
+    if len < 2 || len > 11 { return .Ident }
+    let word = packed(src, lo, if len > 8 { 8 } else { len })
+    if len > 8 {
+        let rest = packed(src, lo + 8, len - 8)
+        return match word {
+            0x65636e6174736e69 => if rest == 0x666f { .InstanceOf } else { .Ident }
+            0x6e656d656c706d69 => if rest == 0x7374 { .Implements } else { .Ident }
+            0x6361667265746e69 => if rest == 0x65 { .Interface } else { .Ident }
+            0x65746365746f7270 => if rest == 0x64 { .Protected } else { .Ident }
+            0x63757274736e6f63 => if rest == 0x726f74 { .Constructor } else { .Ident }
+            0x69736e6972746e69 => if rest == 0x63 { .Intrinsic } else { .Ident }
+            0x63617073656d616e => if rest == 0x65 { .Namespace } else { .Ident }
+            0x6569667369746173 => if rest == 0x73 { .Satisfies } else { .Ident }
+            0x656e696665646e75 => if rest == 0x64 { .Undefined } else { .Ident }
+            _ => .Ident,
+        }
+    }
+    match word {
+        0x6b61657262 => .Break,
+        0x65736163 => .Case,
+        0x6863746163 => .Catch,
+        0x7373616c63 => .Class,
+        0x74736e6f63 => .Const,
+        0x65756e69746e6f63 => .Continue,
+        0x7265676775626564 => .Debugger,
+        0x746c7561666564 => .Default,
+        0x6574656c6564 => .Delete,
+        0x6f64 => .Do,
+        0x65736c65 => .Else,
+        0x6d756e65 => .Enum,
+        0x74726f707865 => .Export,
+        0x73646e65747865 => .Extends,
+        0x65736c6166 => .False,
+        0x796c6c616e6966 => .Finally,
+        0x726f66 => .For,
+        0x6e6f6974636e7566 => .Function,
+        0x6669 => .If,
+        0x74726f706d69 => .Import,
+        0x6e69 => .In,
+        0x77656e => .New,
+        0x6c6c756e => .Null,
+        0x6e7275746572 => .Return,
+        0x7265707573 => .Super,
+        0x686374697773 => .Switch,
+        0x73696874 => .This,
+        0x776f726874 => .Throw,
+        0x65757274 => .True,
+        0x797274 => .Try,
+        0x666f65707974 => .TypeOf,
+        0x726176 => .Var,
+        0x64696f76 => .Void,
+        0x656c696877 => .While,
+        0x68746977 => .With,
+        0x74656c => .Let,
+        0x6567616b636170 => .Package,
+        0x65746176697270 => .PrivateKw,
+        0x63696c627570 => .Public,
+        0x636974617473 => .Static,
+        0x646c656979 => .Yield,
+        0x7463617274736261 => .Abstract,
+        0x726f737365636361 => .Accessor,
+        0x796e61 => .Any,
+        0x7361 => .As,
+        0x73747265737361 => .Asserts,
+        0x747265737361 => .Assert,
+        0x746e69676962 => .BigIntKw,
+        0x6e61656c6f6f62 => .Boolean,
+        0x6572616c636564 => .Declare,
+        0x7265666564 => .Defer,
+        0x746567 => .Get,
+        0x7265666e69 => .Infer,
+        0x7369 => .Is,
+        0x666f79656b => .KeyOf,
+        0x656c75646f6d => .Module,
+        0x726576656e => .Never,
+        0x7265626d756e => .Number,
+        0x7463656a626f => .Object,
+        0x74756f => .Out,
+        0x656469727265766f => .Override,
+        0x796c6e6f64616572 => .Readonly,
+        0x65726975716572 => .Require,
+        0x746573 => .Set,
+        0x676e69727473 => .String,
+        0x6c6f626d7973 => .Symbol,
+        0x65707974 => .Type,
+        0x657571696e75 => .Unique,
+        0x6e776f6e6b6e75 => .UnknownKw,
+        0x676e697375 => .Using,
+        0x6d6f7266 => .From,
+        0x6c61626f6c67 => .Global,
+        0x636e797361 => .Async,
+        0x7469617761 => .Await,
+        0x666f => .Of,
+        _ => .Ident,
+    }
+}
+
+@inline
+@overflow(wrap)
+priv fn packed(src: [u8], at: u64, len: u64) -> u64 {
+    if at + 8 <= src.len() {
+        let word = std.bytes.load_u64_le(src, at)
+        return if len == 8 { word } else { word & ((1u64 << (len * 8)) - 1) }
+    }
+    let word: u64 = 0
+    let i: u64 = 0
+    while i < len { word |= src[at + i].to_u64() << (i * 8); i += 1 }
+    word
+}

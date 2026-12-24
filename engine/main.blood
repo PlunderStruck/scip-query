@@ -1,0 +1,196 @@
+namespace engine
+
+const USAGE: str = "usage: scip-engine index <root> <file list> <database> [--known <file>] [--libs <folder>] [--part <files>] [--speakers <file>]
+  Reads one path per line from the list, relative to root, and writes a new SQLite database.
+  --known     what an earlier index says of each file, as `hash path` lines; only files that differ are written
+  --libs      folder of TypeScript's own declarations, for projects that do not install TypeScript
+  --part      the only files to look at, one path per line; the others are read as far as those need them
+  --speakers  the `speakers` an index of the whole project printed, needed for a part
+       scip-engine faces <root> <files>
+  Prints a hash of what other files can learn from each file, in the order given, as JSON. A file that is gone gets 0.
+       scip-engine measure <root> <file list> <files to measure> [--older <folder>]
+  Prints the functions and imports of some files of a project as JSON.
+  --older  folder with earlier versions of files that changed since; an empty one was not there yet
+       scip-engine compare <root> <functions> <pairs>
+  Prints how many tokens two functions have in common, for each pair, as JSON.
+  Functions are `line column path` lines, from 0; pairs are two line numbers of that list"
+
+/// An engine that knows what files said before leaves out those that still say the same,
+/// unless so many differ that a whole index is cheaper to put in place than to merge.
+const MOST_CHANGED: u64 = 4
+/// A part of more files than this needs so much of the project that reading all of it at once is faster.
+const SMALL_PART: u64 = 100
+
+@derive(std.Json)
+struct Summary {
+    /// Whether the database holds every file or only those that differ.
+    whole: bool
+    documents: u64
+    symbols: u64
+    mentions: u64
+    /// Files read from the project that nobody listed, such as generated ones another file imports.
+    unlisted: Vec<str>
+    /// Files known from before that are no longer part of the index.
+    gone: Vec<str>
+    /// tsconfig files and what they extend, inside the project.
+    configs: Vec<str>
+    /// Files whose declarations reach files that do not import them.
+    speakers: Vec<project.Speaker>
+    /// A part cannot be told without the whole: another file now speaks for everyone. Nothing was written.
+    beyond: bool
+    /// Milliseconds.
+    took: u64
+}
+
+/// What `index` is asked to do.
+struct Task {
+    root: str
+    files: Vec<str>
+    database: str
+    known: Map<str, u64>
+    update: bool = false
+    libs: str = ""
+    part: Option<Vec<str>> = .None
+    speakers: Vec<project.Speaker>
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.NotFound, std.Overflow, std.json.Bad } {
+    let args = std.os.args()
+    if args.len() > 2 && args[0] == "look" { provide { std.tasks.PoolTasks } { dev.run(args.slice(1, args.len()))? }; return }
+    if args.len() == 3 && args[0] == "faces" { provide { std.tasks.PoolTasks } { faces(args)? }; return }
+    if args.len() > 3 && args[0] == "measure" { provide { std.tasks.PoolTasks } { measure(args)? }; return }
+    if args.len() == 4 && args[0] == "compare" { provide { std.tasks.PoolTasks } { compare(args)? }; return }
+    if args.len() < 4 || args[0] != "index" { std.sys.Stdio.eprintln(USAGE); std.sys.Process.exit(2) }
+    let started = std.perf.now_ns()
+    let task = Task { root: args[1].clone(), files: std.sys.Fs.read_text(args[2])?.lines(), database: args[3].clone(), known: Map.new(), speakers: [] }
+    let i: u64 = 4
+    while i + 1 < args.len() {
+        let value = args[i + 1].clone()
+        match args[i] {
+            "--known" => {
+                task.update = true
+                for line in std.sys.Fs.read_text(value)?.lines() {
+                    if (try line.find(" ")).ok() is .Some(at) { task.known.insert(line[at + 1..].clone(), std.num.parse_u64(line[0..at]) ?? 0) }
+                }
+            }
+            "--libs" => { task.libs = value }
+            "--part" => { task.part = .Some(std.sys.Fs.read_text(value)?.lines()) }
+            "--speakers" => { task.speakers = std.json.decode<Vec<project.Speaker>>(std.sys.Fs.read_text(value)?)? }
+            _ => { std.sys.Stdio.eprintln(USAGE); std.sys.Process.exit(2) }
+        }
+        i += 2
+    }
+    provide { std.tasks.PoolTasks } {
+        let summary = index(mut task)?
+        summary.took = (std.perf.now_ns() - started) / 1000000
+        std.sys.Stdio.write_out(std.json.encode(summary))?
+    }
+}
+
+fn index(mut task: Task) -> Summary needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    let summary = Summary { whole: true, documents: 0, symbols: 0, mentions: 0, unlisted: [], gone: [], configs: [], speakers: [], beyond: false, took: 0 }
+    let part: Vec<str> = []
+    let small = false
+    if task.part is .Some(files) { part = files.clone(); small = files.len() <= SMALL_PART }
+    let p = if small {
+        let only: Set<str> = Set.new()
+        for file in part { only.insert(file.clone()) }
+        for s in task.speakers { only.insert(s.path.clone()) }
+        project.Program.open(task.root, task.files, task.libs, project.View { only: .Some(only) })
+    } else { project.Program.load(task.root, task.files, task.libs) }
+    if small {
+        if !p.link_part(task.speakers) { summary.beyond = true; return summary }
+    } else { p.link(true) }
+    let own = emit.own_files(p, task.files.len())
+    let asked = own.clone()
+    if task.part is .Some(_) {
+        asked.clear()
+        for file in part { if p.paths.get_cloned(file) is .Some(id) { asked.push(id) } }
+        asked.sort()
+        asked.dedup()
+    }
+    let named = emit.FileNames.of(p, own)
+    let docs = describe(p, named, asked)
+    while small && p.read_more() { docs = describe(p, named, asked) }
+    let names = emit.Names.new(p, docs)
+    let hashes = std.tasks.par_map_dynamic(docs, 8) { d => d.hash(p, names) }
+    if task.update {
+        let changed: Vec<bool> = []
+        let count: u64 = 0
+        for i in 0..docs.len() {
+            let path = p.about(docs[i].unit).path
+            let differs = (task.known.get_cloned(path) ?? 0) != hashes[i]
+            changed.push(differs)
+            if differs { count += 1 }
+            task.known.remove(path)
+        }
+        if task.part is .None { summary.gone = task.known.keys(); summary.gone.sort() }
+        if task.part is .Some(_) || count * MOST_CHANGED < own.len() {
+            summary.whole = false
+            let kept: Vec<emit.Doc> = []
+            let kept_hashes: Vec<u64> = []
+            let at: u64 = 0
+            for d in move docs {
+                if changed[at] { kept.push(move d); kept_hashes.push(hashes[at]) }
+                at += 1
+            }
+            docs = move kept
+            hashes = move kept_hashes
+            names = emit.Names.new(p, docs)
+        }
+    }
+    let saved = emit.save(p, docs, names, hashes, task.database)?
+    if saved.failed { std.sys.Stdio.eprintln("Could not write ${task.database}."); std.sys.Process.exit(1) }
+    summary.documents = saved.documents
+    summary.symbols = saved.symbols
+    summary.mentions = saved.mentions
+    for i in own { if i.to_u64() >= task.files.len() { summary.unlisted.push(p.about(i).path.clone()) } }
+    for c in p.configs { for path in c.sources { if !path.starts_with("/") { summary.configs.push(path.clone()) } } }
+    summary.configs.sort()
+    summary.configs.dedup()
+    summary.speakers = p.spoken()
+    summary
+}
+
+fn describe(p: project.Program, named: emit.FileNames, units: Vec<u32>) -> Vec<emit.Doc> needs { std.sys.Fs, std.tasks.Tasks } {
+    let told = emit.members(p, units)
+    std.tasks.par_map_dynamic(told, 4) { t => emit.gather(p, named, t) }
+}
+
+fn faces(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    let files: Vec<str> = std.sys.Fs.read_text(args[2])?.lines()
+    let out = std.tasks.par_map_dynamic(files, 4) { file => project.face_of(args[1], file) }
+    std.sys.Stdio.write_out(std.json.encode(out))?
+}
+
+fn measure(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    let files: Vec<str> = std.sys.Fs.read_text(args[2])?.lines()
+    let paths: Vec<str> = std.sys.Fs.read_text(args[3])?.lines()
+    let only: Set<str> = Set.with_capacity(paths.len())
+    for path in paths { only.insert(path.clone()) }
+    let older = if args.len() > 5 && args[4] == "--older" { args[5].clone() } else { "" }
+    let p = project.Program.open(args[1], files, "", project.View { older, only: .Some(only) })
+    p.link(false)
+    std.sys.Stdio.write_out(std.json.encode(emit.measure(p, paths)))?
+}
+
+fn compare(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.NotFound, std.Overflow } {
+    let places: Vec<emit.Place> = []
+    let files: Vec<str> = []
+    let only: Set<str> = Set.new()
+    for line in std.sys.Fs.read_text(args[2])?.lines() {
+        let first = line.find(" ")?
+        let second = first + 1 + line[first + 1..].find(" ")?
+        let path = line[second + 1..].clone()
+        if only.insert(path.clone()) { files.push(path.clone()) }
+        places.push(emit.Place { path, line: std.num.parse_u64(line[0..first])?.to_u32(), column: std.num.parse_u64(line[first + 1..second])?.to_u32() })
+    }
+    let pairs: Vec<(u32, u32)> = []
+    for line in std.sys.Fs.read_text(args[3])?.lines() {
+        let gap = line.find(" ")?
+        pairs.push((std.num.parse_u64(line[0..gap])?.to_u32(), std.num.parse_u64(line[gap + 1..])?.to_u32()))
+    }
+    let p = project.Program.open(args[1], files, "", project.View { older: "", only: .Some(only) })
+    p.link(false)
+    std.sys.Stdio.write_out(std.json.encode(emit.in_common(p, places, pairs)))?
+}

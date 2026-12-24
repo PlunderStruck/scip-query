@@ -1,0 +1,222 @@
+namespace emit
+
+/// A name in a file and one declaration it stands for.
+@derive(Copy, Eq, Ord)
+pub struct Spot {
+    lo: u32
+    hi: u32
+    /// What the name does there.
+    use_: u32
+    unit: u32
+    decl: u32
+}
+
+/// What one file says, in source order.
+pub struct Doc {
+    unit: u32
+    lines: project.Lines
+    spots: Vec<Spot>
+    /// Where each run of whole lines ends among the spots.
+    chunks: Vec<u32>
+    /// Declarations worth showing whole, by where they start.
+    bodies: Vec<Body>
+    /// Declarations mentioned, once each: the unit in the upper half, the declaration in the lower.
+    used: Vec<u64>
+    functions: Vec<Function>
+    imports: Vec<Import>
+    /// Hash of what other files can learn from it.
+    face: u64
+}
+
+@derive(Copy, Eq, Ord)
+pub struct Body { lo: u32, hi: u32, decl: u32, exported: u32 }
+
+/// How a file exports a declaration of its own.
+const KEPT: u32 = 0
+const EXPORTED: u32 = 1
+const BY_DEFAULT: u32 = 2
+
+/// About how many names share a chunk.
+const CHUNK: u64 = 200
+
+/// Everything a file declares and mentions.
+pub fn gather(p: project.Program, files: FileNames, told: infer.Told) -> Doc needs { std.sys.Fs } {
+    let id = told.unit
+    let u = p.unit(id)
+    let b = u.bound
+    let nodes = u.tree.nodes
+    let plain = p.mentions(id)
+    let spots: Vec<Spot> = Vec.with_capacity(plain.len() + told.mentions.len() + b.decls.len() + 1)
+    spots.push(Spot { lo: 0, hi: 0, use_: DECLARES, unit: id, decl: 0 })
+    // Keys that follow something declared elsewhere declare nothing themselves.
+    let follows: Vec<u32> = []
+    for m in told.mentions {
+        if nodes[m.node.to_u64()].role is .Name && nodes[b.parent[b.parent[m.node.to_u64()].to_u64()].to_u64()].kind is .Object { follows.push(m.node) }
+        if !p.about(m.target.unit).library { mention(p, mut spots, id, m) }
+    }
+    follows.sort()
+    for m in plain { mention(p, mut spots, id, m) }
+    // Data files declare only themselves: their keys number in the thousands and nobody asks for one.
+    let count: u64 = if u.path.ends_with(".json") { 1 } else { b.decls.len() }
+    for i in 1..count {
+        let d = b.decls[i]
+        let n = nodes[d.node.to_u64()]
+        let at = place_of(u, d, n)
+        if at.0 == at.1 { continue }
+        if n.kind is .PropertyAssignment | .Shorthand | .Method | .Getter | .Setter && has(follows, d.name) { continue }
+        spots.push(Spot { lo: at.0, hi: at.1, use_: DECLARES, unit: id, decl: i.to_u32() })
+    }
+    spots.sort_unstable()
+    spots.dedup()
+    let doc = Doc { unit: id, lines: project.Lines.of(u.src), spots: move spots, chunks: [], bodies: [], used: [], functions: [], imports: imports(p, id), face: ts.face(u.source(), u.tree.root, b, ts.Language.of(u.path).types) }
+    if !u.path.ends_with(".json") { for i in named_files(p, files, id) { doc.imports.push(move i) } }
+    let own = p.own_exports(id)
+    doc.divide(u)
+    if !u.path.ends_with(".json") { doc.functions = functions(u, doc.lines) }
+    for s in doc.spots {
+        if s.unit == id {
+            if !b.decls[s.decl.to_u64()].text.exists() { continue }
+            if s.use_ == DECLARES {
+                let body = body_of(u, b.decls[s.decl.to_u64()])
+                if body.1 != 0 || s.decl == 0 { doc.bodies.push(Body { lo: body.0, hi: body.1, decl: s.decl, exported: way_out(own, b.decls[s.decl.to_u64()].symbol) }) }
+            }
+        }
+        doc.used.push(s.unit.to_u64() << 32 | s.decl.to_u64())
+    }
+    doc.bodies.sort_unstable()
+    for i in doc.imports { if i.target != NO_UNIT { doc.used.push(i.target.to_u64() << 32) } }
+    doc.used.sort_u64()
+    doc.used.dedup()
+    doc
+}
+
+fn Doc.divide(mut d: Doc, u: project.Unit) {
+    let at: u64 = 0
+    while at < d.spots.len() {
+        let end = std.num.min(at + CHUNK, d.spots.len())
+        let last = d.lines.at(u.src, d.spots[end - 1].lo).line.to_u64()
+        let next: u32 = if last + 1 < d.lines.starts.len() { d.lines.starts[last + 1] } else { 0xFFFFFFFF }
+        while end < d.spots.len() && d.spots[end].lo < next { end += 1 }
+        d.chunks.push(end.to_u32())
+        at = end
+    }
+}
+
+fn way_out(own: project.OwnExports, symbol: u32) -> u32 {
+    if symbol != 0 && symbol == own.by_default { BY_DEFAULT } else if has(own.symbols, symbol) { EXPORTED } else { KEPT }
+}
+
+fn has(sorted: Vec<u32>, x: u32) -> bool {
+    let lo: u64 = 0
+    let hi = sorted.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if sorted[mid] < x { lo = mid + 1 } else { hi = mid }
+    }
+    lo < sorted.len() && sorted[lo] == x
+}
+
+/// The text that stands for a declaration: its name, or the keyword of one without.
+fn place_of(u: project.Unit, d: ts.Decl, n: ts.Node) -> (u32, u32) {
+    let nodes = u.tree.nodes
+    if d.name != 0 {
+        if n.kind is .ClassExpression | .FunctionExpression { return (0, 0) }
+        let name = nodes[d.name.to_u64()]
+        return if name.kind is .Ident | .PrivateIdent | .Str | .TemplateFull { (name.lo, name.hi) } else { (0, 0) }
+    }
+    if n.kind is .Constructor {
+        let at = find(u.src, n.lo, n.hi, b"constructor")
+        return (at, at + 11)
+    }
+    if n.kind is .ExportAssignment | .Function | .Class {
+        let at = find(u.src, n.lo, n.hi, b"default")
+        return if at == n.hi { (0, 0) } else { (at, at + 7) }
+    }
+    (0, 0)
+}
+
+/// Where `word` first stands in part of a source, or `hi`.
+fn find(src: [u8], lo: u32, hi: u32, word: [u8]) -> u32 {
+    let at = lo.to_u64()
+    while at + word.len() <= hi.to_u64() {
+        if src[at] == word[0] && std.slice.eq(src[at..at + word.len()], word) { return at.to_u32() }
+        at += 1
+    }
+    hi
+}
+
+/// Note every declaration a name stands for. One is enough for a library's.
+fn mention(p: project.Program, mut spots: Vec<Spot>, id: u32, m: project.Mention) {
+    let n = p.unit(id).tree.nodes[m.node.to_u64()]
+    let use_ = use_of(p.unit(id), m.node)
+    let target = m.target
+    // The name of a package's file is only known once it is read.
+    if target.symbol == 0 && p.about(target.unit).prefix.len() == 0 { let _ = p.unit(target.unit) }
+    if target.symbol == 0 { spots.push(Spot { lo: n.lo, hi: n.hi, use_: module_use(p.unit(id), m.node, use_), unit: target.unit, decl: 0 }); return }
+    if built(p, id, m.node) {
+        let own = p.constructor_of(target)
+        if own.symbol != 0 { target = own }
+    }
+    let flags = p.unit(target.unit).bound.symbols[target.symbol.to_u64()].flags
+    if (flags & ts.SHARED) != 0 {
+        for r in p.places(target) { if !p.about(r.unit).library { every(p, mut spots, id, n, use_, r) } }
+        if p.about(target.unit).library { first(p, mut spots, n, use_, p.home(target)) }
+        return
+    }
+    if p.about(target.unit).library { first(p, mut spots, n, use_, target) } else { every(p, mut spots, id, n, use_, target) }
+}
+
+fn first(p: project.Program, mut spots: Vec<Spot>, n: ts.Node, use_: u32, r: project.Ref) {
+    let b = p.unit(r.unit).bound
+    let decl = b.symbols[r.symbol.to_u64()].first
+    if b.decls[decl.to_u64()].text.exists() { spots.push(Spot { lo: n.lo, hi: n.hi, use_, unit: r.unit, decl }) }
+}
+
+fn every(p: project.Program, mut spots: Vec<Spot>, id: u32, n: ts.Node, use_: u32, r: project.Ref) {
+    let b = p.unit(r.unit).bound
+    let decl = b.symbols[r.symbol.to_u64()].first
+    while decl != 0 {
+        let d = b.decls[decl.to_u64()]
+        if r.unit == id || d.text.exists() { spots.push(Spot { lo: n.lo, hi: n.hi, use_, unit: r.unit, decl }) }
+        decl = d.next
+    }
+}
+
+/// Whether a name is what `new` runs.
+fn built(p: project.Program, id: u32, node: u32) -> bool {
+    let u = p.unit(id)
+    let n = u.tree.nodes[node.to_u64()]
+    let up = u.bound.parent[node.to_u64()]
+    let above = u.tree.nodes[up.to_u64()]
+    if above.kind is .New { return n.role is .Expr }
+    above.kind is .Access && n.role is .Name && above.role is .Expr && u.tree.nodes[u.bound.parent[up.to_u64()].to_u64()].kind is .New
+}
+
+/// The part of a file a declaration covers. Parameters and the keys of values are only their names.
+pub fn body_of(u: project.Unit, d: ts.Decl) -> (u32, u32) {
+    let n = u.tree.nodes[d.node.to_u64()]
+    match n.kind {
+        .SourceFile => (n.lo, u.src.len().to_u32()),
+        .Function | .Enum | .EnumMember | .TypeAlias | .Class | .Method | .Interface | .Property | .PropertySignature | .MethodSignature | .Getter | .Setter | .Constructor | .Module | .ExportAssignment => (n.lo, n.hi),
+        .VarDecl | .BindingElement => variable_body(u, d.node),
+        _ => (0, 0),
+    }
+}
+
+/// `const a = 1` is all about `a`; of `const a = 1, b = 2` only `a = 1` is.
+fn variable_body(u: project.Unit, node: u32) -> (u32, u32) {
+    let nodes = u.tree.nodes
+    let whole: u32 = node
+    let at: u32 = node
+    let only = true
+    while !(nodes[at.to_u64()].kind is .VarStatement) {
+        let up = u.bound.parent[at.to_u64()]
+        let n = nodes[up.to_u64()]
+        if !(n.kind is .VarDecl | .BindingElement | .ObjectPattern | .ArrayPattern | .VarList | .VarStatement) { break }
+        if n.kind is .ObjectPattern | .ArrayPattern | .VarList && nodes[n.first.to_u64()].next != 0 { only = false }
+        if only { whole = up }
+        at = up
+    }
+    if !(nodes[at.to_u64()].kind is .VarStatement | .VarList) { return (0, 0) }
+    (nodes[whole.to_u64()].lo, nodes[whole.to_u64()].hi)
+}

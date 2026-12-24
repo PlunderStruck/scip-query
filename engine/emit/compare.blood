@@ -1,0 +1,67 @@
+namespace emit
+
+/// A function by where it starts, lines and columns from 0.
+pub struct Place { path: str, line: u32, column: u32 }
+
+/// Each separate stretch the same costs this many tokens: single words and brackets agree by chance.
+const STRETCH: i32 = 2
+
+/// How many tokens of two functions are the same and in the same order, for pairs of places.
+pub fn in_common(p: project.Program, places: Vec<Place>, pairs: Vec<(u32, u32)>) -> Vec<u32> needs { std.tasks.Tasks } {
+    let by_file: Map<str, Vec<u64>> = Map.new()
+    for i in 0..places.len() { by_file.push_entry(places[i].path.clone(), i) }
+    let files = by_file.keys()
+    let read = std.tasks.par_map_dynamic(files, 4) { path =>
+        let id = p.paths.get_cloned(path) ?? NO_UNIT
+        if id == NO_UNIT { let none: Vec<Vec<u32>> = []; none }
+        else {
+            let u = p.unit(id)
+            let lines = project.Lines.of(u.src)
+            let starts: Vec<u32> = []
+            for i in by_file.get_cloned(path) ?? [] { starts.push(lines.offset(u.src, places[i].line, places[i].column)) }
+            bodies(u, starts)
+        }
+    }
+    let of: Vec<Vec<u32>> = []
+    for _ in places { of.push([]) }
+    let at: u64 = 0
+    for found in move read {
+        let k: u64 = 0
+        let owners = by_file.get_cloned(files[at]) ?? []
+        for tokens in move found { of[owners[k]] = move tokens; k += 1 }
+        at += 1
+    }
+    std.tasks.par_map_dynamic(pairs, 32) { pair => shared(of[pair.0.to_u64()], of[pair.1.to_u64()]) }
+}
+
+/// The most tokens an alignment of two sequences matches, less what its stretches cost beyond the first.
+fn shared(a: [u32], b: [u32]) -> u32 {
+    let n = std.num.min(a.len(), b.len())
+    let head: u64 = 0
+    while head < n && a[head] == b[head] { head += 1 }
+    if head == a.len() && head == b.len() { return head.to_u32() }
+    let tail: u64 = 0
+    while tail < n - head && a[a.len() - 1 - tail] == b[b.len() - 1 - tail] { tail += 1 }
+    let x = a[head..a.len() - tail]
+    let y = b[head..b.len() - tail]
+    let none: i32 = -1000000
+    // The best for the first `i` of `x` and `j` of `y`: over all, and when the last two match each other.
+    let best: Vec<i32> = Vec.filled(y.len() + 1, if head != 0 { head.to_i32() } else { STRETCH })
+    let ending: Vec<i32> = Vec.filled(y.len() + 1, none)
+    if head != 0 { ending[0] = head.to_i32() }
+    for i in 0..x.len() {
+        let best_before = best[0]
+        let ending_before = ending[0]
+        ending[0] = none
+        for j in 0..y.len() {
+            let here = if x[i] == y[j] { std.num.max(ending_before, best_before - STRETCH) + 1 } else { none }
+            best_before = best[j + 1]
+            ending_before = ending[j + 1]
+            ending[j + 1] = here
+            best[j + 1] = std.num.max(std.num.max(best_before, best[j]), here)
+        }
+    }
+    let end = best[y.len()]
+    if tail != 0 { end = std.num.max(end - STRETCH, ending[y.len()]) + tail.to_i32() }
+    if end <= STRETCH { 0 } else { end.to_u32() }
+}

@@ -1,0 +1,128 @@
+namespace emit
+
+/// One place where a file names another, or a package.
+pub struct Import {
+    /// Where the path is written, without its quotes.
+    lo: u32
+    hi: u32
+    how: u32
+    /// It brings in types only and leaves nothing to run.
+    types: bool
+    leads: u32
+    /// The file it leads to, when that is one of the project's.
+    target: u32
+}
+
+const STATIC_IMPORT: u32 = 0
+const REEXPORT: u32 = 1
+const REQUIRE: u32 = 2
+const DYNAMIC_IMPORT: u32 = 3
+const TYPE_IMPORT: u32 = 4
+/// Not an import: a string that holds the path of the file.
+const NAMES_FILE: u32 = 5
+/// `export * from` and `export * as name from`.
+const REEXPORT_ALL: u32 = 6
+
+/// Where an import leads.
+const TO_FILE: u32 = 0
+const TO_PACKAGE: u32 = 1
+/// Something that exists but holds no code, such as an image or a style sheet.
+const TO_ASSET: u32 = 2
+const NOWHERE: u32 = 3
+
+const NO_UNIT: u32 = 0xFFFFFFFF
+
+pub fn imports(p: project.Program, id: u32) -> Vec<Import> needs { std.sys.Fs } {
+    let u = p.unit(id)
+    let b = u.bound
+    let nodes = u.tree.nodes
+    let out: Vec<Import> = []
+    if b.specifiers.len() == 0 { return out }
+    for i in 1..nodes.len() {
+        if !(nodes[i].kind is .Str | .TemplateFull) || !ts.is_module_path(u.source(), b, i.to_u32()) { continue }
+        let up = b.parent[i]
+        let how: u32 = match nodes[up.to_u64()].kind {
+            .Import => STATIC_IMPORT,
+            .Export => if nodes[ts.child(nodes, up, .Clause).to_u64()].kind is .NamedExports { REEXPORT } else { REEXPORT_ALL },
+            .LiteralType => TYPE_IMPORT,
+            .Call => if nodes[ts.child(nodes, up, .Expr).to_u64()].kind is .ImportKeyword { DYNAMIC_IMPORT } else { REQUIRE },
+            _ => REQUIRE,
+        }
+        let types = how == TYPE_IMPORT || only_types(u, up)
+        let slot = b.of[i].to_u64()
+        let m = if slot < u.links.len() { u.links[slot] } else { project.MISSING }
+        let raw = ts.text(u.src, nodes[i])
+        let text = std.text.from_utf8_lossy(raw[1..raw.len() - 1])
+        let leads = NOWHERE
+        let target = NO_UNIT
+        if m.found() {
+            if p.about(m.unit).library { leads = TO_PACKAGE }
+            else if m.table != 0 { leads = if p.is_own(u, text) { TO_ASSET } else { TO_PACKAGE } }
+            else { leads = TO_FILE; target = m.unit }
+        } else { leads = if !p.is_own(u, text) { TO_PACKAGE } else if p.exists(u, text) { TO_ASSET } else { NOWHERE } }
+        out.push(Import { lo: nodes[i].lo + 1, hi: nodes[i].hi - 1, how, types, leads, target })
+    }
+    out
+}
+
+/// `import type`, `export type`, or a list where every name is marked so.
+fn only_types(u: project.Unit, id: u32) -> bool {
+    let nodes = u.tree.nodes
+    let n = nodes[id.to_u64()]
+    if n.has(ts.TYPE_ONLY) { return true }
+    let list = ts.child(nodes, id, .Clause)
+    if list == 0 { return false }
+    if nodes[list.to_u64()].kind is .ImportClause {
+        if nodes[list.to_u64()].has(ts.TYPE_ONLY) { return true }
+        if ts.child(nodes, list, .Name) != 0 { return false }
+        list = ts.child(nodes, list, .Clause)
+        if list == 0 { return false }
+    }
+    let at = nodes[list.to_u64()].first
+    if at == 0 || !(nodes[list.to_u64()].kind is .NamedImports | .NamedExports) { return false }
+    while at != 0 {
+        if !nodes[at.to_u64()].has(ts.TYPE_ONLY) { return false }
+        at = nodes[at.to_u64()].next
+    }
+    true
+}
+
+/// How a name is used, as the reader numbers it. 0 is for declarations.
+pub const DECLARES: u32 = 0
+const MENTIONS_IT: u32 = 1
+const CALLS: u32 = 2
+const CONSTRUCTS: u32 = 3
+const RENDERS: u32 = 4
+const IMPORTS: u32 = 5
+const EXPORTS: u32 = 6
+/// `ns` in `ns.member`, which is about the member.
+const QUALIFIES: u32 = 7
+
+/// How the name or path of a module is used. As a plain mention its whole content goes somewhere.
+fn module_use(u: project.Unit, node: u32, use_: u32) -> u32 {
+    if use_ != MENTIONS_IT { return use_ }
+    let nodes = u.tree.nodes
+    let up = nodes[u.bound.parent[node.to_u64()].to_u64()]
+    if nodes[node.to_u64()].kind is .Str | .TemplateFull { return if up.kind is .Module { use_ } else { IMPORTS } }
+    if up.kind is .Access | .QualifiedName && nodes[node.to_u64()].role is .Expr | .Left { QUALIFIES } else { use_ }
+}
+
+fn use_of(u: project.Unit, node: u32) -> u32 {
+    let nodes = u.tree.nodes
+    let at = node
+    let up = u.bound.parent[at.to_u64()]
+    match nodes[up.to_u64()].kind {
+        .ImportSpecifier | .ImportClause | .NamespaceImport | .Import | .ImportEquals => return IMPORTS,
+        .ExportSpecifier | .NamespaceExport | .Export => return EXPORTS,
+        _ => {}
+    }
+    while nodes[up.to_u64()].kind is .Paren | .NonNull || (nodes[up.to_u64()].kind is .Access && nodes[at.to_u64()].role is .Name) { at = up; up = u.bound.parent[at.to_u64()] }
+    if !(nodes[at.to_u64()].role is .Expr | .Name) { return MENTIONS_IT }
+    let called = nodes[at.to_u64()].role is .Expr
+    match nodes[up.to_u64()].kind {
+        .Call | .TaggedTemplate | .Decorator => if called { CALLS } else { MENTIONS_IT },
+        .New => if called { CONSTRUCTS } else { MENTIONS_IT },
+        .JsxOpening | .JsxSelfClosing => RENDERS,
+        _ => MENTIONS_IT,
+    }
+}

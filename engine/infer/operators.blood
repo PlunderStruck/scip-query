@@ -1,0 +1,422 @@
+namespace infer
+
+/// `t` with the type parameters of `m` filled in.
+pub fn Checker.swap(mut c: Checker, p: project.Program, t: u32, m: u32) -> u32 {
+    let n = c.at(t)
+    if !n.open || m == 0 { return t }
+    match n.is_ {
+        .Param | .Self_ => { let known = c.mapped(m, n.a, n.b); return if known != MISSING { known } else { t } }
+        _ => {}
+    }
+    let key = mix(mix(t.to_u64() + 1, m.to_u64()), 5)
+    let known = c.symbol_types.get(key)
+    if known != MISSING { return known }
+    if !c.enter() { return UNSURE }
+    let before = c.cut
+    let out = c.swap_now(p, n, t, m)
+    c.leave()
+    if c.cut == before { c.symbol_types.put(key, out) }
+    out
+}
+
+fn Checker.swap_list(mut c: Checker, p: project.Program, list: u32, m: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..c.size(list) { let t = c.item(list, i); out.push(c.swap(p, t, m)) }
+    out
+}
+
+/// A node's mapper after filling in `m`, with what `m` adds for the node itself.
+fn Checker.remapped(mut c: Checker, p: project.Program, unit: u32, id: u32, old: u32, m: u32) -> u32 {
+    let out: Vec<u32> = []
+    let i: u64 = 0
+    while i < c.size(old) {
+        out.push(c.item(old, i))
+        out.push(c.item(old, i + 1))
+        let t = c.item(old, i + 2)
+        out.push(c.swap(p, t, m))
+        i += 3
+    }
+    let mine = c.list(out)
+    let more = c.relevant(p, unit, id, m)
+    c.joined(mine, more)
+}
+
+fn Checker.swap_now(mut c: Checker, p: project.Program, n: Type, t: u32, m: u32) -> u32 {
+    match n.is_ {
+        .Named => { let args = c.swap_list(p, n.c, m); let list = c.list(args); c.named(project.Ref { unit: n.a, symbol: n.b }, list) }
+        .Shape => {
+            let next = c.remapped(p, n.a, n.b, n.c, m)
+            if node_of(p, n.a, n.b).kind is .MappedType { c.mapped_type(p, n.a, n.b, next) } else { c.shape(p, n.a, n.b, next) }
+        }
+        .Value => {
+            let next = c.remapped(p, n.a, decl_of(p, n.a, symbol_of(p, project.Ref { unit: n.a, symbol: n.b }).first).node, n.c, m)
+            c.value(project.Ref { unit: n.a, symbol: n.b }, next)
+        }
+        .Union => { let parts = c.swap_list(p, n.a, m); c.union(parts) }
+        .Both => { let parts = c.swap_list(p, n.a, m); c.both(parts) }
+        .Tuple => {
+            let elements: Vec<u32> = []
+            let holds: Vec<u32> = []
+            for i in 0..c.size(n.a) {
+                let e = c.item(n.a, i)
+                let how = c.item(n.b, i)
+                let s = c.swap(p, e, m)
+                if how > SPREAD { c.push_element(p, s, SPREAD, mut elements, mut holds) } else { elements.push(s); holds.push(how) }
+            }
+            c.tuple(elements, holds, n.c != 0)
+        }
+        .KeyOf => { let a = c.swap(p, n.a, m); c.keys(p, a) }
+        .At => { let a = c.swap(p, n.a, m); let b = c.swap(p, n.b, m); c.indexed(p, a, b) }
+        .Cond => { let next = c.remapped(p, n.a, n.b, n.c, m); c.conditional(p, n.a, n.b, next) }
+        .Pattern => { let next = c.remapped(p, n.a, n.b, n.c, m); c.template_type(p, n.a, n.b, next) }
+        .Later => { let args = c.swap_list(p, n.c, m); let list = c.list(args); c.alias(p, project.Ref { unit: n.a, symbol: n.b }, list, 0) }
+        .Reversed => { let a = c.swap(p, n.a, m); c.make(.Reversed, c.at(a).open, a, n.b, 0) }
+        _ => t,
+    }
+}
+
+// Mapped types
+
+/// `X` in `{ [K in keyof X]: … }`, or MISSING when the keys come from elsewhere.
+fn Checker.mapped_source(mut c: Checker, p: project.Program, unit: u32, id: u32, m: u32) -> u32 {
+    let over = kid(p, unit, kid(p, unit, id, .TypeParam), .Constraint)
+    let n = node_of(p, unit, over)
+    if n.kind is .TypeOperator && n.flags == ts.OP_KEYOF { return c.written(p, unit, n.first, m) }
+    if n.kind is .TypeReference && node_of(p, unit, n.first).kind is .Ident {
+        let s = p.unit(unit).bound.of[n.first.to_u64()]
+        if s == 0 { return MISSING }
+        let d = decl_of(p, unit, symbol_of(p, project.Ref { unit, symbol: s }).first)
+        if !(node_of(p, unit, d.node).kind is .TypeParameter) { return MISSING }
+        let bound = kid(p, unit, d.node, .Constraint)
+        let b = node_of(p, unit, bound)
+        if bound != 0 && b.kind is .TypeOperator && b.flags == ts.OP_KEYOF {
+            // `Pick<T, K extends keyof T>`: the mapper of this node may not mention T, so find it through the type itself.
+            return c.written(p, unit, b.first, m)
+        }
+    }
+    MISSING
+}
+
+fn Checker.mapped_type(mut c: Checker, p: project.Program, unit: u32, id: u32, m: u32) -> u32 {
+    let over = kid(p, unit, kid(p, unit, id, .TypeParam), .Constraint)
+    let n = node_of(p, unit, over)
+    if n.kind is .TypeOperator && n.flags == ts.OP_KEYOF && kid(p, unit, id, .Name) == 0 {
+        let raw = c.written(p, unit, n.first, m)
+        let source = c.force(p, raw)
+        let s = c.at(source)
+        let by_name = node_of(p, unit, n.first).kind is .TypeReference
+        if by_name {
+            match s.is_ {
+                .Union => {
+                    let options = c.taken(s.a)
+                    let r = p.path(unit, kid(p, unit, n.first, .Name), 0)
+                    if r is .Some(ref_) {
+                        if ref_.unit == unit && c.mapped(m, unit, ref_.symbol) != MISSING {
+                            let out: Vec<u32> = []
+                            for i in 0..options.len() { let next = c.with(m, unit, ref_.symbol, options[i]); out.push(c.mapped_type(p, unit, id, next)) }
+                            return c.union(out)
+                        }
+                    }
+                }
+                .Any => {}
+                .Unknown => {}
+                .Never | .Undefined | .Null | .Void | .String | .Number | .Boolean | .BigInt | .EsSymbol | .Text | .Digits | .True | .False => return source,
+                .Named => {
+                    if c.is_array(s) {
+                        let e = c.item(s.c, 0)
+                        let value = c.mapped_value(p, unit, id, m, NUMBER)
+                        let _ = e
+                        return c.named_with(project.Ref { unit: s.a, symbol: s.b }, value)
+                    }
+                }
+                .Tuple => {
+                    let elements: Vec<u32> = []
+                    for i in 0..c.size(s.a) {
+                        let digits: Vec<u8> = []
+                        digits.push_u64(i)
+                        let key = if c.item(s.b, i) == SPREAD { NUMBER } else { c.literal(digits) }
+                        elements.push(c.mapped_value(p, unit, id, m, key))
+                    }
+                    let holds = c.taken(s.b)
+                    return c.tuple(elements, holds, s.c != 0)
+                }
+                _ => {}
+            }
+        }
+    }
+    c.shape(p, unit, id, m)
+}
+
+/// The value a mapped type gives key `k`.
+fn Checker.mapped_value(mut c: Checker, p: project.Program, unit: u32, id: u32, m: u32, k: u32) -> u32 {
+    let s = param_symbol(p, unit, kid(p, unit, id, .TypeParam))
+    let inner = c.with(m, unit, s, k)
+    c.written(p, unit, kid(p, unit, id, .Type), inner)
+}
+
+pub fn Checker.is_array(c: Checker, n: Type) -> bool {
+    n.is_ is .Named && ((n.a == c.known.array.unit && n.b == c.known.array.symbol) || (n.a == c.known.readonly_array.unit && n.b == c.known.readonly_array.symbol))
+}
+
+/// Property a mapped type has under `name`.
+fn Checker.mapped_property(mut c: Checker, p: project.Program, t: u32, n: Type, name: u64) -> u32 {
+    let source = c.mapped_source(p, n.a, n.b, n.c)
+    let flags = node_of(p, n.a, n.b).flags
+    let renamed = kid(p, n.a, n.b, .Name)
+    let over = kid(p, n.a, kid(p, n.a, n.b, .TypeParam), .Constraint)
+    if renamed != 0 {
+        let list = c.mapped_keys(p, n)
+        if list == MISSING { return UNSURE_PROP }
+        let param = param_symbol(p, n.a, kid(p, n.a, n.b, .TypeParam))
+        // Most renames keep a key or drop it, so the key of that very name is tried first.
+        let same = c.key_type(ABSENT, name)
+        let order: Vec<u32> = []
+        for i in 0..c.size(list) { if c.item(list, i) == same { order.push(same) } }
+        for i in 0..c.size(list) { if c.item(list, i) != same { order.push(c.item(list, i)) } }
+        for k in order {
+            let inner = c.with(n.c, n.a, param, k)
+            let shown = c.written(p, n.a, renamed, inner)
+            let options = c.options(shown)
+            for j in 0..options.len() {
+                let o = c.at(options[j])
+                if o.is_ is .Text && c.hash(o.a) == name { return c.mapped_prop(p, t, n, source, k, flags) }
+            }
+        }
+        return ABSENT
+    }
+    let whole = node_of(p, n.a, over).kind is .TypeOperator
+    if source != MISSING && whole {
+        let from = c.property(p, source, name)
+        if from == ABSENT || from == UNSURE_PROP { return from }
+        let k = c.key_type(from, name)
+        return c.mapped_prop_from(t, from, k, flags)
+    }
+    let raw = c.written(p, n.a, over, n.c)
+    let k0 = c.force(p, raw)
+    let options = c.options(k0)
+    let wide = false
+    for i in 0..options.len() {
+        let o = c.at(options[i])
+        match o.is_ {
+            .Text | .Digits => { if c.hash(o.a) == name { return c.mapped_prop(p, t, n, source, options[i], flags) } }
+            .String | .Any => { wide = true }
+            .EnumMember => { let v = c.enum_text(p, o.a, o.b); if v != MISSING && c.hash(v) == name { return c.mapped_prop(p, t, n, source, options[i], flags) } }
+            .Named => {
+                let members = c.enum_members(p, project.Ref { unit: o.a, symbol: o.b })
+                for j in 0..members.len() { let e = c.at(members[j]); let v = c.enum_text(p, e.a, e.b); if v != MISSING && c.hash(v) == name { return c.mapped_prop(p, t, n, source, members[j], flags) } }
+            }
+            .Unsure | .KeyOf | .Param | .Cond | .At => return UNSURE_PROP,
+            _ => {}
+        }
+    }
+    if wide { let v = c.mapped_value(p, n.a, n.b, n.c, STRING); return c.known_prop(v) }
+    ABSENT
+}
+
+fn Checker.mapped_prop(mut c: Checker, p: project.Program, t: u32, n: Type, source: u32, k: u32, flags: u16) -> u32 {
+    let from = ABSENT
+    if source != MISSING {
+        let o = c.at(k)
+        if o.is_ is .Text | .Digits { from = c.property(p, source, c.hash(o.a)) }
+        if from == UNSURE_PROP { return UNSURE_PROP }
+    }
+    c.mapped_prop_from(t, from, k, flags)
+}
+
+fn Checker.mapped_prop_from(mut c: Checker, t: u32, from: u32, k: u32, flags: u16) -> u32 {
+    let old = c.props[from.to_u64()]
+    let optional = (flags & ts.OPTIONAL) != 0 || (old.optional && (flags & ts.STAR) == 0)
+    c.props.push(Prop { how: .Mapped, optional, refs: old.refs, a: t, b: k, c: if (flags & ts.STAR) != 0 { 1 } else { 0 }, d: 0, value: MISSING })
+    c.props.len().to_u32() - 1
+}
+
+/// Literal type for the key a property was found under.
+fn Checker.key_type(mut c: Checker, from: u32, name: u64) -> u32 {
+    let known = c.text_ids.get(name)
+    if known != MISSING { return c.make(.Text, false, known, 0, 0) }
+    let _ = from
+    // The text itself is unknown; any later look at it goes by the hash.
+    let id = c.texts.len().to_u32()
+    c.texts.push(Run { at: 0, len: 0 })
+    c.hashes.push(name)
+    c.text_ids.put(name, id)
+    c.make(.Text, false, id, 0, 0)
+}
+
+/// Keys a mapped type runs over, as literal types.
+fn Checker.mapped_keys(mut c: Checker, p: project.Program, n: Type) -> u32 {
+    let raw = c.written(p, n.a, kid(p, n.a, kid(p, n.a, n.b, .TypeParam), .Constraint), n.c)
+    let k = c.force(p, raw)
+    if k == UNSURE || c.at(k).open { return MISSING }
+    let options = c.options(k)
+    c.list(options)
+}
+
+// Keys
+
+/// `keyof t`
+pub fn Checker.keys(mut c: Checker, p: project.Program, given: u32) -> u32 {
+    let t = c.force(p, given)
+    let n = c.at(t)
+    match n.is_ {
+        .Unsure => return UNSURE,
+        .Any | .Never => return c.union([STRING, NUMBER, ES_SYMBOL]),
+        .Unknown | .Undefined | .Null | .Void | .NonPrimitive => return NEVER,
+        .Param | .Self_ | .At | .Cond | .KeyOf => return c.make(.KeyOf, n.open, t, 0, 0),
+        _ => {}
+    }
+    if n.is_ is .Shape && node_of(p, n.a, n.b).kind is .MappedType && kid(p, n.a, n.b, .Name) == 0 {
+        let k = c.written(p, n.a, kid(p, n.a, kid(p, n.a, n.b, .TypeParam), .Constraint), n.c)
+        return k
+    }
+    let list = c.names_of(p, t)
+    if list == MISSING { return if n.open { c.make(.KeyOf, true, t, 0, 0) } else { UNSURE } }
+    let out: Vec<u32> = []
+    for i in 0..c.size(list) { let id = c.item(list, i); out.push(c.make(.Text, false, id, 0, 0)) }
+    if n.is_ is .Tuple || c.is_array(n) { out.push(NUMBER) }
+    let by_text = c.index_type(p, t, STRING)
+    if by_text != MISSING { out.push(STRING); out.push(NUMBER) }
+    else if c.index_type(p, t, NUMBER) != MISSING { out.push(NUMBER) }
+    c.union(out)
+}
+
+/// `t[k]`
+pub fn Checker.indexed(mut c: Checker, p: project.Program, t0: u32, k0: u32) -> u32 {
+    let t = c.force(p, t0)
+    let k = c.force(p, k0)
+    if t == ANY { return ANY }
+    if t == UNSURE || k == UNSURE { return UNSURE }
+    if t == NEVER || k == NEVER { return NEVER }
+    let n = c.at(t)
+    let q = c.at(k)
+    if q.is_ is .Union {
+        let options = c.taken(q.a)
+        let out: Vec<u32> = []
+        for i in 0..options.len() { out.push(c.indexed(p, t, options[i])) }
+        return c.union(out)
+    }
+    if n.is_ is .Param | .Self_ | .At | .Cond | .KeyOf || q.is_ is .Param | .At | .Cond | .KeyOf | .Pattern && q.open {
+        return c.make(.At, true, t, k, 0)
+    }
+    if n.is_ is .Union {
+        let options = c.taken(n.a)
+        let out: Vec<u32> = []
+        for i in 0..options.len() { if !(options[i] is UNDEFINED | NULL) { out.push(c.indexed(p, options[i], k)) } }
+        return c.union(out)
+    }
+    match q.is_ {
+        .Text | .Digits => {
+            let prop = c.property(p, t, c.hash(q.a))
+            if prop == ABSENT { return UNSURE }
+            c.type_of_prop(p, prop)
+        }
+        .EnumMember => {
+            let v = c.enum_text(p, q.a, q.b)
+            if v == MISSING { return UNSURE }
+            let prop = c.property(p, t, c.hash(v))
+            if prop == ABSENT { UNSURE } else { c.type_of_prop(p, prop) }
+        }
+        .Named => {
+            let members = c.enum_members(p, project.Ref { unit: q.a, symbol: q.b })
+            if members.len() == 0 { return UNSURE }
+            let all = c.union(members)
+            c.indexed(p, t, all)
+        }
+        .String | .Number | .Pattern => {
+            let v = c.index_type(p, t, if k == NUMBER { NUMBER } else { STRING })
+            if v == MISSING { UNSURE } else { v }
+        }
+        _ => UNSURE,
+    }
+}
+
+/// What a promise, or anything with `then`, resolves to.
+pub fn Checker.awaited(mut c: Checker, p: project.Program, given: u32) -> u32 {
+    let t = c.force(p, given)
+    let n = c.at(t)
+    match n.is_ {
+        .Union => {
+            let options = c.taken(n.a)
+            let out: Vec<u32> = []
+            for i in 0..options.len() { out.push(c.awaited(p, options[i])) }
+            return c.union(out)
+        }
+        .Named | .Shape | .Both => {}
+        _ => return t,
+    }
+    if n.is_ is .Named && ((n.a == c.known.promise.unit && n.b == c.known.promise.symbol) || (n.a == c.known.promise_like.unit && n.b == c.known.promise_like.symbol)) {
+        if c.size(n.c) == 0 { return UNSURE }
+        let inner = c.item(n.c, 0)
+        return c.awaited(p, inner)
+    }
+    if n.is_ is .Shape && !(node_of(p, n.a, n.b).kind is .TypeLiteral | .MappedType) { return t }
+    let then = c.property(p, t, THEN)
+    if then == ABSENT { return t }
+    if then == UNSURE_PROP { return UNSURE }
+    let f = c.type_of_prop(p, then)
+    let sigs = c.signatures(p, f, false)
+    if sigs.len() == 0 { return t }
+    let handler0 = c.param_at(p, sigs[0], 0)
+    let handler1 = c.force(p, handler0)
+    let handler = c.present(handler1)
+    let inner = c.signatures(p, handler, false)
+    if inner.len() == 0 { return UNSURE }
+    let value = c.param_at(p, inner[0], 0)
+    if c.at(value).is_ is .Param { return UNSURE }
+    c.awaited(p, value)
+}
+pub const THEN: u64 = ts.hash_name(b"then")
+pub const NEXT: u64 = ts.hash_name(b"next")
+pub const VALUE: u64 = ts.hash_name(b"value")
+pub const ITERATOR: u64 = ts.hash_name(b"@Symbol.iterator")
+pub const ASYNC_ITERATOR: u64 = ts.hash_name(b"@Symbol.asyncIterator")
+
+/// What `for … of` or `...` takes out of `given`.
+pub fn Checker.element_of(mut c: Checker, p: project.Program, given: u32) -> u32 { c.element_by(p, given, ITERATOR) }
+
+fn Checker.element_by(mut c: Checker, p: project.Program, given: u32, how: u64) -> u32 {
+    let t0 = c.force(p, given)
+    let t = c.present(t0)
+    let n = c.at(t)
+    match n.is_ {
+        .Any => return ANY,
+        .Unsure => return UNSURE,
+        .Never => return NEVER,
+        .String | .Text | .Pattern => return STRING,
+        .Tuple => { let all = c.taken(n.a); return c.union(all) }
+        .Union => {
+            let options = c.taken(n.a)
+            let out: Vec<u32> = []
+            for i in 0..options.len() { out.push(c.element_by(p, options[i], how)) }
+            return c.union(out)
+        }
+        .Named => { if c.is_array(n) && how == ITERATOR { return c.item(n.c, 0) } }
+        .Param => { let bound = c.bound(p, t); return if bound == UNKNOWN { UNSURE } else { c.element_by(p, bound, how) } }
+        _ => {}
+    }
+    let method = c.property(p, t, how)
+    if method == ABSENT || method == UNSURE_PROP { return if how == ASYNC_ITERATOR { c.element_by(p, t, ITERATOR) } else { UNSURE } }
+    let f = c.type_of_prop(p, method)
+    let sigs = c.signatures(p, f, false)
+    if sigs.len() == 0 { return UNSURE }
+    let iterator = c.returned(p, sigs[0])
+    let next = c.property(p, iterator, NEXT)
+    if next == ABSENT || next == UNSURE_PROP { return UNSURE }
+    let g = c.type_of_prop(p, next)
+    let nexts = c.signatures(p, g, false)
+    if nexts.len() == 0 { return UNSURE }
+    let step0 = c.returned(p, nexts[0])
+    let step = c.awaited(p, step0)
+    // `IteratorResult<T, R>` is a union; the first part is the one that yields.
+    let options = c.options(step)
+    let out: Vec<u32> = []
+    let done = ts.hash_name(b"done")
+    for i in 0..options.len() {
+        let d = c.property(p, options[i], done)
+        if d != ABSENT && d != UNSURE_PROP { if c.type_of_prop(p, d) == TRUE { continue } }
+        let v = c.property(p, options[i], VALUE)
+        if v == ABSENT || v == UNSURE_PROP { return UNSURE }
+        out.push(c.type_of_prop(p, v))
+    }
+    c.union(out)
+}

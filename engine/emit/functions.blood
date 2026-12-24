@@ -1,0 +1,444 @@
+namespace emit
+
+/// A function with a body, and what can be measured without knowing any types.
+pub struct Function {
+    lo: u32
+    hi: u32
+    /// Its own declaration, or 0.
+    decl: u32
+    /// Where it is, such as `Store.load.map()`.
+    name: Vec<u8>
+    traits: u32
+    cyclomatic: u32
+    cognitive: u32
+    /// What adds to the two, encoded; only for functions worth explaining.
+    points: Vec<u8>
+    tokens: u32
+    /// Hash of all its tokens, of those of its body, and of its body's with its own names numbered.
+    whole: u64
+    body: u64
+    shape: u64
+    sketch: Vec<u8>
+}
+
+const JSX: u32 = 1
+/// It has no name of its own and none given by what it is assigned to.
+const UNNAMED: u32 = 2
+/// Its body is `{}`.
+const HOLLOW: u32 = 4
+/// All it does is throw.
+const THROWS: u32 = 8
+/// All it does is return a constant that says nothing: null, undefined, false, 0, '', [] or {}.
+const BLANK: u32 = 16
+/// It does nothing yet, and says so: it throws that it is not implemented, or a comment has a TODO.
+const UNFINISHED: u32 = 32
+
+/// Functions without a name are only worth a row from this size or this many paths on.
+const NAMELESS_TOKENS: u32 = 30
+const NAMELESS_PATHS: u32 = 3
+/// From here on a function's points are kept.
+const MANY_PATHS: u32 = 10
+const HARD_TO_READ: u32 = 15
+/// Bodies shorter than this look alike by chance.
+const SKETCHED: u64 = 20
+const BINS: u64 = 32
+
+/// One token: a hash of its text, and the symbol it names when the file declares it.
+@derive(Copy)
+struct Token { lo: u32, hash: u32, symbol: u32 }
+
+struct Reader { all: Vec<Token>, out: Vec<Function> }
+
+/// Every function of a file, outer ones first.
+pub fn functions(u: project.Unit, lines: project.Lines) -> Vec<Function> {
+    let r = Reader { all: Vec.with_capacity(u.src.len() / 5), out: [] }
+    r.read(u, u.tree.root)
+    r.visit(u, lines, u.tree.root, [])
+    r.out
+}
+
+/// The renamed tokens of the functions that start at some places in a file, in the order asked for. A place without a function has none.
+pub fn bodies(u: project.Unit, starts: [u32]) -> Vec<Vec<u32>> {
+    let r = Reader { all: Vec.with_capacity(u.src.len() / 5), out: [] }
+    r.read(u, u.tree.root)
+    let out: Vec<Vec<u32>> = []
+    for _ in starts { out.push([]) }
+    for id in 1..u.tree.nodes.len() {
+        let n = u.tree.nodes[id]
+        if !is_function(u, id.to_u32()) { continue }
+        let b = u.tree.nodes[ts.child(u.tree.nodes, id.to_u32(), .Body).to_u64()]
+        for i in 0..starts.len() { if starts[i] == n.lo { out[i] = renamed(u, r.all, from_offset(r.all, b.lo), from_offset(r.all, b.hi), n) } }
+    }
+    out
+}
+
+fn is_function(u: project.Unit, id: u32) -> bool {
+    u.tree.nodes[id.to_u64()].kind is .Function | .Method | .Getter | .Setter | .Constructor | .Arrow | .FunctionExpression && ts.child(u.tree.nodes, id, .Body) != 0
+}
+
+// Tokens
+
+fn Reader.read(mut r: Reader, u: project.Unit, id: u32) {
+    let n = u.tree.nodes[id.to_u64()]
+    if n.kind is .Ident | .PrivateIdent | .Str | .TemplateFull | .Num | .BigInt | .Regex | .JsxText | .JsxNamespacedName {
+        let text = std.bytes.trim_ascii(ts.text(u.src, n))
+        if text.len() != 0 { r.all.push(Token { lo: n.lo, hash: short(text), symbol: if n.kind is .Ident { own_name(u, id) } else { 0 } }) }
+        return
+    }
+    let raw = n.kind is .Template | .TemplateType
+    let at = n.lo
+    let kid = n.first
+    while kid != 0 {
+        let k = u.tree.nodes[kid.to_u64()]
+        r.between(u.src, at, k.lo, raw)
+        r.read(u, kid)
+        at = std.num.max(at, k.hi)
+        kid = k.next
+    }
+    r.between(u.src, at, n.hi, raw)
+}
+
+/// Words and punctuation that belong to no node. Commas and semicolons say nothing.
+fn Reader.between(mut r: Reader, src: [u8], lo: u32, hi: u32, raw: bool) {
+    if lo >= hi { return }
+    if raw { r.all.push(Token { lo, hash: short(src[lo.to_u64()..hi.to_u64()]), symbol: 0 }); return }
+    let at = lo.to_u64()
+    let end = hi.to_u64()
+    while at < end {
+        let c = src[at]
+        if c == '/' && at + 1 < end && src[at + 1] == '/' { while at < end && src[at] != '\n' { at += 1 }; continue }
+        if c == '/' && at + 1 < end && src[at + 1] == '*' {
+            at += 2
+            while at + 1 < end && !(src[at] == '*' && src[at + 1] == '/') { at += 1 }
+            at += 2
+            continue
+        }
+        if c <= ' ' || c == ',' || c == ';' { at += 1; continue }
+        let from = at
+        at += 1
+        if ts.is_word_byte(c) { while at < end && ts.is_word_byte(src[at]) { at += 1 } }
+        else if is_operator(c) { while at < end && is_operator(src[at]) && !(src[at] == '/' && at + 1 < end && src[at + 1] is '/' | '*') { at += 1 } }
+        r.all.push(Token { lo: from.to_u32(), hash: short(src[from..at]), symbol: 0 })
+    }
+}
+
+fn is_operator(c: u8) -> bool { c is '=' | '!' | '<' | '>' | '&' | '|' | '?' | '+' | '-' | '*' | '/' | '%' | '^' | '~' | '.' | ':' }
+fn short(text: [u8]) -> u32 { (hash_bytes(0, text) >> 32).to_u32() }
+
+/// The symbol a name stands for when renaming it changes nothing anyone else can see.
+fn own_name(u: project.Unit, id: u32) -> u32 {
+    let b = u.bound
+    let up = b.parent[id.to_u64()]
+    let above = u.tree.nodes[up.to_u64()]
+    if above.kind is .Shorthand { return 0 }
+    if b.of[id.to_u64()] != 0 { return b.of[id.to_u64()] }
+    if !(u.tree.nodes[id.to_u64()].role is .Name) { return 0 }
+    let declares = above.kind is .VarDecl | .Parameter | .Function | .Class | .TypeParameter | .TypeAlias | .Interface | .Enum | .FunctionExpression | .ClassExpression
+        || (above.kind is .BindingElement && (ts.child(u.tree.nodes, up, .PropertyName) != 0 || u.tree.nodes[b.parent[up.to_u64()].to_u64()].kind is .ArrayPattern))
+    if !declares || b.of[up.to_u64()] == 0 { return 0 }
+    b.decls[b.of[up.to_u64()].to_u64()].symbol
+}
+
+// Functions
+
+fn Reader.visit(mut r: Reader, u: project.Unit, lines: project.Lines, id: u32, path: [u8]) {
+    let nodes = u.tree.nodes
+    let n = nodes[id.to_u64()]
+    let inner: Vec<u8> = []
+    if is_function(u, id) {
+        let named = name_of(u, id)
+        inner = below(path, named.0)
+        r.measure(u, lines, id, move inner.clone(), named.1)
+    } else if n.kind is .Class | .ClassExpression | .Module {
+        inner = below(path, spelled(u, ts.child(nodes, id, .Name)))
+    } else if n.kind is .VarDecl {
+        let init = ts.child(nodes, id, .Init)
+        inner = if init != 0 && !is_function(u, init) { below(path, spelled(u, ts.child(nodes, id, .Name))) } else { path.to_vec() }
+    } else { inner = path.to_vec() }
+    let kid = n.first
+    while kid != 0 { r.visit(u, lines, kid, inner); kid = nodes[kid.to_u64()].next }
+}
+
+/// `path.name`, unless the path already ends in the name, as in `const A = memo(function A() {…})`.
+fn below(path: [u8], name: [u8]) -> Vec<u8> {
+    let out = path.to_vec()
+    if name.len() == 0 { return out }
+    if path.len() >= name.len() && std.slice.eq(path[path.len() - name.len()..], name) && (path.len() == name.len() || path[path.len() - name.len() - 1] == '.') { return out }
+    if out.len() != 0 { out.push('.') }
+    out.push_bytes(name)
+    out
+}
+
+/// A name as written, if it is one.
+fn spelled(u: project.Unit, id: u32) -> [u8] {
+    if id == 0 { return [] }
+    let n = u.tree.nodes[id.to_u64()]
+    if n.kind is .Ident | .PrivateIdent | .Str | .Num | .ComputedName { ts.text(u.src, n) } else { [] }
+}
+
+/// What to call a function, and whether that is a name someone gave it.
+fn name_of(u: project.Unit, id: u32) -> (Vec<u8>, bool) {
+    let nodes = u.tree.nodes
+    let n = nodes[id.to_u64()]
+    if n.kind is .Constructor { return (b"constructor".to_vec(), true) }
+    let own = spelled(u, ts.child(nodes, id, .Name))
+    if own.len() != 0 {
+        let out: Vec<u8> = if n.kind is .Getter { b"get ".to_vec() } else if n.kind is .Setter { b"set ".to_vec() } else { [] }
+        out.push_bytes(own)
+        return (out, true)
+    }
+    let at = id
+    let up = u.bound.parent[at.to_u64()]
+    while nodes[up.to_u64()].kind is .Paren | .As | .Satisfies | .NonNull | .JsxExpression { at = up; up = u.bound.parent[at.to_u64()] }
+    let above = nodes[up.to_u64()]
+    match above.kind {
+        .VarDecl | .PropertyAssignment | .Property | .JsxAttribute | .BindingElement | .Parameter => {
+            let given = spelled(u, ts.child(nodes, up, .Name))
+            if given.len() != 0 { return (given.to_vec(), true) }
+        }
+        .Assignment => {
+            let given = chain(u, ts.child(nodes, up, .Left))
+            if given.len() != 0 { return (given, true) }
+        }
+        .ExportAssignment | .SourceFile => return (b"default".to_vec(), true),
+        .Call | .New if nodes[at.to_u64()].role is .Arg => {
+            let out = chain(u, ts.child(nodes, up, .Expr))
+            out.push_bytes(b"()")
+            return (out, false)
+        }
+        _ => {}
+    }
+    if n.kind is .Function { return (b"default".to_vec(), true) }
+    (b"()".to_vec(), false)
+}
+
+/// The last two names of `a.b.c`.
+fn chain(u: project.Unit, id: u32) -> Vec<u8> {
+    let nodes = u.tree.nodes
+    let at = ts.unwrapped(u.source(), id)
+    let n = nodes[at.to_u64()]
+    if n.kind is .Ident | .This | .Super { return ts.text(u.src, n).to_vec() }
+    if !(n.kind is .Access) { return [] }
+    let last = ts.text(u.src, nodes[ts.child(nodes, at, .Name).to_u64()]).to_vec()
+    let owner = ts.unwrapped(u.source(), ts.child(nodes, at, .Expr))
+    let o = nodes[owner.to_u64()]
+    let before = if o.kind is .Access { ts.child(nodes, owner, .Name) } else if o.kind is .Ident | .This { owner } else { 0 }
+    if before == 0 { return last }
+    let out = ts.text(u.src, nodes[before.to_u64()]).to_vec()
+    out.push('.')
+    out.push_bytes(last)
+    out
+}
+
+fn Reader.measure(mut r: Reader, u: project.Unit, lines: project.Lines, id: u32, move name: Vec<u8>, named: bool) {
+    let nodes = u.tree.nodes
+    let n = nodes[id.to_u64()]
+    let body = ts.child(nodes, id, .Body)
+    let b = nodes[body.to_u64()]
+    let paths = Paths { cyclomatic: 1, cognitive: 0, found: [] }
+    paths.visit(u, body, 0)
+    let all = r.all
+    let first = from_offset(all, n.lo)
+    let from = from_offset(all, b.lo)
+    let to = from_offset(all, b.hi)
+    let tokens = (to - from).to_u32()
+    if !named && tokens < NAMELESS_TOKENS && paths.cyclomatic < NAMELESS_PATHS { return }
+    let up = u.bound.parent[id.to_u64()]
+    let held = u.bound.of[id.to_u64()]
+    let decl = if held != 0 { held } else if nodes[up.to_u64()].kind is .VarDecl | .PropertyAssignment | .Property { u.bound.of[up.to_u64()] } else { 0 }
+    let points: Vec<u8> = []
+    if paths.cyclomatic > MANY_PATHS || paths.cognitive > HARD_TO_READ { points = paths.encoded(u, lines, n.lo) }
+    let shape = shape_of(renamed(u, all, from, to, n))
+    let idle = does(u, body)
+    let traits = (if named { 0 } else { UNNAMED }) | (if has_jsx(u, body) { JSX } else { 0 }) | idle
+        | (if idle != 0 && says_unfinished(ts.text(u.src, b)) { UNFINISHED } else { 0 })
+    r.out.push(Function {
+        lo: n.lo, hi: n.hi, decl, name, traits, cyclomatic: paths.cyclomatic, cognitive: paths.cognitive, points, tokens,
+        whole: hash_tokens(all, first, to), body: hash_tokens(all, from, to), shape: shape.0, sketch: shape.1,
+    })
+}
+
+fn from_offset(all: [Token], at: u32) -> u64 {
+    let lo: u64 = 0
+    let hi = all.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if all[mid].lo < at { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// Small enough for a JavaScript number.
+fn hash_tokens(all: [Token], from: u64, to: u64) -> u64 {
+    let h: u64 = 7
+    for i in from..to { h = mix(h, all[i].hash.to_u64()) }
+    h >> 12
+}
+
+/// The tokens of a function's body, with names the function declares itself numbered in order of appearance.
+fn renamed(u: project.Unit, all: [Token], from: u64, to: u64, n: ts.Node) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(to - from)
+    let known: Vec<u32> = []
+    for t in all[from..to] {
+        let x = t.hash
+        if t.symbol != 0 {
+            let place: u64 = 0
+            while place < known.len() && known[place] != t.symbol { place += 1 }
+            if place < known.len() { x = place.to_u32() + 1 }
+            else {
+                let at = nodes_lo(u, t.symbol)
+                if at >= n.lo && at < n.hi { known.push(t.symbol); x = known.len().to_u32() }
+            }
+        }
+        out.push(x)
+    }
+    out
+}
+
+/// A hash of a function's renamed tokens, and for each of 32 bins the smallest hash of three neighbours that falls in it.
+fn shape_of(tokens: [u32]) -> (u64, Vec<u8>) {
+    let h: u64 = 7
+    let bins: [u32; 32] = [0xFFFFFFFF; 32]
+    for i in 0..tokens.len() {
+        h = mix(h, tokens[i].to_u64())
+        if i >= 2 {
+            let g = mix(mix(tokens[i - 2].to_u64() + 1, tokens[i - 1].to_u64()), tokens[i].to_u64())
+            let bin = g & (BINS - 1)
+            let value = (g >> 32).to_u32()
+            if value < bins[bin] { bins[bin] = value }
+        }
+    }
+    let sketch: Vec<u8> = []
+    if tokens.len() >= SKETCHED { for v in bins { for k in 0..4 { sketch.push((v >> (k * 8).to_u32() & 0xFF).to_u8()) } } }
+    (h >> 12, sketch)
+}
+
+fn nodes_lo(u: project.Unit, symbol: u32) -> u32 { u.tree.nodes[u.bound.decls[u.bound.symbols[symbol.to_u64()].first.to_u64()].node.to_u64()].lo }
+
+fn has_jsx(u: project.Unit, id: u32) -> bool {
+    let n = u.tree.nodes[id.to_u64()]
+    if n.kind is .JsxElement | .JsxSelfClosing | .JsxFragment { return true }
+    let kid = n.first
+    while kid != 0 { if has_jsx(u, kid) { return true }; kid = u.tree.nodes[kid.to_u64()].next }
+    false
+}
+
+/// Whether the body is empty, only throws or only returns a blank.
+fn does(u: project.Unit, body: u32) -> u32 {
+    let nodes = u.tree.nodes
+    let b = nodes[body.to_u64()]
+    let value: u32 = body
+    if b.kind is .Block {
+        if b.first == 0 { return HOLLOW }
+        let only = nodes[b.first.to_u64()]
+        if only.next != 0 { return 0 }
+        if only.kind is .Throw { return THROWS }
+        if !(only.kind is .Return) { return 0 }
+        value = only.first
+        if value == 0 { return BLANK }
+    }
+    let v = nodes[ts.unwrapped(u.source(), value).to_u64()]
+    let text = ts.text(u.src, v)
+    let blank = (v.kind is .Object | .Array && v.first == 0) || (v.kind is .Str | .TemplateFull && text.len() == 2)
+        || std.slice.eq(text, b"null") || std.slice.eq(text, b"undefined") || std.slice.eq(text, b"false") || std.slice.eq(text, b"0")
+    if blank { BLANK } else { 0 }
+}
+
+/// Words of code somebody means to write. Capitals matter only for the first two, which are also ordinary words.
+const SAYS_UNFINISHED: [str; 5] = ["TODO", "FIXME", "not implemented", "not yet implemented", "unimplemented"]
+
+fn says_unfinished(text: [u8]) -> bool {
+    for i in 0..text.len() {
+        for k in 0..SAYS_UNFINISHED.len() {
+            let words = std.bytes.of_str(SAYS_UNFINISHED[k])
+            if i + words.len() > text.len() { continue }
+            let same = true
+            for j in 0..words.len() { if words[j] != (if k < 2 { text[i + j] } else { lower_case(text[i + j]) }) { same = false; break } }
+            if same { return true }
+        }
+    }
+    false
+}
+
+// Complexity
+
+/// Kinds of point, in the order the reader knows them by.
+const POINT_IF: u32 = 0
+const POINT_ELSE_IF: u32 = 1
+const POINT_ELSE: u32 = 2
+const POINT_LOOP: u32 = 3
+const POINT_CATCH: u32 = 4
+const POINT_CONDITIONAL: u32 = 5
+const POINT_SWITCH: u32 = 6
+const POINT_CASE: u32 = 7
+const POINT_LOGICAL: u32 = 8
+const POINT_JUMP: u32 = 9
+
+@derive(Copy)
+struct Point { lo: u32, kind: u32, cognitive: u32 }
+
+/// Independent paths through one function, and how hard its branches are to follow. Functions inside it count for themselves.
+struct Paths { cyclomatic: u32, cognitive: u32, found: Vec<Point> }
+
+fn Paths.add(mut p: Paths, lo: u32, kind: u32, cyclomatic: u32, cognitive: u32) {
+    p.cyclomatic += cyclomatic
+    p.cognitive += cognitive
+    if cognitive != 0 { p.found.push(Point { lo, kind, cognitive }) }
+}
+
+fn Paths.visit(mut p: Paths, u: project.Unit, id: u32, depth: u32) {
+    if is_function(u, id) { return }
+    let nodes = u.tree.nodes
+    let n = nodes[id.to_u64()]
+    let inner = depth
+    match n.kind {
+        .If => {
+            let above = nodes[u.bound.parent[id.to_u64()].to_u64()]
+            let chained = above.kind is .If && n.role is .Else
+            p.add(n.lo, if chained { POINT_ELSE_IF } else { POINT_IF }, 1, if chained { 1 } else { depth + 1 })
+            let kid = n.first
+            while kid != 0 {
+                let k = nodes[kid.to_u64()]
+                if k.role is .Else && !(k.kind is .If) { p.add(k.lo, POINT_ELSE, 0, 1) }
+                p.visit(u, kid, if k.role is .Then || (k.role is .Else && !(k.kind is .If)) { depth + 1 } else { depth })
+                kid = k.next
+            }
+            return
+        }
+        .For | .ForIn | .ForOf | .While | .Do => { p.add(n.lo, POINT_LOOP, 1, depth + 1); inner = depth + 1 }
+        .CatchClause => { p.add(n.lo, POINT_CATCH, 1, depth + 1); inner = depth + 1 }
+        .Conditional => { p.add(n.lo, POINT_CONDITIONAL, 1, depth + 1); inner = depth + 1 }
+        .Switch => {
+            p.add(n.lo, POINT_SWITCH, 0, depth + 1)
+            let kid = n.first
+            while kid != 0 { p.visit(u, kid, if nodes[kid.to_u64()].role is .Clause { depth + 1 } else { depth }); kid = nodes[kid.to_u64()].next }
+            return
+        }
+        .CaseClause => p.add(n.lo, POINT_CASE, 1, 0),
+        .Binary if n.flags is ts.OP_AND | ts.OP_OR | ts.OP_NULLISH => {
+            let up = u.bound.parent[id.to_u64()]
+            while nodes[up.to_u64()].kind is .Paren { up = u.bound.parent[up.to_u64()] }
+            let above = nodes[up.to_u64()]
+            let continues = above.kind is .Binary && above.flags == n.flags
+            p.add(n.lo, POINT_LOGICAL, 1, if continues || n.flags == ts.OP_NULLISH { 0 } else { 1 })
+        }
+        .Break | .Continue if n.first != 0 => p.add(n.lo, POINT_JUMP, 0, 1),
+        _ => {}
+    }
+    let kid = n.first
+    while kid != 0 { p.visit(u, kid, inner); kid = nodes[kid.to_u64()].next }
+}
+
+/// Lines after the function's first, column, kind and how much each adds to the cognitive count.
+fn Paths.encoded(p: Paths, u: project.Unit, lines: project.Lines, start: u32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let top = lines.at(u.src, start).line
+    for x in p.found {
+        let at = lines.at(u.src, x.lo)
+        store.push_varint(mut out, (at.line - top).to_u64())
+        store.push_varint(mut out, at.column.to_u64())
+        store.push_varint(mut out, x.kind.to_u64())
+        store.push_varint(mut out, x.cognitive.to_u64())
+    }
+    out
+}

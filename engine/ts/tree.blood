@@ -1,0 +1,117 @@
+namespace ts
+
+@derive(Copy, Eq, Ord, Show)
+@repr(u8)
+pub enum Kind {
+    None, SourceFile,
+    // Names and literals
+    Ident, PrivateIdent, ComputedName, Str, TemplateFull, Num, BigInt, Regex, Literal, This, Super, ImportKeyword, MetaProperty,
+    // Statements
+    Block, VarStatement, VarList, VarDecl, ExpressionStatement, If, Do, While, For, ForIn, ForOf, Return, Break, Continue,
+    Throw, Try, CatchClause, Switch, CaseClause, DefaultClause, Labeled, Debugger, Empty, With,
+    // Declarations
+    Function, Class, Interface, TypeAlias, Enum, EnumMember, Module, ModuleBlock,
+    Import, ImportClause, NamespaceImport, NamedImports, ImportSpecifier, ImportEquals, ExternalModuleReference,
+    Export, NamedExports, NamespaceExport, ExportSpecifier, ExportAssignment, NamespaceExportDeclaration,
+    // Members
+    Constructor, Method, Property, Getter, Setter, IndexSignature, StaticBlock,
+    MethodSignature, PropertySignature, CallSignature, ConstructSignature,
+    Parameter, TypeParameter, Decorator, Heritage, ExpressionWithTypeArguments,
+    ObjectPattern, ArrayPattern, BindingElement, Omitted,
+    // Expressions
+    Array, Object, PropertyAssignment, Shorthand, SpreadAssignment, Spread, Access, ElementAccess, Call, New,
+    TaggedTemplate, Template, TypeAssertion, Paren, FunctionExpression, Arrow, ClassExpression, Unary, Await, Update,
+    Binary, Assignment, Conditional, Yield, As, Satisfies, NonNull,
+    JsxElement, JsxSelfClosing, JsxFragment, JsxOpening, JsxClosing, JsxAttributes, JsxAttribute, JsxSpread, JsxExpression,
+    JsxText, JsxNamespacedName,
+    // Types
+    TypeReference, QualifiedName, TypeLiteral, FunctionType, ConstructorType, TypeQuery, ArrayType, TupleType, TupleMember,
+    OptionalType, RestType, UnionType, IntersectionType, ConditionalType, InferType, ParenType, ThisType, TypeOperator,
+    IndexedAccess, MappedType, LiteralType, TemplateType, ImportType, TypePredicate, KeywordType,
+}
+
+/// What a node is to its parent.
+@derive(Copy, Eq)
+@repr(u8)
+pub enum Role {
+    None, Decorator, Name, PropertyName, TypeParam, Param, Type, Init, Body, Expr, Arg, TypeArg, Member, Statement,
+    Heritage, Left, Right, Cond, Then, Else, Specifier, Clause, Attributes, Child, Constraint,
+}
+
+pub const EXPORT: u16 = 1
+pub const DEFAULT: u16 = 2
+pub const DECLARE: u16 = 4
+pub const STATIC: u16 = 8
+pub const ABSTRACT: u16 = 16
+pub const ASYNC: u16 = 32
+pub const READONLY: u16 = 64
+pub const OPTIONAL: u16 = 128
+pub const REST: u16 = 256
+/// A constructor parameter that also declares a property.
+pub const PROPERTY: u16 = 512
+pub const CONST: u16 = 1024
+pub const LET: u16 = 2048
+pub const TYPE_ONLY: u16 = 4096
+/// `function*`, or `export =`.
+pub const STAR: u16 = 8192
+/// `declare global`, or `implements` on a heritage clause.
+pub const GLOBAL: u16 = 16384
+/// `namespace X`, as opposed to `module X`.
+pub const NAMESPACE: u16 = 32768
+
+/// What an operator does, kept in the flags of its node.
+pub const OP_AND: u16 = 1
+pub const OP_OR: u16 = 2
+pub const OP_NULLISH: u16 = 3
+pub const OP_EQUAL: u16 = 4
+pub const OP_DIFFERS: u16 = 5
+pub const OP_IN: u16 = 6
+pub const OP_INSTANCEOF: u16 = 7
+pub const OP_COMMA: u16 = 8
+pub const OP_PLUS: u16 = 9
+pub const OP_COMPARE: u16 = 10
+pub const OP_MATH: u16 = 11
+pub const OP_ASSIGN: u16 = 12
+pub const OP_NOT: u16 = 13
+pub const OP_TYPEOF: u16 = 14
+pub const OP_VOID: u16 = 15
+pub const OP_DELETE: u16 = 16
+pub const OP_KEYOF: u16 = 17
+pub const OP_UNIQUE: u16 = 18
+pub const OP_READONLY: u16 = 19
+
+/// A syntax node. Children are a linked list in source order, each tagged with its role.
+@derive(Copy)
+pub struct Node {
+    kind: Kind
+    role: Role
+    flags: u16
+    lo: u32
+    hi: u32
+    first: u32
+    next: u32
+}
+
+pub struct Tree {
+    nodes: Vec<Node>
+    root: u32
+    /// Places where the source broke the grammar.
+    errors: u32
+}
+
+@inline
+pub fn Node.has(n: Node, flag: u16) -> bool { (n.flags & flag) != 0 }
+
+/// The first child in `role`, or 0.
+@inline
+pub fn child(nodes: [Node], id: u32, role: Role) -> u32 {
+    let at = nodes[id.to_u64()].first
+    while at != 0 {
+        let n = nodes[at.to_u64()]
+        if n.role == role { return at }
+        at = n.next
+    }
+    0
+}
+
+pub fn text(src: [u8], n: Node) -> [u8] { src[n.lo.to_u64()..n.hi.to_u64()] }

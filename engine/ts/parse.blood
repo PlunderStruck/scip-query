@@ -1,0 +1,1163 @@
+namespace ts
+
+/// Contexts that change how the same tokens parse.
+@derive(Copy)
+priv struct Context {
+    /// `in` ends the expression, as in `for (x in y)`.
+    no_in: bool
+    yields: bool
+    awaits: bool
+    /// `[` after a decorator's expression starts a computed member name.
+    decorator: bool
+    /// `extends` ends the type, as in `infer U extends X ? …`.
+    no_conditional: bool
+}
+
+@derive(Copy)
+pub struct Language { jsx: bool, types: bool, json: bool }
+
+/// By file name: JSX everywhere but `.ts`-like files, types everywhere but JavaScript.
+pub fn Language.of(path: str) -> Language {
+    let script = path.ends_with(".js") || path.ends_with(".mjs") || path.ends_with(".cjs") || path.ends_with(".jsx")
+    Language { jsx: script || path.ends_with(".tsx"), types: !script, json: path.ends_with(".json") }
+}
+
+pub struct Parser {
+    s: Scan
+    lang: Language
+    ctx: Context
+    nodes: Vec<Node>
+    errors: u32
+    /// Parentheses already found not to open an arrow function's parameters.
+    not_arrows: Set<u64>
+}
+
+@derive(Copy)
+priv struct Kids { first: u32 = 0, last: u32 = 0 }
+
+@derive(Copy)
+priv struct Mark { pos: u64, tok: Tok, lo: u64, hi: u64, newline: bool, prev: u64, len: u64, errors: u32 }
+
+/// Parse `src`, reusing the storage of `nodes`.
+pub fn parse(src: [u8], lang: Language, move nodes: Vec<Node>) -> Tree {
+    nodes.clear()
+    nodes.reserve(src.len() / 8 + 64)
+    let p = Parser {
+        s: Scan.new(src),
+        lang,
+        ctx: Context { no_in: false, yields: false, awaits: true, decorator: false, no_conditional: false },
+        nodes: move nodes,
+        errors: 0,
+        not_arrows: Set.new(),
+    }
+    p.nodes.push(Node { kind: .None, role: .None, flags: 0, lo: 0, hi: 0, first: 0, next: 0 })
+    p.s.next()
+    let lo = p.s.lo
+    let kids = Kids {}
+    if lang.json {
+        let at = p.s.lo
+        let inner = Kids {}
+        let value = p.expression()
+        p.add(mut inner, value, .Expr)
+        let whole = p.make(.ExpressionStatement, at, inner, 0)
+        p.add(mut kids, whole, .Statement)
+    } else { p.statements(mut kids) }
+    let root = p.make(.SourceFile, lo, kids, 0)
+    p.nodes[root.to_u64()].hi = src.len().to_u32()
+    Tree { errors: p.errors, nodes: std.mem.take(mut p.nodes), root }
+}
+
+// Building
+
+@inline
+fn Parser.make(mut p: Parser, kind: Kind, lo: u64, kids: Kids, flags: u16) -> u32 {
+    let id = p.nodes.len().to_u32()
+    let hi = if p.s.prev > lo { p.s.prev } else { lo }
+    p.nodes.push(Node { kind, role: .None, flags, lo: lo.to_u32(), hi: hi.to_u32(), first: kids.first, next: 0 })
+    id
+}
+
+@inline
+fn Parser.add(mut p: Parser, mut kids: Kids, id: u32, role: Role) {
+    if id == 0 { return }
+    p.nodes[id.to_u64()].role = role
+    p.nodes[id.to_u64()].next = 0
+    if kids.last == 0 { kids.first = id } else { p.nodes[kids.last.to_u64()].next = id }
+    kids.last = id
+}
+
+/// The current token as a node of its own.
+@inline
+fn Parser.leaf(mut p: Parser, kind: Kind) -> u32 {
+    let lo = p.s.lo
+    p.s.next()
+    p.make(kind, lo, Kids {}, 0)
+}
+
+fn Parser.kind(p: Parser, id: u32) -> Kind { p.nodes[id.to_u64()].kind }
+fn Parser.start(p: Parser, id: u32) -> u64 { p.nodes[id.to_u64()].lo.to_u64() }
+
+fn Parser.mark(p: Parser) -> Mark {
+    Mark { pos: p.s.pos, tok: p.s.tok, lo: p.s.lo, hi: p.s.hi, newline: p.s.newline, prev: p.s.prev, len: p.nodes.len(), errors: p.errors }
+}
+fn Parser.reset(mut p: Parser, mark: Mark) {
+    p.s.pos = mark.pos
+    p.s.tok = mark.tok
+    p.s.lo = mark.lo
+    p.s.hi = mark.hi
+    p.s.newline = mark.newline
+    p.s.prev = mark.prev
+    p.nodes.truncate(mark.len)
+    p.errors = mark.errors
+}
+
+@inline
+fn Parser.accept(mut p: Parser, tok: Tok) -> bool {
+    if p.s.tok != tok { return false }
+    p.s.next()
+    true
+}
+
+@inline
+fn Parser.expect(mut p: Parser, tok: Tok) -> bool {
+    if p.s.tok == tok { p.s.next(); return true }
+    p.errors += 1
+    false
+}
+
+/// The token after the current one, without moving.
+fn Parser.peek(p: Parser) -> Scan {
+    let s = p.s
+    s.next()
+    s
+}
+
+/// Whether the current token can name a variable.
+@inline
+fn Parser.at_identifier(p: Parser) -> bool { p.names(p.s.tok) }
+
+@inline
+fn Parser.names(p: Parser, tok: Tok) -> bool {
+    if tok is .Ident { return true }
+    if tok < .Implements { return false }
+    if tok is .Yield && p.ctx.yields { return false }
+    if tok is .Await && p.ctx.awaits { return false }
+    true
+}
+
+fn Parser.identifier(mut p: Parser) -> u32 {
+    if p.at_identifier() { return p.leaf(.Ident) }
+    p.errors += 1
+    if p.s.tok.is_word() && !p.s.tok.is_reserved() { return p.leaf(.Ident) }
+    0
+}
+
+/// A name after a dot or in a specifier, where every word is allowed.
+fn Parser.any_name(mut p: Parser) -> u32 {
+    if p.s.tok.is_word() { return p.leaf(.Ident) }
+    p.errors += 1
+    0
+}
+
+fn Parser.ends_statement(p: Parser) -> bool { p.s.newline || p.s.tok is .Semi | .RBrace | .End }
+fn Parser.semicolon(mut p: Parser) {
+    if p.accept(.Semi) { return }
+    if !p.ends_statement() { p.errors += 1 }
+}
+
+// Statements
+
+fn Parser.statements(mut p: Parser, mut kids: Kids) {
+    while !(p.s.tok is .End) {
+        let at = p.s.lo
+        let id = p.statement()
+        p.add(mut kids, id, .Statement)
+        if p.s.lo == at { p.errors += 1; p.s.next() }
+    }
+}
+
+fn Parser.block(mut p: Parser, kind: Kind) -> u32 {
+    let lo = p.s.lo
+    let kids = Kids {}
+    if p.expect(.LBrace) {
+        while !(p.s.tok is .RBrace | .End) {
+            let at = p.s.lo
+            let id = p.statement()
+            p.add(mut kids, id, .Statement)
+            if p.s.lo == at { p.errors += 1; p.s.next() }
+        }
+        p.expect(.RBrace)
+    }
+    p.make(kind, lo, kids, 0)
+}
+
+fn Parser.function_block(mut p: Parser, flags: u16) -> u32 {
+    let saved = p.ctx
+    p.ctx = Context { no_in: false, yields: (flags & STAR) != 0, awaits: (flags & ASYNC) != 0, decorator: false, no_conditional: false }
+    let id = p.block(.Block)
+    p.ctx = saved
+    id
+}
+
+fn Parser.statement(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    match p.s.tok {
+        .Semi => return p.leaf(.Empty),
+        .LBrace => return p.block(.Block),
+        .Const if p.peek().tok is .Enum => return p.declaration(),
+        .Var | .Const => return p.variable_statement(lo, 0, Kids {}),
+        .Let => {
+            let next = p.peek().tok
+            if next is .LBrace | .LBracket || p.names(next) { return p.variable_statement(lo, 0, Kids {}) }
+        }
+        .Function => return p.function_declaration(lo, 0, Kids {}),
+        .Class => return p.class(.Class, lo, 0, Kids {}),
+        .If => {
+            p.s.next()
+            let kids = Kids {}
+            p.condition(mut kids)
+            let then = p.statement()
+            p.add(mut kids, then, .Then)
+            if p.accept(.Else) {
+                let other = p.statement()
+                p.add(mut kids, other, .Else)
+            }
+            return p.make(.If, lo, kids, 0)
+        }
+        .Do => {
+            p.s.next()
+            let kids = Kids {}
+            let body = p.statement()
+            p.add(mut kids, body, .Body)
+            p.expect(.While)
+            p.condition(mut kids)
+            p.accept(.Semi)
+            return p.make(.Do, lo, kids, 0)
+        }
+        .While => {
+            p.s.next()
+            let kids = Kids {}
+            p.condition(mut kids)
+            let body = p.statement()
+            p.add(mut kids, body, .Body)
+            return p.make(.While, lo, kids, 0)
+        }
+        .For => return p.for_statement(),
+        .Break | .Continue => {
+            let kind: Kind = if p.s.tok is .Break { .Break } else { .Continue }
+            p.s.next()
+            if !p.ends_statement() { let _ = p.identifier() }
+            p.semicolon()
+            return p.make(kind, lo, Kids {}, 0)
+        }
+        .Return | .Throw => {
+            let kind: Kind = if p.s.tok is .Return { .Return } else { .Throw }
+            p.s.next()
+            let kids = Kids {}
+            if !p.ends_statement() {
+                let value = p.expression()
+                p.add(mut kids, value, .Expr)
+            }
+            p.semicolon()
+            return p.make(kind, lo, kids, 0)
+        }
+        .With => {
+            p.s.next()
+            let kids = Kids {}
+            p.condition(mut kids)
+            let body = p.statement()
+            p.add(mut kids, body, .Body)
+            return p.make(.With, lo, kids, 0)
+        }
+        .Switch => return p.switch_statement(),
+        .Try => return p.try_statement(),
+        .Debugger => {
+            p.s.next()
+            p.semicolon()
+            return p.make(.Debugger, lo, Kids {}, 0)
+        }
+        .At | .Import | .Enum | .Export => { if p.at_declaration() { return p.declaration() } }
+        t if t >= .Implements => { if p.at_declaration() { return p.declaration() } }
+        _ => {}
+    }
+    p.expression_statement()
+}
+
+fn Parser.condition(mut p: Parser, mut kids: Kids) {
+    p.expect(.LParen)
+    let value = p.expression_in()
+    p.add(mut kids, value, .Cond)
+    let _ = p.expect(.RParen)
+}
+
+fn Parser.expression_statement(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    let word = p.s.tok.is_word()
+    let value = p.expression()
+    let kids = Kids {}
+    if word && value != 0 && p.kind(value) is .Ident && p.s.tok is .Colon {
+        p.s.next()
+        let body = p.statement()
+        p.add(mut kids, body, .Body)
+        return p.make(.Labeled, lo, kids, 0)
+    }
+    p.add(mut kids, value, .Expr)
+    p.semicolon()
+    p.make(.ExpressionStatement, lo, kids, 0)
+}
+
+fn Parser.for_statement(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    p.s.next()
+    p.accept(.Await)
+    p.expect(.LParen)
+    let kids = Kids {}
+    let init: u32 = 0
+    if !(p.s.tok is .Semi) {
+        let saved = p.ctx.no_in
+        p.ctx.no_in = true
+        let next = p.peek().tok
+        let declares = p.s.tok is .Var | .Const
+            || (p.s.tok is .Let && (next is .LBrace | .LBracket || (p.names(next) && !(next is .Of)) || (next is .Of && p.of_is_name())))
+            || (p.s.tok is .Using && p.names(next) && !(next is .Of))
+            || (p.s.tok is .Await && next is .Using)
+        init = if declares { p.variable_list() } else { p.expression() }
+        p.ctx.no_in = saved
+    }
+    p.add(mut kids, init, .Init)
+    let kind: Kind = .For
+    if init != 0 && p.accept(.Of) {
+        kind = .ForOf
+        let value = p.assignment_in()
+        p.add(mut kids, value, .Expr)
+    } else if init != 0 && p.accept(.In) {
+        kind = .ForIn
+        let value = p.expression_in()
+        p.add(mut kids, value, .Expr)
+    } else {
+        p.expect(.Semi)
+        if !(p.s.tok is .Semi) {
+            let until = p.expression_in()
+            p.add(mut kids, until, .Cond)
+        }
+        p.expect(.Semi)
+        if !(p.s.tok is .RParen) {
+            let step = p.expression_in()
+            p.add(mut kids, step, .Expr)
+        }
+    }
+    p.expect(.RParen)
+    let body = p.statement()
+    p.add(mut kids, body, .Body)
+    p.make(kind, lo, kids, 0)
+}
+
+/// `for (let of of xs)` and `for (let of = 0; …)`.
+fn Parser.of_is_name(p: Parser) -> bool {
+    let s = p.peek()
+    s.next()
+    s.tok is .Of | .Assign | .Semi | .Comma | .Colon
+}
+
+fn Parser.switch_statement(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    p.s.next()
+    let kids = Kids {}
+    p.condition(mut kids)
+    p.expect(.LBrace)
+    while !(p.s.tok is .RBrace | .End) {
+        let from = p.s.lo
+        let clause = Kids {}
+        let kind: Kind = .DefaultClause
+        if p.accept(.Case) {
+            kind = .CaseClause
+            let value = p.expression_in()
+            p.add(mut clause, value, .Expr)
+        } else if !p.expect(.Default) { p.s.next(); continue }
+        p.expect(.Colon)
+        while !(p.s.tok is .Case | .Default | .RBrace | .End) {
+            let at = p.s.lo
+            let id = p.statement()
+            p.add(mut clause, id, .Statement)
+            if p.s.lo == at { p.errors += 1; p.s.next() }
+        }
+        let id = p.make(kind, from, clause, 0)
+        p.add(mut kids, id, .Clause)
+    }
+    p.expect(.RBrace)
+    p.make(.Switch, lo, kids, 0)
+}
+
+fn Parser.try_statement(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    p.s.next()
+    let kids = Kids {}
+    let body = p.block(.Block)
+    p.add(mut kids, body, .Body)
+    if p.s.tok is .Catch {
+        let from = p.s.lo
+        p.s.next()
+        let clause = Kids {}
+        if p.accept(.LParen) {
+            let variable = p.variable()
+            p.add(mut clause, variable, .Param)
+            p.expect(.RParen)
+        }
+        let handler = p.block(.Block)
+        p.add(mut clause, handler, .Body)
+        let id = p.make(.CatchClause, from, clause, 0)
+        p.add(mut kids, id, .Clause)
+    }
+    if p.accept(.Finally) {
+        let last = p.block(.Block)
+        p.add(mut kids, last, .Else)
+    }
+    p.make(.Try, lo, kids, 0)
+}
+
+// Declarations
+
+/// Whether the current word starts a declaration rather than an expression.
+fn Parser.at_declaration(p: Parser) -> bool {
+    let s = p.s
+    loop {
+        match s.tok {
+            .Var | .Let | .Const | .Function | .Class | .Enum => return true,
+            .Using => {
+                s.next()
+                return p.names(s.tok) && !s.newline
+            }
+            .Await => {
+                s.next()
+                if !(s.tok is .Using) || s.newline { return false }
+            }
+            .Interface | .Type => {
+                s.next()
+                return p.names(s.tok) && !s.newline
+            }
+            .Module | .Namespace => {
+                s.next()
+                return (p.names(s.tok) || s.tok is .Str) && !s.newline
+            }
+            .Abstract | .Accessor | .Async | .Declare | .PrivateKw | .Protected | .Public | .Readonly => {
+                let previous = s.tok
+                s.next()
+                if s.newline { return false }
+                if previous is .Declare && s.tok is .Type { return true }
+            }
+            .Global => {
+                s.next()
+                return s.tok is .LBrace | .Export || p.names(s.tok)
+            }
+            .Import => {
+                s.next()
+                return s.tok is .Str | .Star | .LBrace || s.tok.is_word()
+            }
+            .Export => {
+                s.next()
+                if s.tok is .Assign | .Star | .LBrace | .Default | .As | .At { return true }
+                if s.tok is .Type {
+                    let after = s
+                    after.next()
+                    if after.tok is .Star | .LBrace { return true }
+                }
+            }
+            .Static => s.next(),
+            .At => return true,
+            _ => return false,
+        }
+    }
+}
+
+/// Whether the word at `s` is a modifier of what follows it.
+priv fn modifies(s: Scan, in_member: bool) -> bool {
+    let word = s.tok
+    let n = s
+    n.next()
+    match word {
+        .Const => return n.tok is .Enum,
+        .Export => {
+            if n.tok is .Default { return follows_default(n) }
+            if n.tok is .Type {
+                let after = n
+                after.next()
+                return follows_export(after)
+            }
+            return follows_export(n)
+        }
+        .Default => return follows_default(s),
+        .Static | .Get | .Set => return follows_modifier(n),
+        .Abstract | .Accessor | .Async | .Declare | .In | .Out | .Override | .PrivateKw | .Protected | .Public | .Readonly =>
+            return !n.newline && follows_modifier(n),
+        _ => return false,
+    }
+}
+
+priv fn follows_modifier(s: Scan) -> bool {
+    s.tok is .LBracket | .LBrace | .Star | .DotDotDot | .Str | .Num | .BigInt | .Private || s.tok.is_word()
+}
+
+priv fn follows_export(s: Scan) -> bool { s.tok is .At || (!(s.tok is .Star | .As | .LBrace) && follows_modifier(s)) }
+
+/// `s` is at `default`.
+priv fn follows_default(s: Scan) -> bool {
+    let n = s
+    n.next()
+    if n.tok is .Class | .Function | .Interface | .At { return true }
+    let after = n
+    after.next()
+    (n.tok is .Abstract && after.tok is .Class && !after.newline) || (n.tok is .Async && after.tok is .Function && !after.newline)
+}
+
+priv fn modifier_flag(tok: Tok) -> u16 {
+    match tok {
+        .Export => EXPORT,
+        .Default => DEFAULT,
+        .Declare => DECLARE,
+        .Static => STATIC,
+        .Abstract => ABSTRACT,
+        .Async => ASYNC,
+        .Readonly => READONLY | PROPERTY,
+        .PrivateKw | .Protected | .Public | .Override => PROPERTY,
+        .Const => CONST,
+        _ => 0,
+    }
+}
+
+/// Decorators become children, modifiers become flags.
+fn Parser.modifiers(mut p: Parser, mut kids: Kids, in_class: bool) -> u16 {
+    let flags: u16 = 0
+    loop {
+        if p.s.tok is .At {
+            let lo = p.s.lo
+            p.s.next()
+            let saved = p.ctx.decorator
+            p.ctx.decorator = true
+            let value = p.left_hand_side()
+            p.ctx.decorator = saved
+            let inner = Kids {}
+            p.add(mut inner, value, .Expr)
+            let id = p.make(.Decorator, lo, inner, 0)
+            p.add(mut kids, id, .Decorator)
+            continue
+        }
+        if !(p.s.tok is .Const | .Export | .Default | .In) && p.s.tok < .Implements { break }
+        if p.s.tok is .Get | .Set { break }
+        if in_class && p.s.tok is .Static && p.peek().tok is .LBrace { break }
+        if !modifies(p.s, in_class) { break }
+        flags |= modifier_flag(p.s.tok)
+        p.s.next()
+    }
+    flags
+}
+
+fn Parser.declaration(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    let kids = Kids {}
+    let flags = p.modifiers(mut kids, false)
+    match p.s.tok {
+        .Var | .Let | .Const | .Using | .Await => return p.variable_statement(lo, flags, kids),
+        .Function => return p.function_declaration(lo, flags, kids),
+        .Class => return p.class(.Class, lo, flags, kids),
+        .Interface => {
+            p.s.next()
+            let name = p.identifier()
+            p.add(mut kids, name, .Name)
+            p.type_parameters(mut kids)
+            p.heritage(mut kids)
+            p.type_members(mut kids)
+            return p.make(.Interface, lo, kids, flags)
+        }
+        .Type => {
+            p.s.next()
+            let name = p.identifier()
+            p.add(mut kids, name, .Name)
+            p.type_parameters(mut kids)
+            p.expect(.Assign)
+            let value = p.type_()
+            p.add(mut kids, value, .Type)
+            p.semicolon()
+            return p.make(.TypeAlias, lo, kids, flags)
+        }
+        .Enum => {
+            p.s.next()
+            let name = p.identifier()
+            p.add(mut kids, name, .Name)
+            p.expect(.LBrace)
+            while !(p.s.tok is .RBrace | .End) {
+                let from = p.s.lo
+                let member = Kids {}
+                let key = p.property_name()
+                p.add(mut member, key, .Name)
+                if p.accept(.Assign) {
+                    let value = p.assignment_in()
+                    p.add(mut member, value, .Init)
+                }
+                let id = p.make(.EnumMember, from, member, 0)
+                p.add(mut kids, id, .Member)
+                if !p.accept(.Comma) && !(p.s.tok is .RBrace) { p.errors += 1; p.s.next() }
+            }
+            p.expect(.RBrace)
+            return p.make(.Enum, lo, kids, flags)
+        }
+        .Global | .Module | .Namespace => return p.module_declaration(lo, flags, kids),
+        .Import => return p.import_declaration(lo, flags, kids),
+        .Export => return p.export_declaration(lo, flags, kids),
+        _ => {}
+    }
+    p.errors += 1
+    p.expression_statement()
+}
+
+fn Parser.module_declaration(mut p: Parser, lo: u64, flags_in: u16, kids_in: Kids) -> u32 {
+    let flags = flags_in
+    let kids = kids_in
+    if p.s.tok is .Global {
+        flags |= GLOBAL
+        let name = p.leaf(.Ident)
+        p.add(mut kids, name, .Name)
+    } else {
+        if p.s.tok is .Namespace { flags |= NAMESPACE }
+        p.s.next()
+        if p.s.tok is .Str {
+            let name = p.leaf(.Str)
+            p.add(mut kids, name, .Name)
+        } else { return p.namespace_rest(lo, flags, kids) }
+    }
+    if p.s.tok is .LBrace {
+        let body = p.block(.ModuleBlock)
+        p.add(mut kids, body, .Body)
+    } else { p.semicolon() }
+    p.make(.Module, lo, kids, flags)
+}
+
+/// `A.B { … }` declares `B` inside `A`.
+fn Parser.namespace_rest(mut p: Parser, lo: u64, flags: u16, kids_in: Kids) -> u32 {
+    let kids = kids_in
+    let name = p.any_name()
+    p.add(mut kids, name, .Name)
+    let body = if p.accept(.Dot) {
+        let inner = p.s.lo
+        p.namespace_rest(inner, NAMESPACE | EXPORT, Kids {})
+    } else { p.block(.ModuleBlock) }
+    p.add(mut kids, body, .Body)
+    p.make(.Module, lo, kids, flags)
+}
+
+fn Parser.import_declaration(mut p: Parser, lo: u64, flags_in: u16, kids_in: Kids) -> u32 {
+    let flags = flags_in
+    let kids = kids_in
+    p.s.next()
+    let from = p.s.lo
+    let name: u32 = 0
+    let first = p.s.tok
+    if p.at_identifier() { name = p.leaf(.Ident) }
+    if name != 0 && first is .Type | .Defer {
+        let after = p.peek().tok
+        let phase = (!(p.s.tok is .From) || (p.at_identifier() && after is .From | .Assign))
+            && (p.at_identifier() || p.s.tok is .Star | .LBrace)
+        if phase {
+            if first is .Type { flags |= TYPE_ONLY }
+            name = if p.at_identifier() { p.leaf(.Ident) } else { 0 }
+        }
+    }
+    if name != 0 && !(p.s.tok is .Comma | .From) {
+        p.add(mut kids, name, .Name)
+        p.expect(.Assign)
+        let target: u32 = if p.s.tok is .Require && p.peek().tok is .LParen {
+            let at = p.s.lo
+            p.s.next()
+            p.s.next()
+            let inner = Kids {}
+            let path = p.module_specifier()
+            p.add(mut inner, path, .Specifier)
+            p.expect(.RParen)
+            p.make(.ExternalModuleReference, at, inner, 0)
+        } else { p.entity_name(false) }
+        p.add(mut kids, target, .Expr)
+        p.semicolon()
+        return p.make(.ImportEquals, lo, kids, flags)
+    }
+    if name != 0 || p.s.tok is .Star | .LBrace {
+        let clause = Kids {}
+        p.add(mut clause, name, .Name)
+        if name == 0 || p.accept(.Comma) {
+            let bindings: u32 = if p.s.tok is .Star {
+                let at = p.s.lo
+                p.s.next()
+                p.expect(.As)
+                let inner = Kids {}
+                let local = p.identifier()
+                p.add(mut inner, local, .Name)
+                p.make(.NamespaceImport, at, inner, 0)
+            } else { p.specifiers(.NamedImports, .ImportSpecifier) }
+            p.add(mut clause, bindings, .Clause)
+        }
+        let id = p.make(.ImportClause, from, clause, flags & TYPE_ONLY)
+        p.add(mut kids, id, .Clause)
+        p.expect(.From)
+    }
+    let path = p.module_specifier()
+    p.add(mut kids, path, .Specifier)
+    p.import_attributes()
+    p.semicolon()
+    p.make(.Import, lo, kids, flags)
+}
+
+fn Parser.module_specifier(mut p: Parser) -> u32 {
+    if p.s.tok is .Str { return p.leaf(.Str) }
+    p.assignment()
+}
+
+fn Parser.import_attributes(mut p: Parser) {
+    if (p.s.tok is .With || (p.s.tok is .Assert && !p.s.newline)) && p.peek().tok is .LBrace {
+        p.s.next()
+        let _ = p.object_literal()
+    }
+}
+
+/// `{ a, b as c, type D }`
+fn Parser.specifiers(mut p: Parser, kind: Kind, item: Kind) -> u32 {
+    let lo = p.s.lo
+    let kids = Kids {}
+    p.expect(.LBrace)
+    while !(p.s.tok is .RBrace | .End) {
+        let at = p.s.lo
+        let id = p.specifier(item)
+        p.add(mut kids, id, .Member)
+        if !p.accept(.Comma) && !(p.s.tok is .RBrace) { p.errors += 1 }
+        if p.s.lo == at { p.s.next() }
+    }
+    p.expect(.RBrace)
+    p.make(kind, lo, kids, 0)
+}
+
+fn Parser.export_name(mut p: Parser) -> u32 { if p.s.tok is .Str { p.leaf(.Str) } else { p.any_name() } }
+fn Parser.at_export_name(p: Parser) -> bool { p.s.tok is .Str || p.s.tok.is_word() }
+
+fn Parser.specifier(mut p: Parser, kind: Kind) -> u32 {
+    let lo = p.s.lo
+    let flags: u16 = 0
+    let property: u32 = 0
+    let may_rename: bool = true
+    let is_type = p.s.tok is .Type
+    let name = p.export_name()
+    if is_type {
+        if p.s.tok is .As {
+            let first = p.leaf(.Ident)
+            if p.s.tok is .As {
+                let second = p.leaf(.Ident)
+                may_rename = false
+                if p.at_export_name() {
+                    flags = TYPE_ONLY
+                    property = first
+                    name = p.export_name()
+                } else {
+                    property = name
+                    name = second
+                }
+            } else if p.at_export_name() {
+                property = name
+                may_rename = false
+                name = p.export_name()
+            } else {
+                flags = TYPE_ONLY
+                name = first
+            }
+        } else if p.at_export_name() {
+            flags = TYPE_ONLY
+            name = p.export_name()
+        }
+    }
+    if may_rename && p.accept(.As) {
+        property = name
+        name = p.export_name()
+    }
+    let kids = Kids {}
+    p.add(mut kids, property, .PropertyName)
+    p.add(mut kids, name, .Name)
+    p.make(kind, lo, kids, flags)
+}
+
+fn Parser.export_declaration(mut p: Parser, lo: u64, flags_in: u16, kids_in: Kids) -> u32 {
+    let flags = flags_in
+    let kids = kids_in
+    p.s.next()
+    if p.s.tok is .Default | .Assign {
+        if p.s.tok is .Assign { flags |= STAR }
+        p.s.next()
+        let value = p.assignment_in()
+        p.add(mut kids, value, .Expr)
+        p.semicolon()
+        return p.make(.ExportAssignment, lo, kids, flags)
+    }
+    if p.accept(.As) {
+        p.expect(.Namespace)
+        let name = p.identifier()
+        p.add(mut kids, name, .Name)
+        p.semicolon()
+        return p.make(.NamespaceExportDeclaration, lo, kids, flags)
+    }
+    if p.accept(.Type) { flags |= TYPE_ONLY }
+    if p.s.tok is .Star {
+        let at = p.s.lo
+        p.s.next()
+        if p.accept(.As) {
+            let inner = Kids {}
+            let name = p.export_name()
+            p.add(mut inner, name, .Name)
+            let id = p.make(.NamespaceExport, at, inner, 0)
+            p.add(mut kids, id, .Clause)
+        }
+        p.expect(.From)
+        let path = p.module_specifier()
+        p.add(mut kids, path, .Specifier)
+    } else {
+        let clause = p.specifiers(.NamedExports, .ExportSpecifier)
+        p.add(mut kids, clause, .Clause)
+        if p.s.tok is .From {
+            p.s.next()
+            let path = p.module_specifier()
+            p.add(mut kids, path, .Specifier)
+        }
+    }
+    p.import_attributes()
+    p.semicolon()
+    p.make(.Export, lo, kids, flags)
+}
+
+fn Parser.variable_statement(mut p: Parser, lo: u64, flags: u16, kids_in: Kids) -> u32 {
+    let kids = kids_in
+    let list = p.variable_list()
+    p.add(mut kids, list, .Body)
+    p.semicolon()
+    p.make(.VarStatement, lo, kids, flags)
+}
+
+fn Parser.variable_list(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    let flags: u16 = match p.s.tok { .Const | .Using | .Await => CONST, .Let => LET, _ => 0 }
+    if p.s.tok is .Await { p.s.next() }
+    p.s.next()
+    let kids = Kids {}
+    loop {
+        let id = p.variable()
+        p.add(mut kids, id, .Member)
+        if !p.accept(.Comma) { break }
+    }
+    p.make(.VarList, lo, kids, flags)
+}
+
+fn Parser.variable(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    let kids = Kids {}
+    let name = p.binding_target()
+    p.add(mut kids, name, .Name)
+    if p.s.tok is .Not && !p.s.newline { p.s.next() }
+    p.type_annotation(mut kids)
+    if p.accept(.Assign) {
+        let value = p.assignment()
+        p.add(mut kids, value, .Init)
+    }
+    p.make(.VarDecl, lo, kids, 0)
+}
+
+fn Parser.binding_target(mut p: Parser) -> u32 {
+    if p.s.tok is .LBrace { return p.object_pattern() }
+    if p.s.tok is .LBracket { return p.array_pattern() }
+    p.identifier()
+}
+
+fn Parser.initializer(mut p: Parser, mut kids: Kids) {
+    if p.accept(.Assign) {
+        let value = p.assignment_in()
+        p.add(mut kids, value, .Init)
+    }
+}
+
+fn Parser.object_pattern(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    let list = Kids {}
+    p.s.next()
+    while !(p.s.tok is .RBrace | .End) {
+        let from = p.s.lo
+        let kids = Kids {}
+        let flags: u16 = 0
+        if p.accept(.DotDotDot) {
+            flags = REST
+            let name = p.binding_target()
+            p.add(mut kids, name, .Name)
+        } else {
+            let plain = p.at_identifier()
+            let key = p.property_name()
+            if plain && !(p.s.tok is .Colon) { p.add(mut kids, key, .Name) }
+            else {
+                p.add(mut kids, key, .PropertyName)
+                p.expect(.Colon)
+                let name = p.binding_target()
+                p.add(mut kids, name, .Name)
+            }
+        }
+        p.initializer(mut kids)
+        let id = p.make(.BindingElement, from, kids, flags)
+        p.add(mut list, id, .Member)
+        if !p.accept(.Comma) && !(p.s.tok is .RBrace) { p.errors += 1; break }
+    }
+    p.expect(.RBrace)
+    p.make(.ObjectPattern, lo, list, 0)
+}
+
+fn Parser.array_pattern(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    let list = Kids {}
+    p.s.next()
+    while !(p.s.tok is .RBracket | .End) {
+        if p.accept(.Comma) { continue }
+        let from = p.s.lo
+        let kids = Kids {}
+        let flags: u16 = if p.accept(.DotDotDot) { REST } else { 0 }
+        let name = p.binding_target()
+        p.add(mut kids, name, .Name)
+        p.initializer(mut kids)
+        let id = p.make(.BindingElement, from, kids, flags)
+        p.add(mut list, id, .Member)
+        if !p.accept(.Comma) && !(p.s.tok is .RBracket) { p.errors += 1; break }
+    }
+    p.expect(.RBracket)
+    p.make(.ArrayPattern, lo, list, 0)
+}
+
+fn Parser.function_declaration(mut p: Parser, lo: u64, flags_in: u16, kids_in: Kids) -> u32 {
+    let flags = flags_in
+    let kids = kids_in
+    p.expect(.Function)
+    if p.accept(.Star) { flags |= STAR }
+    if p.s.tok.is_word() && !p.s.tok.is_reserved() {
+        let name = p.leaf(.Ident)
+        p.add(mut kids, name, .Name)
+    }
+    p.signature(mut kids, flags)
+    if p.s.tok is .LBrace {
+        let body = p.function_block(flags)
+        p.add(mut kids, body, .Body)
+    } else { p.semicolon() }
+    p.make(.Function, lo, kids, flags)
+}
+
+/// Type parameters, parameters and return type.
+fn Parser.signature(mut p: Parser, mut kids: Kids, flags: u16) {
+    p.type_parameters(mut kids)
+    p.parameters(mut kids, flags)
+    if p.accept(.Colon) {
+        let result = p.return_type()
+        p.add(mut kids, result, .Type)
+    }
+}
+
+fn Parser.parameters(mut p: Parser, mut kids: Kids, flags: u16) {
+    if !p.expect(.LParen) { return }
+    let saved = p.ctx
+    p.ctx = Context { no_in: false, yields: (flags & STAR) != 0, awaits: (flags & ASYNC) != 0, decorator: false, no_conditional: false }
+    while !(p.s.tok is .RParen | .End) {
+        let at = p.s.lo
+        let id = p.parameter()
+        p.add(mut kids, id, .Param)
+        if !p.accept(.Comma) && !(p.s.tok is .RParen) { p.errors += 1; break }
+        if p.s.lo == at { break }
+    }
+    p.expect(.RParen)
+    p.ctx = saved
+}
+
+fn Parser.parameter(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    let kids = Kids {}
+    let flags = p.modifiers(mut kids, false)
+    if p.accept(.DotDotDot) { flags |= REST }
+    let name = if p.s.tok is .This { p.leaf(.Ident) } else { p.binding_target() }
+    p.add(mut kids, name, .Name)
+    if p.accept(.Question) { flags |= OPTIONAL }
+    p.type_annotation(mut kids)
+    p.initializer(mut kids)
+    p.make(.Parameter, lo, kids, flags)
+}
+
+fn Parser.type_annotation(mut p: Parser, mut kids: Kids) {
+    if p.accept(.Colon) {
+        let type_ = p.type_()
+        p.add(mut kids, type_, .Type)
+    }
+}
+
+/// A property key of any form.
+fn Parser.property_name(mut p: Parser) -> u32 {
+    match p.s.tok {
+        .Str => return p.leaf(.Str),
+        .Num => return p.leaf(.Num),
+        .BigInt => return p.leaf(.BigInt),
+        .Private => return p.leaf(.PrivateIdent),
+        .LBracket => {
+            let lo = p.s.lo
+            p.s.next()
+            let kids = Kids {}
+            let value = p.expression_in()
+            p.add(mut kids, value, .Expr)
+            p.expect(.RBracket)
+            return p.make(.ComputedName, lo, kids, 0)
+        }
+        _ => {}
+    }
+    p.any_name()
+}
+
+// Classes
+
+fn Parser.class(mut p: Parser, kind: Kind, lo: u64, flags: u16, kids_in: Kids) -> u32 {
+    let kids = kids_in
+    p.s.next()
+    if p.at_identifier() && !(p.s.tok is .Implements && p.peek().tok.is_word()) {
+        let name = p.leaf(.Ident)
+        p.add(mut kids, name, .Name)
+    }
+    p.type_parameters(mut kids)
+    p.heritage(mut kids)
+    if p.expect(.LBrace) {
+        let saved = p.ctx
+        p.ctx.no_in = false
+        p.ctx.decorator = false
+        while !(p.s.tok is .RBrace | .End) {
+            if p.accept(.Semi) { continue }
+            let at = p.s.lo
+            let id = p.class_member()
+            p.add(mut kids, id, .Member)
+            if p.s.lo == at { p.errors += 1; p.s.next() }
+        }
+        p.ctx = saved
+        p.expect(.RBrace)
+    }
+    p.make(kind, lo, kids, flags)
+}
+
+fn Parser.heritage(mut p: Parser, mut kids: Kids) {
+    while p.s.tok is .Extends | .Implements {
+        let lo = p.s.lo
+        let flags: u16 = if p.s.tok is .Implements { GLOBAL } else { 0 }
+        p.s.next()
+        let list = Kids {}
+        while !(p.s.tok is .LBrace | .Extends | .Implements | .End) {
+            let from = p.s.lo
+            let value = p.left_hand_side()
+            let id = value
+            if value != 0 && !(p.kind(value) is .ExpressionWithTypeArguments) {
+                let inner = Kids {}
+                p.add(mut inner, value, .Expr)
+                p.type_arguments(mut inner)
+                id = p.make(.ExpressionWithTypeArguments, from, inner, 0)
+            }
+            p.add(mut list, id, .Member)
+            if !p.accept(.Comma) { break }
+        }
+        let clause = p.make(.Heritage, lo, list, flags)
+        p.add(mut kids, clause, .Heritage)
+    }
+}
+
+fn Parser.class_member(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    let kids = Kids {}
+    let flags = p.modifiers(mut kids, true)
+    if p.s.tok is .Static && p.peek().tok is .LBrace {
+        p.s.next()
+        let saved = p.ctx
+        p.ctx.awaits = true
+        let body = p.block(.Block)
+        p.ctx = saved
+        p.add(mut kids, body, .Body)
+        return p.make(.StaticBlock, lo, kids, flags)
+    }
+    if p.s.tok is .Get | .Set && modifies(p.s, true) { return p.accessor(lo, flags, kids) }
+    if p.s.tok is .Constructor && p.peek().tok is .LParen | .Lt
+        || (p.s.tok is .Str && p.peek().tok is .LParen && names_constructor(p.s)) {
+        p.s.next()
+        p.signature(mut kids, 0)
+        if p.s.tok is .LBrace {
+            let body = p.function_block(0)
+            p.add(mut kids, body, .Body)
+        } else { p.semicolon() }
+        return p.make(.Constructor, lo, kids, flags)
+    }
+    if p.at_index_signature() { return p.index_signature(lo, flags, kids) }
+    if p.accept(.Star) { flags |= STAR }
+    let name = p.property_name()
+    p.add(mut kids, name, .Name)
+    if p.accept(.Question) { flags |= OPTIONAL }
+    if (flags & STAR) != 0 || p.s.tok is .LParen | .Lt {
+        p.signature(mut kids, flags)
+        if p.s.tok is .LBrace {
+            let body = p.function_block(flags)
+            p.add(mut kids, body, .Body)
+        } else { p.semicolon() }
+        return p.make(.Method, lo, kids, flags)
+    }
+    if p.s.tok is .Not && !p.s.newline { p.s.next() }
+    p.type_annotation(mut kids)
+    if p.accept(.Assign) {
+        let saved = p.ctx
+        p.ctx = Context { no_in: false, yields: false, awaits: false, decorator: false, no_conditional: false }
+        let value = p.expression()
+        p.ctx = saved
+        p.add(mut kids, value, .Init)
+    }
+    p.semicolon()
+    p.make(.Property, lo, kids, flags)
+}
+
+priv fn names_constructor(s: Scan) -> bool { s.hi - s.lo == 13 && std.slice.eq(s.src[s.lo + 1..s.hi - 1], b"constructor") }
+
+fn Parser.accessor(mut p: Parser, lo: u64, flags: u16, kids_in: Kids) -> u32 {
+    let kids = kids_in
+    let kind: Kind = if p.s.tok is .Get { .Getter } else { .Setter }
+    p.s.next()
+    let name = p.property_name()
+    p.add(mut kids, name, .Name)
+    p.signature(mut kids, 0)
+    if p.s.tok is .LBrace {
+        let body = p.function_block(0)
+        p.add(mut kids, body, .Body)
+    } else { p.member_separator() }
+    p.make(kind, lo, kids, flags)
+}
+
+fn Parser.at_index_signature(p: Parser) -> bool {
+    if !(p.s.tok is .LBracket) { return false }
+    let s = p.peek()
+    if s.tok is .DotDotDot | .RBracket { return true }
+    if s.tok is .Readonly | .Public | .PrivateKw | .Protected | .Static {
+        let after = s
+        after.next()
+        if p.names(after.tok) { return true }
+    }
+    if !p.names(s.tok) { return false }
+    s.next()
+    if s.tok is .Colon | .Comma { return true }
+    if !(s.tok is .Question) { return false }
+    s.next()
+    s.tok is .Colon | .Comma | .RBracket
+}
+
+fn Parser.index_signature(mut p: Parser, lo: u64, flags: u16, kids_in: Kids) -> u32 {
+    let kids = kids_in
+    p.expect(.LBracket)
+    while !(p.s.tok is .RBracket | .End) {
+        let id = p.parameter()
+        p.add(mut kids, id, .Param)
+        if !p.accept(.Comma) { break }
+    }
+    p.expect(.RBracket)
+    p.type_annotation(mut kids)
+    p.member_separator()
+    p.make(.IndexSignature, lo, kids, flags)
+}
+
+/// Type members end with a comma as readily as with a semicolon.
+fn Parser.member_separator(mut p: Parser) { if !p.accept(.Comma) { p.semicolon() } }

@@ -1,0 +1,119 @@
+namespace emit
+
+/// The index's symbols, numbered from 1 in the order of their names.
+pub struct Names {
+    /// Number before each unit's first symbol, and each declaration's place after it; 0 for one that has none.
+    base: Vec<u32>
+    places: Vec<Vec<u32>>
+    /// The unit and declaration that spell each symbol.
+    owners: Vec<(u32, u32)>
+    /// Hash of each symbol's name.
+    hashes: Vec<u64>
+    /// Whether the numbers follow the order of the names everywhere.
+    ordered: bool
+}
+
+pub fn Names.of(n: Names, unit: u32, decl: u32) -> u32 {
+    let places = n.places[unit.to_u64()]
+    if places.len() == 0 { return 0 }
+    let at = places[decl.to_u64()]
+    if at == 0 { 0 } else { n.base[unit.to_u64()] + at }
+}
+
+/// Text of a symbol after its file's prefix.
+pub fn tail(p: project.Program, unit: u32, decl: u32) -> [u8] {
+    let b = p.unit(unit).bound
+    let t = b.decls[decl.to_u64()].text
+    b.names[t.at.to_u64()..t.at.to_u64() + t.len.to_u64()]
+}
+
+/// Units whose names start the same; almost always one.
+struct Shelf { units: Vec<u32>, items: Vec<(u32, u32)>, places: Vec<Vec<u32>>, hashes: Vec<u64> }
+
+pub fn Names.new(p: project.Program, docs: Vec<Doc>) -> Names needs { std.tasks.Tasks } {
+    let used: Vec<Vec<u32>> = Vec.with_capacity(p.units.len())
+    for _i in 0..p.units.len() { used.push([]) }
+    for d in docs { for x in d.used { used[x >> 32].push((x & 0xFFFFFFFF).to_u32()) } }
+    let units: Vec<u32> = []
+    for i in 0..used.len() { if used[i].len() != 0 { units.push(i.to_u32()) } }
+    units.sort_by { a, b => p.about(a).prefix.cmp(p.about(b).prefix) }
+    let runs: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    for i in 1..units.len() + 1 {
+        if i == units.len() || p.about(units[i]).prefix != p.about(units[from]).prefix { runs.push((from, i)); from = i }
+    }
+    let shelves = std.tasks.par_map_dynamic(runs, 16) { r => shelve(p, units, r, used) }
+    let names = Names { base: Vec.filled(p.units.len(), 0), places: [], owners: [], hashes: [], ordered: true }
+    for _i in 0..p.units.len() { names.places.push([]) }
+    for shelf in move shelves {
+        let s = move shelf
+        let base = names.owners.len().to_u32()
+        if base != 0 && s.items.len() != 0 {
+            let last = names.owners[base.to_u64() - 1]
+            if !before(p, last, s.items[0]) { names.ordered = false }
+        }
+        for i in 0..s.units.len() {
+            names.base[s.units[i].to_u64()] = base
+            std.mem.swap(mut names.places[s.units[i].to_u64()], mut s.places[i])
+        }
+        names.owners.append_copy(s.items)
+        names.hashes.append_copy(s.hashes)
+    }
+    names
+}
+
+fn compare(a: [u8], b: [u8]) -> std.Ordering {
+    let n = std.num.min(a.len(), b.len())
+    for i in 0..n { if a[i] != b[i] { return if a[i] < b[i] { .Less } else { .Greater } } }
+    a.len().cmp(b.len())
+}
+
+/// Whether one symbol's whole name comes before another's.
+fn before(p: project.Program, a: (u32, u32), b: (u32, u32)) -> bool {
+    let x: Vec<u8> = std.bytes.of_str(p.about(a.0).prefix)
+    x.push_bytes(tail(p, a.0, a.1))
+    let y: Vec<u8> = std.bytes.of_str(p.about(b.0).prefix)
+    y.push_bytes(tail(p, b.0, b.1))
+    compare(x, y) is .Less
+}
+
+fn shelve(p: project.Program, units: Vec<u32>, run: (u64, u64), used: Vec<Vec<u32>>) -> Shelf {
+    let s = Shelf { units: [], items: [], places: [], hashes: [] }
+    let all: Vec<(u32, u32)> = []
+    for i in run.0..run.1 {
+        s.units.push(units[i])
+        s.places.push(Vec.filled(p.unit(units[i]).bound.decls.len(), 0))
+        for decl in used[units[i].to_u64()] { all.push((units[i], decl)) }
+    }
+    // Of several declarations with one name, such as overloads, the first one describes it.
+    all.sort_unstable_by { a, b =>
+        let order = compare(tail(p, a.0, a.1), tail(p, b.0, b.1))
+        if order is .Equal { (a.0.to_u64() << 32 | a.1.to_u64()).cmp(b.0.to_u64() << 32 | b.1.to_u64()) } else { order }
+    }
+    let start = hash_bytes(0, std.bytes.of_str(p.about(units[run.0]).prefix))
+    for x in all {
+        let same = s.items.len() != 0 && std.slice.eq(tail(p, x.0, x.1), tail(p, s.items[s.items.len() - 1].0, s.items[s.items.len() - 1].1))
+        if !same { s.items.push(x); s.hashes.push(hash_bytes(start, tail(p, x.0, x.1))) }
+        let slot: u64 = 0
+        while s.units[slot] != x.0 { slot += 1 }
+        let place = s.items.len().to_u32()
+        s.places[slot][x.1.to_u64()] = place
+    }
+    s
+}
+
+/// A 64-bit hash of `text`, continuing from `state`.
+@overflow(wrap)
+pub fn hash_bytes(state: u64, text: [u8]) -> u64 {
+    let h = state ^ 0x9E3779B97F4A7C15 ^ text.len()
+    let i: u64 = 0
+    while i + 8 <= text.len() {
+        let w = text[i].to_u64() | text[i + 1].to_u64() << 8 | text[i + 2].to_u64() << 16 | text[i + 3].to_u64() << 24
+            | text[i + 4].to_u64() << 32 | text[i + 5].to_u64() << 40 | text[i + 6].to_u64() << 48 | text[i + 7].to_u64() << 56
+        h = (h ^ w) * 0xBF58476D1CE4E5B9
+        h = h ^ (h >> 32)
+        i += 8
+    }
+    while i < text.len() { h = (h ^ text[i].to_u64()) * 0x94D049BB133111EB; h = h ^ (h >> 29); i += 1 }
+    h
+}

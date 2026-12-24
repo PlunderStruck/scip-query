@@ -1,0 +1,145 @@
+namespace infer
+
+/// How a file fared: names that needed types, and those that stayed unexplained.
+pub struct Told {
+    unit: u32
+    mentions: Vec<project.Mention>
+    /// Names whose owner's type is not known for certain.
+    unsure: Vec<u32>
+    /// How many steps it took, and whether it ran out of them.
+    steps: u64
+    spent: bool
+    took: u64
+    /// The name that took the most steps.
+    worst: u32
+    worst_steps: u64
+}
+
+/// Work out every name of a unit that depends on types.
+pub fn Checker.members(mut c: Checker, p: project.Program, id: u32) -> Told {
+    let started = std.perf.now_ns()
+    c.fuel = FUEL
+    c.depth = 0
+    let told = Told { unit: id, mentions: [], unsure: [], steps: 0, spent: false, took: 0, worst: 0, worst_steps: 0 }
+    let count = p.unit(id).tree.nodes.len()
+    for i in 1..count {
+        let before = c.fuel
+        c.member_at(p, mut told, id, i.to_u32())
+        if before - c.fuel > told.worst_steps { told.worst_steps = before - c.fuel; told.worst = i.to_u32() }
+    }
+    told.steps = FUEL - c.fuel
+    told.spent = c.fuel == 0
+    told.took = std.perf.now_ns() - started
+    told
+}
+
+fn Checker.member_at(mut c: Checker, p: project.Program, mut told: Told, id: u32, node: u32) {
+        let n = node_of(p, id, node)
+        match n.kind {
+            .Access => {
+                if p.path(id, node, 0) is .Some(_) { return }
+                let t = c.type_of(p, id, n.first)
+                c.tell(p, mut told, t, kid(p, id, node, .Name))
+            }
+            .QualifiedName => {
+                if p.path(id, node, 0) is .Some(_) { return }
+                if !in_type_query(p, id, node) { return }
+                let t = c.typeof_path(p, id, n.first)
+                c.tell(p, mut told, t, kid(p, id, node, .Name))
+            }
+            .ElementAccess => {
+                let key = kid(p, id, node, .Arg)
+                if key != 0 && node_of(p, id, key).kind is .Str | .TemplateFull { let t = c.type_of(p, id, n.first); c.tell(p, mut told, t, key) }
+            }
+            .IndexedAccess => {
+                let key = node_of(p, id, kid(p, id, node, .Arg))
+                if key.kind is .LiteralType && key.first != 0 && node_of(p, id, key.first).kind is .Str | .TemplateFull {
+                    let t = c.written(p, id, kid(p, id, node, .Expr), 0)
+                    c.tell(p, mut told, t, key.first)
+                }
+            }
+            .Object => c.tell_keys(p, mut told, node),
+            .ObjectPattern => {
+                let t = c.pattern_type(p, id, node)
+                let at = n.first
+                while at != 0 {
+                    let e = node_of(p, id, at)
+                    if e.kind is .BindingElement && !e.has(ts.REST) {
+                        let name = kid(p, id, at, .PropertyName)
+                        if name == 0 { name = kid(p, id, at, .Name) }
+                        c.tell(p, mut told, t, name)
+                    }
+                    at = e.next
+                }
+            }
+            .JsxOpening | .JsxSelfClosing => {
+                let list = kid(p, id, node, .Attributes)
+                if list == 0 || node_of(p, id, list).first == 0 { return }
+                let props = c.props_of_tag(p, id, node)
+                let at = node_of(p, id, list).first
+                while at != 0 {
+                    let a = node_of(p, id, at)
+                    if a.kind is .JsxAttribute { c.tell(p, mut told, props, kid(p, id, at, .Name)) }
+                    at = a.next
+                }
+            }
+            _ => {}
+        }
+}
+
+fn in_type_query(p: project.Program, unit: u32, id: u32) -> bool {
+    let at = id
+    while node_of(p, unit, at).kind is .QualifiedName { at = up(p, unit, at) }
+    node_of(p, unit, at).kind is .TypeQuery
+}
+
+/// Note what `name` is on a value of type `t`.
+fn Checker.tell(mut c: Checker, p: project.Program, mut told: Told, t: u32, name: u32) {
+    if name == 0 { return }
+    let kind = node_of(p, told.unit, name).kind
+    if !(kind is .Ident | .PrivateIdent | .Str | .TemplateFull | .Num | .JsxNamespacedName) { return }
+    let key = ts.key_name(p.unit(told.unit).source(), name)
+    let prop = c.property(p, t, key)
+    if prop == UNSURE_PROP { told.unsure.push(name); return }
+    if prop is ABSENT | ANY_PROP { return }
+    c.note(p, mut told, prop, name, false)
+}
+
+fn Checker.note(c: Checker, p: project.Program, mut told: Told, prop: u32, name: u32, contract: bool) {
+    let refs = c.props[prop.to_u64()].refs
+    let k: u64 = 0
+    while k < c.size(refs) {
+        let target = project.Ref { unit: c.item(refs, k), symbol: c.item(refs, k + 1) }
+        if (contract || !p.about(target.unit).library) && !(contract && in_literal(p, target)) { told.mentions.push(project.Mention { node: name, target }) }
+        k += 2
+    }
+}
+
+/// Whether a symbol is a member of an object literal: a value, not something others have to follow.
+fn in_literal(p: project.Program, r: project.Ref) -> bool {
+    let d = decl_of(p, r.unit, symbol_of(p, r).first)
+    node_of(p, r.unit, up(p, r.unit, d.node)).kind is .Object
+}
+
+/// Keys of an object literal that something else gives a meaning to.
+fn Checker.tell_keys(mut c: Checker, p: project.Program, mut told: Told, id: u32) {
+    let unit = told.unit
+    if node_of(p, unit, id).first == 0 { return }
+    let wanted = c.expected(p, unit, id, false)
+    if wanted == MISSING { return }
+    let t = c.narrowed_by_literal(p, unit, id, wanted)
+    let at = node_of(p, unit, id).first
+    while at != 0 {
+        let k = node_of(p, unit, at)
+        let name = kid(p, unit, at, .Name)
+        let shown = name
+        if node_of(p, unit, name).kind is .ComputedName { shown = node_of(p, unit, name).first; if !(node_of(p, unit, shown).kind is .Str | .TemplateFull) { shown = 0 } }
+        // `{ name }` is about the value; only when that is nobody's in particular is it about the contract.
+        if k.kind is .Shorthand { if p.path(unit, name, 0) is .Some(r) { if !p.about(r.unit).library { shown = 0 } } }
+        if shown != 0 && k.kind is .PropertyAssignment | .Method | .Getter | .Setter | .Shorthand {
+            let prop = c.property(p, t, ts.key_name(p.unit(unit).source(), shown))
+            if prop == UNSURE_PROP { told.unsure.push(shown) } else if prop > ANY_PROP { c.note(p, mut told, prop, shown, true) }
+        }
+        at = k.next
+    }
+}

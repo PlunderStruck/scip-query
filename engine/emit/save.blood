@@ -1,0 +1,628 @@
+namespace emit
+
+/// The tables, each followed by its indexes in the order `save` fills them.
+const DOCUMENTS: str = "CREATE TABLE documents (
+  id INTEGER PRIMARY KEY,
+  language TEXT,
+  relative_path TEXT NOT NULL UNIQUE,
+  hash INTEGER,
+  face INTEGER,
+  symbol_id INTEGER
+)"
+const CHUNKS: str = "CREATE TABLE chunks (
+  id INTEGER PRIMARY KEY,
+  document_id INTEGER NOT NULL,
+  chunk_index INTEGER NOT NULL,
+  start_line INTEGER NOT NULL,
+  end_line INTEGER NOT NULL,
+  occurrences BLOB NOT NULL,
+  FOREIGN KEY (document_id) REFERENCES documents(id)
+)"
+const SYMBOLS: str = "CREATE TABLE global_symbols (
+  id INTEGER PRIMARY KEY,
+  symbol TEXT NOT NULL UNIQUE,
+  display_name TEXT,
+  kind INTEGER,
+  documentation TEXT,
+  enclosing_symbol TEXT
+)"
+const MENTIONS: str = "CREATE TABLE mentions (
+  chunk_id INTEGER NOT NULL,
+  symbol_id INTEGER NOT NULL,
+  role INTEGER NOT NULL,
+  PRIMARY KEY (chunk_id, symbol_id, role),
+  FOREIGN KEY (chunk_id) REFERENCES chunks(id),
+  FOREIGN KEY (symbol_id) REFERENCES global_symbols(id)
+) WITHOUT ROWID"
+const BODIES: str = "CREATE TABLE defn_enclosing_ranges (
+  id INTEGER PRIMARY KEY,
+  document_id INTEGER NOT NULL,
+  symbol_id INTEGER NOT NULL,
+  start_line INTEGER NOT NULL,
+  start_char INTEGER NOT NULL,
+  end_line INTEGER NOT NULL,
+  end_char INTEGER NOT NULL,
+  exported INTEGER,
+  FOREIGN KEY (document_id) REFERENCES documents(id),
+  FOREIGN KEY (symbol_id) REFERENCES global_symbols(id)
+)"
+
+const FUNCTIONS: str = "CREATE TABLE functions (
+  id INTEGER PRIMARY KEY,
+  document_id INTEGER NOT NULL,
+  symbol_id INTEGER,
+  name TEXT NOT NULL,
+  start_line INTEGER NOT NULL,
+  start_char INTEGER NOT NULL,
+  end_line INTEGER NOT NULL,
+  end_char INTEGER NOT NULL,
+  traits INTEGER NOT NULL,
+  cyclomatic INTEGER NOT NULL,
+  cognitive INTEGER NOT NULL,
+  tokens INTEGER NOT NULL,
+  whole_hash INTEGER NOT NULL,
+  body_hash INTEGER NOT NULL,
+  shape_hash INTEGER NOT NULL,
+  points BLOB,
+  sketch BLOB,
+  FOREIGN KEY (document_id) REFERENCES documents(id)
+)"
+const IMPORTS_TABLE: str = "CREATE TABLE imports (
+  id INTEGER PRIMARY KEY,
+  document_id INTEGER NOT NULL,
+  line INTEGER NOT NULL,
+  form INTEGER NOT NULL,
+  types_only INTEGER NOT NULL,
+  leads INTEGER NOT NULL,
+  target_id INTEGER,
+  specifier TEXT NOT NULL,
+  FOREIGN KEY (document_id) REFERENCES documents(id)
+)"
+
+/// Pages and entries made from a run of documents.
+struct Part {
+    documents: Vec<(u64, u32)>
+    chunks: Vec<(u64, u32)>
+    lines: store.Branch
+    mentions: store.Branch
+    bodies: Vec<(u64, u32)>
+    functions: Vec<(u64, u32)>
+    imports: Vec<(u64, u32)>
+    spans: store.Branch
+    /// `symbol, role, chunk` of each mention and `symbol, body`, sorted.
+    by_symbol: Vec<u64>
+    bodies_by_symbol: Vec<u64>
+    /// `target, import` of each import of a project file.
+    by_target: Vec<u64>
+    spare: Vec<u32>
+    failed: bool
+}
+
+/// Pages made from a run of symbols.
+struct Slice { symbols: Vec<(u64, u32)>, names: store.Branch, called: Vec<Called>, mentions: store.Branch, spare: Vec<u32>, failed: bool }
+
+/// What went into a database.
+pub struct Saved { documents: u64, symbols: u64, names: u64, chunks: u64, mentions: u64, bodies: u64, functions: u64, imports: u64, pages: u64, failed: bool }
+
+/// Documents from `from` up to `to`, and the ids their first rows get.
+@derive(Copy)
+struct Run { from: u64, to: u64, chunk: u64, body: u64, function: u64, import_: u64, last: bool }
+
+/// Hash of everything the index says about a file.
+pub fn Doc.hash(d: Doc, p: project.Program, names: Names) -> u64 {
+    let h = hash_bytes(1, p.unit(d.unit).src)
+    for s in d.spots {
+        let n = names.of(s.unit, s.decl)
+        h = mix(h, s.lo.to_u64() << 32 | s.hi.to_u64())
+        h = mix(h, (if n == 0 { s.decl.to_u64() } else { names.hashes[n.to_u64() - 1] }) ^ s.use_.to_u64())
+    }
+    // An import that leads nowhere mentions nothing, but it matters where it leads.
+    for i in d.imports {
+        h = mix(h, i.leads.to_u64() << 8 | i.how.to_u64())
+        if i.how == NAMES_FILE && i.target != NO_UNIT { h = mix(h, hash_bytes(0, std.bytes.of_str(p.about(i.target).prefix))) }
+    }
+    // Small enough for a JavaScript number.
+    h >> 12
+}
+@overflow(wrap)
+fn mix(h: u64, x: u64) -> u64 { let m = (h ^ x) * 0xBF58476D1CE4E5B9; m ^ (m >> 31) }
+
+/// Write `docs`, with a hash of each, as a new SQLite database at `path`.
+pub fn save(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, path: str) -> Saved needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let first: u64 = 2
+    let disk = store.Disk { fd: std.sys.Fs.open(path, .Truncate)?, next: std.sync.Atomic.new(first) }
+    let runs = divide(docs, std.tasks.Tasks.width() * 2)
+    let parts = std.tasks.par_map(runs) { r => fill(p, docs, names, hashes, disk, r) }
+    let symbols = names.owners.len()
+    let slices: Vec<(u64, u64)> = []
+    let count = if symbols < 20000 { 1 } else { std.tasks.Tasks.width() * 2 }
+    for i in 0..count { slices.push((symbols * i / count, symbols * (i + 1) / count)) }
+    let made = std.tasks.par_map(slices) { s => slice(p, names, parts, disk, s, symbols) }
+
+    let w = store.Pages.new()
+    let saved = Saved { documents: docs.len(), symbols, names: 0, chunks: 0, mentions: 0, bodies: 0, functions: 0, imports: 0, pages: 0, failed: false }
+    let documents: Vec<(u64, u32)> = []
+    let chunks: Vec<(u64, u32)> = []
+    let bodies: Vec<(u64, u32)> = []
+    let functions: Vec<(u64, u32)> = []
+    let imported: Vec<(u64, u32)> = []
+    let by_target: Vec<u64> = []
+    let lines: Vec<store.Branch> = []
+    let mentions: Vec<store.Branch> = []
+    let spans: Vec<store.Branch> = []
+    let by_symbol: Vec<u64> = []
+    for part in move parts {
+        let x = move part
+        for e in x.documents { documents.push(e) }
+        for e in x.chunks { chunks.push(e) }
+        for e in x.bodies { bodies.push(e) }
+        for e in x.functions { functions.push(e) }
+        for e in x.imports { imported.push(e) }
+        by_target.append_copy(x.by_target)
+        saved.mentions += x.by_symbol.len()
+        by_symbol.append_copy(x.bodies_by_symbol)
+        for e in x.spare { w.spare.push(e) }
+        if x.failed { saved.failed = true }
+        lines.push(move x.lines)
+        mentions.push(move x.mentions)
+        spans.push(move x.spans)
+    }
+    let rows: Vec<(u64, u32)> = []
+    let named: Vec<store.Branch> = []
+    let called: Vec<Vec<Called>> = []
+    let users: Vec<store.Branch> = []
+    for one in move made {
+        let x = move one
+        for e in x.symbols { rows.push(e) }
+        for e in x.spare { w.spare.push(e) }
+        if x.failed { saved.failed = true }
+        named.push(move x.names)
+        called.push(move x.called)
+        users.push(move x.mentions)
+    }
+    for d in docs { saved.chunks += d.chunks.len(); saved.bodies += d.bodies.len(); saved.functions += d.functions.len(); saved.imports += d.imports.len() }
+
+    let schema: Vec<(str, str, str, u32, str)> = []
+    let documents_root = store.table_root(mut w, disk, documents)
+    schema.push(("table", "documents", "documents", documents_root, DOCUMENTS.clone()))
+    schema.push(("index", "sqlite_autoindex_documents_1", "documents", path_index(p, docs, mut w, disk), ""))
+    let chunks_root = store.table_root(mut w, disk, chunks)
+    schema.push(("table", "chunks", "chunks", chunks_root, CHUNKS.clone()))
+    let lines_root = store.index_root(mut w, disk, lines)
+    schema.push(("index", "idx_chunks_line_range", "chunks", lines_root, "CREATE INDEX idx_chunks_line_range ON chunks(document_id, start_line, end_line)"))
+    let symbols_root = store.table_root(mut w, disk, rows)
+    schema.push(("table", "global_symbols", "global_symbols", symbols_root, SYMBOLS.clone()))
+    if !names.ordered { named = [sorted_names(p, names, mut w, disk)] }
+    let names_root = store.index_root(mut w, disk, named)
+    schema.push(("index", "sqlite_autoindex_global_symbols_1", "global_symbols", names_root, ""))
+    for list in called { saved.names += list.len() }
+    schema.push(("index", "idx_global_symbols_name", "global_symbols", lookup_index(p, names, called, mut w, disk), "CREATE INDEX idx_global_symbols_name ON global_symbols(display_name COLLATE NOCASE) WHERE display_name IS NOT NULL"))
+    let mentions_root = store.index_root(mut w, disk, mentions)
+    schema.push(("table", "mentions", "mentions", mentions_root, MENTIONS.clone()))
+    let users_root = store.index_root(mut w, disk, users)
+    schema.push(("index", "idx_mentions_symbol_id_role", "mentions", users_root, "CREATE INDEX idx_mentions_symbol_id_role ON mentions(symbol_id, role)"))
+    let bodies_root = store.table_root(mut w, disk, bodies)
+    schema.push(("table", "defn_enclosing_ranges", "defn_enclosing_ranges", bodies_root, BODIES.clone()))
+    let owners_root = pair_index(by_symbol, mut w, disk)
+    schema.push(("index", "idx_defn_enclosing_ranges_symbol_id", "defn_enclosing_ranges", owners_root, "CREATE INDEX idx_defn_enclosing_ranges_symbol_id ON defn_enclosing_ranges(symbol_id)"))
+    let spans_root = store.index_root(mut w, disk, spans)
+    schema.push(("index", "idx_defn_enclosing_ranges_document", "defn_enclosing_ranges", spans_root, "CREATE INDEX idx_defn_enclosing_ranges_document ON defn_enclosing_ranges(document_id, start_line, end_line)"))
+    let functions_root = store.table_root(mut w, disk, functions)
+    schema.push(("table", "functions", "functions", functions_root, FUNCTIONS.clone()))
+    let functions_by_document: Vec<u64> = []
+    let imports_by_document: Vec<u64> = []
+    let modules: Vec<u64> = []
+    for i in 0..docs.len() {
+        for _k in 0..docs[i].functions.len() { functions_by_document.push((i + 1) << 32 | (functions_by_document.len() + 1)) }
+        for _k in 0..docs[i].imports.len() { imports_by_document.push((i + 1) << 32 | (imports_by_document.len() + 1)) }
+        modules.push(names.of(docs[i].unit, 0).to_u64() << 32 | (i + 1))
+    }
+    schema.push(("index", "idx_functions_document", "functions", pair_index(functions_by_document, mut w, disk), "CREATE INDEX idx_functions_document ON functions(document_id)"))
+    let imports_root = store.table_root(mut w, disk, imported)
+    schema.push(("table", "imports", "imports", imports_root, IMPORTS_TABLE.clone()))
+    schema.push(("index", "idx_imports_document", "imports", pair_index(imports_by_document, mut w, disk), "CREATE INDEX idx_imports_document ON imports(document_id)"))
+    schema.push(("index", "idx_imports_target", "imports", pair_index(by_target, mut w, disk), "CREATE INDEX idx_imports_target ON imports(target_id) WHERE target_id IS NOT NULL"))
+    schema.push(("index", "idx_documents_symbol", "documents", pair_index(modules, mut w, disk), "CREATE INDEX idx_documents_symbol ON documents(symbol_id)"))
+    let stats_root = statistics(saved, mut w, disk)
+    schema.push(("table", "sqlite_stat1", "sqlite_stat1", stats_root, "CREATE TABLE sqlite_stat1(tbl,idx,stat)"))
+    w.close(disk)
+    saved.pages = store.finish(mut w, disk, schema)
+    if w.failed { saved.failed = true }
+    let store.Disk { fd, next: _ } = move disk
+    std.sys.Fs.close(move fd)?
+    saved
+}
+
+/// Split documents into runs of about the same size, each starting where the ids before it end.
+fn divide(docs: Vec<Doc>, parts: u64) -> Vec<Run> {
+    let total: u64 = 0
+    for d in docs { total += d.spots.len() }
+    let count = std.num.min(parts, docs.len() / 4 + 1)
+    let out: Vec<Run> = []
+    let r = Run { from: 0, to: 0, chunk: 1, body: 1, function: 1, import_: 1, last: false }
+    let next = r
+    let seen: u64 = 0
+    for i in 0..docs.len() {
+        seen += docs[i].spots.len()
+        next.chunk += docs[i].chunks.len()
+        next.body += docs[i].bodies.len()
+        next.function += docs[i].functions.len()
+        next.import_ += docs[i].imports.len()
+        if seen * count >= total * (out.len() + 1) && i + 1 - r.from >= 2 && docs.len() - i > 2 {
+            r.to = i + 1
+            out.push(r)
+            r = next
+            r.from = i + 1
+        }
+    }
+    r.to = docs.len()
+    r.last = true
+    out.push(r)
+    out
+}
+
+/// Everything a run of documents puts into tables that follow the order of documents.
+fn fill(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, disk: store.Disk, r: Run) -> Part needs { std.sys.Fs } {
+    let w = store.Pages.new()
+    let documents = store.Rows.new()
+    let chunks = store.Rows.new()
+    let bodies = store.Rows.new()
+    let functions = store.Rows.new()
+    let imported = store.Rows.new()
+    let by_target: Vec<u64> = []
+    let function = r.function
+    let import_ = r.import_
+    let lines = store.Keys.new()
+    let mentions = store.Keys.new()
+    let spans = store.Keys.new()
+    let by_symbol: Vec<u64> = []
+    let bodies_by_symbol: Vec<u64> = []
+    let row = store.Record.new()
+    let out: Vec<u8> = []
+    let blob: Vec<u8> = []
+    let seen: Vec<u64> = []
+    let chunk = r.chunk
+    let body = r.body
+    for i in r.from..r.to {
+        let d = docs[i]
+        let u = p.unit(d.unit)
+        let id = i + 1
+        row.clear()
+        row.none()
+        row.text(b"typescript")
+        row.text(std.bytes.of_str(u.path))
+        row.int(hashes[i])
+        row.int(d.face)
+        row.int(names.of(d.unit, 0).to_u64())
+        row.into(mut out)
+        documents.add(mut w, disk, id, out)
+
+        let locals: Map<u32, u32> = Map.new()
+        let from: u64 = 0
+        for k in 0..d.chunks.len() {
+            let to = d.chunks[k].to_u64()
+            let start = d.lines.at(u.src, d.spots[from].lo).line.to_u64()
+            let end = d.lines.at(u.src, d.spots[to - 1].lo).line.to_u64()
+            seen.clear()
+            encode(d, u, names, from, to, mut locals, mut blob, mut seen)
+            row.clear()
+            row.none()
+            row.int(id)
+            row.int(k)
+            row.int(start)
+            row.int(end)
+            row.blob(blob)
+            row.into(mut out)
+            chunks.add(mut w, disk, chunk, out)
+            row.clear()
+            row.int(id)
+            row.int(start)
+            row.int(end)
+            row.int(chunk)
+            row.into(mut out)
+            lines.add(mut w, disk, out)
+            seen.sort_u64()
+            seen.dedup()
+            for at in 0..seen.len() {
+                let x = seen[at]
+                // Importing a name says nothing where something else is done with it too.
+                if (x & 3) == ROLE_IDLE && at != 0 && seen[at - 1] == x - ROLE_IDLE + ROLE_USE { continue }
+                if (x & 3) == ROLE_IDLE && at > 1 && seen[at - 2] == x - ROLE_IDLE + ROLE_USE { continue }
+                row.clear()
+                row.int(chunk)
+                row.int(x >> 2)
+                row.int(x & 3)
+                row.into(mut out)
+                mentions.add(mut w, disk, out)
+                by_symbol.push(x << 32 | chunk)
+            }
+            chunk += 1
+            from = to
+        }
+        for b in d.bodies {
+            let symbol = names.of(d.unit, b.decl).to_u64()
+            let a = d.lines.at(u.src, b.lo)
+            let z = d.lines.at(u.src, b.hi)
+            row.clear()
+            row.none()
+            row.int(id)
+            row.int(symbol)
+            row.int(a.line.to_u64())
+            row.int(a.column.to_u64())
+            row.int(z.line.to_u64())
+            row.int(z.column.to_u64())
+            row.int(b.exported.to_u64())
+            row.into(mut out)
+            bodies.add(mut w, disk, body, out)
+            bodies_by_symbol.push(symbol << 32 | body)
+            body += 1
+        }
+        for f in d.functions {
+            let a = d.lines.at(u.src, f.lo)
+            let z = d.lines.at(u.src, f.hi)
+            let symbol = if f.decl == 0 { 0 } else { names.of(d.unit, f.decl).to_u64() }
+            row.clear()
+            row.none()
+            row.int(id)
+            if symbol == 0 { row.none() } else { row.int(symbol) }
+            row.text(f.name)
+            row.int(a.line.to_u64())
+            row.int(a.column.to_u64())
+            row.int(z.line.to_u64())
+            row.int(z.column.to_u64())
+            row.int(f.traits.to_u64())
+            row.int(f.cyclomatic.to_u64())
+            row.int(f.cognitive.to_u64())
+            row.int(f.tokens.to_u64())
+            row.int(f.whole)
+            row.int(f.body)
+            row.int(f.shape)
+            if f.points.len() == 0 { row.none() } else { row.blob(f.points) }
+            if f.sketch.len() == 0 { row.none() } else { row.blob(f.sketch) }
+            row.into(mut out)
+            functions.add(mut w, disk, function, out)
+            function += 1
+        }
+        for m in d.imports {
+            let target = if m.target == NO_UNIT { 0 } else { names.of(m.target, 0).to_u64() }
+            row.clear()
+            row.none()
+            row.int(id)
+            row.int(d.lines.at(u.src, m.lo).line.to_u64())
+            row.int(m.how.to_u64())
+            row.int(if m.types { 1 } else { 0 })
+            row.int(m.leads.to_u64())
+            if target == 0 { row.none() } else { row.int(target); by_target.push(target << 32 | import_) }
+            row.text(u.src[m.lo.to_u64()..m.hi.to_u64()])
+            row.into(mut out)
+            imported.add(mut w, disk, import_, out)
+            import_ += 1
+        }
+        spans_of(d, u, id, body - d.bodies.len(), mut spans, mut w, disk)
+    }
+    by_symbol.sort_u64()
+    let open = !r.last
+    Part {
+        documents: documents.finish(mut w, disk), chunks: chunks.finish(mut w, disk), bodies: bodies.finish(mut w, disk),
+        functions: functions.finish(mut w, disk), imports: imported.finish(mut w, disk),
+        lines: lines.finish(mut w, disk, open), mentions: mentions.finish(mut w, disk, open), spans: spans.finish(mut w, disk, open),
+        by_symbol, bodies_by_symbol, by_target, spare: w.drain(disk), failed: w.failed,
+    }
+}
+
+/// Index entries for the bodies of one document, which start in order but may end in any.
+fn spans_of(d: Doc, u: project.Unit, id: u64, first: u64, mut spans: store.Keys, mut w: store.Pages, disk: store.Disk) needs { std.sys.Fs } {
+    let all: Vec<(u32, u32, u64)> = []
+    for i in 0..d.bodies.len() { all.push((d.lines.at(u.src, d.bodies[i].lo).line, d.lines.at(u.src, d.bodies[i].hi).line, first + i)) }
+    all.sort_unstable()
+    let row = store.Record.new()
+    let out: Vec<u8> = []
+    for x in all {
+        row.clear()
+        row.int(id)
+        row.int(x.0.to_u64())
+        row.int(x.1.to_u64())
+        row.int(x.2)
+        row.into(mut out)
+        spans.add(mut w, disk, out)
+    }
+}
+
+/// First byte of a chunk written here. A compressed chunk from another indexer starts with 0x28.
+const PLAIN: u8 = 1
+
+/// What a chunk does with a symbol, as `mentions.role` says it.
+const ROLE_USE: u64 = 0
+const ROLE_DEFINE: u64 = 1
+/// It imports or exports the symbol, goes through it to a member, or is part of its declaration: nothing that needs it.
+const ROLE_IDLE: u64 = 2
+
+/// Whether a declaration names itself, as a recursive function does.
+fn within_itself(u: project.Unit, unit: u32, s: Spot) -> bool {
+    if s.unit != unit || s.decl == 0 { return false }
+    let own = body_of(u, u.bound.decls[s.decl.to_u64()])
+    s.lo >= own.0 && s.lo < own.1
+}
+
+/// The names of a chunk, each as distance from the one before, length with how it is used, and symbol.
+fn encode(d: Doc, u: project.Unit, names: Names, from: u64, to: u64, mut locals: Map<u32, u32>, mut out: Vec<u8>, mut seen: Vec<u64>) {
+    out.clear()
+    out.push(PLAIN)
+    let line: u32 = 0
+    let column: u32 = 0
+    for i in from..to {
+        let s = d.spots[i]
+        let a = d.lines.at(u.src, s.lo)
+        let z = d.lines.at(u.src, s.hi)
+        store.push_varint(mut out, (a.line - line).to_u64())
+        store.push_varint(mut out, (if a.line == line { a.column - column } else { a.column }).to_u64())
+        line = a.line
+        column = a.column
+        let mark: u64 = (if s.use_ == DECLARES { 1 } else { 0 }) | (if z.line != a.line { 2 } else { 0 }) | s.use_.to_u64() << 2
+        if z.line == a.line { store.push_varint(mut out, (z.column - a.column).to_u64() << 5 | mark) }
+        else { store.push_varint(mut out, z.column.to_u64() << 5 | mark); store.push_varint(mut out, (z.line - a.line).to_u64()) }
+        let n = names.of(s.unit, s.decl)
+        if n == 0 {
+            let local = locals.get_cloned(s.decl) ?? 0xFFFFFFFF
+            if local == 0xFFFFFFFF { local = locals.len().to_u32(); locals.insert(s.decl, local) }
+            store.push_varint(mut out, local.to_u64() << 1 | 1)
+        } else {
+            store.push_varint(mut out, n.to_u64() << 1)
+            seen.push(n.to_u64() << 2 | (if s.use_ == DECLARES { ROLE_DEFINE } else if s.use_ is IMPORTS | EXPORTS | QUALIFIES || within_itself(u, d.unit, s) { ROLE_IDLE } else { ROLE_USE }))
+        }
+    }
+}
+
+/// Everything a run of symbols puts into tables that follow the order of symbols.
+fn slice(p: project.Program, names: Names, parts: Vec<Part>, disk: store.Disk, s: (u64, u64), total: u64) -> Slice needs { std.sys.Fs } {
+    let w = store.Pages.new()
+    let rows = store.Rows.new()
+    let keys = store.Keys.new()
+    let row = store.Record.new()
+    let out: Vec<u8> = []
+    let words: Vec<u8> = []
+    let prefix: Vec<u8> = []
+    let of: u32 = 0xFFFFFFFF
+    let called: Vec<Called> = []
+    for i in s.0..s.1 {
+        let owner = names.owners[i]
+        if owner.0 != of { of = owner.0; prefix = std.bytes.of_str(p.about(of).prefix) }
+        let name = tail(p, owner.0, owner.1)
+        words.clear()
+        words.push_bytes(b"```ts\n")
+        let told = heading(p, owner.0, owner.1, mut words)
+        words.push_bytes(b"\n```")
+        row.clear()
+        row.none()
+        row.joined(prefix, name)
+        let known_as = lookup_name(p, owner.0, owner.1)
+        if known_as.len() == 0 { row.none() } else { row.text(known_as); called.push(Called { letters: first_letters(known_as), symbol: i.to_u32() + 1 }) }
+        row.none()
+        if told { row.text(words) } else { row.none() }
+        row.none()
+        row.into(mut out)
+        rows.add(mut w, disk, i + 1, out)
+        if names.ordered {
+            row.clear()
+            row.joined(prefix, name)
+            row.int(i + 1)
+            row.into(mut out)
+            keys.add(mut w, disk, out)
+        }
+    }
+    let used: Vec<u64> = []
+    for part in parts {
+        let list = part.by_symbol
+        let from = lower(list, (s.0 + 1) << 34)
+        let to = lower(list, (s.1 + 1) << 34)
+        for k in from..to { used.push(list[k]) }
+    }
+    used.sort_u64()
+    let users = store.Keys.new()
+    for x in used {
+        row.clear()
+        row.int(x >> 34)
+        row.int(x >> 32 & 3)
+        row.int(x & 0xFFFFFFFF)
+        row.into(mut out)
+        users.add(mut w, disk, out)
+    }
+    let open = s.1 != total
+    Slice { symbols: rows.finish(mut w, disk), names: keys.finish(mut w, disk, open), called, mentions: users.finish(mut w, disk, open), spare: w.drain(disk), failed: w.failed }
+}
+
+fn lower(sorted: Vec<u64>, x: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = sorted.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if sorted[mid] < x { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+fn path_index(p: project.Program, docs: Vec<Doc>, mut w: store.Pages, disk: store.Disk) -> u32 needs { std.sys.Fs } {
+    let order: Vec<u32> = []
+    for i in 0..docs.len() { order.push(i.to_u32()) }
+    order.sort_by { a, b => p.about(docs[a.to_u64()].unit).path.cmp(p.about(docs[b.to_u64()].unit).path) }
+    let keys = store.Keys.new()
+    let row = store.Record.new()
+    let out: Vec<u8> = []
+    for i in order {
+        row.clear()
+        row.text(std.bytes.of_str(p.about(docs[i.to_u64()].unit).path))
+        row.int(i.to_u64() + 1)
+        row.into(mut out)
+        keys.add(mut w, disk, out)
+    }
+    store.index_root(mut w, disk, [keys.finish(mut w, disk, false)])
+}
+
+/// The index by name, for the rare project where one file's names start with another's whole name.
+fn sorted_names(p: project.Program, names: Names, mut w: store.Pages, disk: store.Disk) -> store.Branch needs { std.sys.Fs } {
+    let order: Vec<u32> = []
+    for i in 0..names.owners.len() { order.push(i.to_u32()) }
+    order.sort_by { a, b => if before(p, names.owners[a.to_u64()], names.owners[b.to_u64()]) { .Less } else if a == b { .Equal } else { .Greater } }
+    let keys = store.Keys.new()
+    let row = store.Record.new()
+    let out: Vec<u8> = []
+    for i in order {
+        let owner = names.owners[i.to_u64()]
+        row.clear()
+        row.joined(std.bytes.of_str(p.about(owner.0).prefix), tail(p, owner.0, owner.1))
+        row.int(i.to_u64() + 1)
+        row.into(mut out)
+        keys.add(mut w, disk, out)
+    }
+    keys.finish(mut w, disk, false)
+}
+
+/// An index of pairs, the key in the upper half.
+fn pair_index(pairs: Vec<u64>, mut w: store.Pages, disk: store.Disk) -> u32 needs { std.sys.Fs } {
+    let sorted = pairs.clone()
+    sorted.sort_u64()
+    let keys = store.Keys.new()
+    let row = store.Record.new()
+    let out: Vec<u8> = []
+    for x in sorted {
+        row.clear()
+        row.int(x >> 32)
+        row.int(x & 0xFFFFFFFF)
+        row.into(mut out)
+        keys.add(mut w, disk, out)
+    }
+    store.index_root(mut w, disk, [keys.finish(mut w, disk, false)])
+}
+
+/// Row counts for SQLite's planner, and how many rows share each key.
+fn statistics(s: Saved, mut w: store.Pages, disk: store.Disk) -> u32 needs { std.sys.Fs } {
+    let docs = std.num.max(s.documents, 1)
+    let chunks = std.num.max(s.chunks, 1)
+    let symbols = std.num.max(s.symbols, 1)
+    let known: Vec<(str, str, str)> = [
+        ("documents", "sqlite_autoindex_documents_1", "$docs 1"),
+        ("chunks", "idx_chunks_line_range", "$chunks ${chunks / docs + 1} 1 1"),
+        ("global_symbols", "sqlite_autoindex_global_symbols_1", "$symbols 1"),
+        ("global_symbols", "idx_global_symbols_name", "${s.names} 4"),
+        ("mentions", "mentions", "${s.mentions} ${s.mentions / chunks + 1} 1 1"),
+        ("mentions", "idx_mentions_symbol_id_role", "${s.mentions} ${s.mentions / symbols + 1} ${s.mentions / symbols + 1}"),
+        ("functions", "idx_functions_document", "${s.functions} ${s.functions / docs + 1}"),
+        ("imports", "idx_imports_document", "${s.imports} ${s.imports / docs + 1}"),
+        ("imports", "idx_imports_target", "${s.imports} ${s.imports / docs + 1}"),
+        ("documents", "idx_documents_symbol", "$docs 1"),
+        ("defn_enclosing_ranges", "idx_defn_enclosing_ranges_symbol_id", "${s.bodies} 1"),
+        ("defn_enclosing_ranges", "idx_defn_enclosing_ranges_document", "${s.bodies} ${s.bodies / docs + 1} 2 1"),
+    ]
+    let rows = store.Rows.new()
+    let row = store.Record.new()
+    let out: Vec<u8> = []
+    for i in 0..known.len() {
+        row.clear()
+        row.text(std.bytes.of_str(known[i].0))
+        row.text(std.bytes.of_str(known[i].1))
+        row.text(std.bytes.of_str(known[i].2))
+        row.into(mut out)
+        rows.add(mut w, disk, i + 1, out)
+    }
+    store.table_root(mut w, disk, rows.finish(mut w, disk))
+}

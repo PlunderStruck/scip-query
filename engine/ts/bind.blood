@@ -1,0 +1,478 @@
+namespace ts
+
+// What a name can stand for.
+pub const VALUE: u32 = 1
+pub const TYPE: u32 = 2
+pub const SPACES: u32 = 4
+/// Stands for something another module declares.
+pub const ALIAS: u32 = 8
+pub const ANY: u32 = 15
+/// Reached through its owner, not by its bare name.
+pub const MEMBER: u32 = 16
+/// On the class itself rather than its instances.
+pub const ON_CLASS: u32 = 32
+pub const EXPORTED: u32 = 64
+/// `const`, so its initializer is its value for good.
+pub const FIXED: u32 = 128
+/// Other files declare more of it.
+pub const SHARED: u32 = 256
+
+/// A piece of `Bound.names`.
+@derive(Copy)
+pub struct Span { at: u32, len: u32 }
+
+/// The name of something only its own file can mention.
+pub const NONE: Span = Span { at: 0, len: 0xFFFFFFFF }
+pub fn Span.exists(s: Span) -> bool { s.len != 0xFFFFFFFF }
+
+/// Everything a name stands for: one declaration, or several that merge.
+@derive(Copy)
+pub struct Symbol {
+    /// Hash of the name; 0 when only running the program tells it.
+    name: u64
+    flags: u32
+    table: u32
+    first: u32
+    last: u32
+    /// Next symbol whose name falls in the same slot.
+    chain: u32
+    /// Next symbol of the same table.
+    sibling: u32
+    /// For an alias, its import, counted from 1.
+    source: u32
+}
+
+@derive(Copy)
+pub struct Decl {
+    node: u32
+    name: u32
+    symbol: u32
+    /// Next declaration of the same symbol.
+    next: u32
+    /// Name that holds across files, after the file's own prefix.
+    text: Span
+    /// Table of its members, or 0.
+    members: u32
+}
+
+/// Names declared together: a block, a function, a class body. Tables inside it have ids up to `end`.
+@derive(Copy)
+pub struct Table { first: u32, last: u32, end: u32, parent: u32, node: u32 }
+
+/// `import` and `export … from`: a name in another module.
+@derive(Copy)
+pub struct Import { specifier: u32, name: u64, node: u32 }
+
+@derive(Copy)
+pub struct Specifier { hash: u64, node: u32 }
+
+@derive(Copy, Eq)
+@repr(u8)
+pub enum Via { Local, From, Star, All }
+
+@derive(Copy)
+pub struct Export {
+    /// Module block it is written in, or 0 for the file.
+    table: u32
+    name: u64
+    via: Via
+    /// The symbol for `Local`, the import otherwise.
+    target: u32
+}
+
+pub const DEFAULT_NAME: u64 = hash_name(b"default")
+/// `import * as x`
+pub const WHOLE: u64 = 1
+/// `import x = require(…)`
+pub const EQUALS: u64 = 2
+
+pub struct Bound {
+    symbols: Vec<Symbol>
+    decls: Vec<Decl>
+    tables: Vec<Table>
+    names: Vec<u8>
+    slots: Vec<u32>
+    parent: Vec<u32>
+    /// For a declaring node its declaration, for a name the symbol it stands for,
+    /// for a module path its specifier, for a literal its member table.
+    of: Vec<u32>
+    imports: Vec<Import>
+    specifiers: Vec<Specifier>
+    exports: Vec<Export>
+    /// Names no scope of the file explains.
+    free: Vec<Free>
+    is_module: bool
+}
+
+@derive(Copy)
+pub struct Free { node: u32, name: u64, meaning: u32 }
+
+@derive(Copy)
+pub struct Source { src: [u8], nodes: [Node] }
+
+@derive(Copy)
+priv struct Mention { node: u32, table: u32, meaning: u32, name: u64 }
+
+pub struct Binder {
+    b: Bound
+    mentions: Vec<Mention>
+    /// Hash state to number unnamed nodes from, per declaration that holds some.
+    places: Vec<u32>
+    counts: Counts
+    prefix_hash: u32
+    library: bool
+    script: bool
+    /// `infer` parameters waiting for the branch that sees them.
+    inferred: Vec<u32>
+}
+
+/// Where a node stands, as its children see it.
+@derive(Copy)
+pub struct At {
+    table: u32 = 0
+    /// Table `var` declares into, and the parameters it may restate.
+    hoist: u32 = 0
+    params: u32 = 0
+    /// Lasting name of the parent, and of whatever the type around here annotates.
+    of: Span = Span { at: 0, len: 0 }
+    annotates: Span = Span { at: 0, len: 0 }
+    /// Where unnamed nodes are counted, and the node that starts the body's own count.
+    place: u32 = 0
+    body: u32 = 0
+    /// The parent is a declaration unnamed nodes are counted from.
+    owner: bool = false
+    /// Declarations here belong to the module.
+    top: bool = true
+    /// Table members go to.
+    members: u32 = 0
+    /// Where a pattern's names go, their flags, and their owner's name.
+    names_in: u32 = 0
+    name_flags: u32 = 0
+    names_of: Span = Span { at: 0, len: 0 }
+    /// Flags of the statement around.
+    outer: u16 = 0
+    /// Value of `export default`, when it is a function.
+    default_value: u32 = 0
+}
+
+/// 64-bit hash of a name. Names are compared by it alone.
+@overflow(wrap)
+pub fn hash_name(text: [u8]) -> u64 {
+    let h: u64 = 0xcbf29ce484222325 ^ text.len()
+    for i in 0..text.len() { h = (h ^ text[i].to_u64()) * 0x9E3779B97F4A7C15; h = h ^ (h >> 29) }
+    h | 0x100
+}
+
+/// FNV-1a over the UTF-16 units of `text`.
+@overflow(wrap)
+pub fn hash_text(state: u32, text: [u8]) -> u32 {
+    let h = state
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text[i].to_u32()
+        if c < 128 { h = (h ^ c) * 0x01000193; i += 1; continue }
+        let size: u64 = if c < 0xE0 { 2 } else if c < 0xF0 { 3 } else { 4 }
+        if i + size > text.len() { return h }
+        let point: u32 = if size == 2 { c & 31 } else if size == 3 { c & 15 } else { c & 7 }
+        for k in 1..size { point = (point << 6) | (text[i + k].to_u32() & 63) }
+        if point < 0x10000 { h = (h ^ point) * 0x01000193 }
+        else {
+            h = (h ^ (0xD800 + ((point - 0x10000) >> 10))) * 0x01000193
+            h = (h ^ (0xDC00 + ((point - 0x10000) & 1023))) * 0x01000193
+        }
+        i += size
+    }
+    h
+}
+pub const HASH_START: u32 = 0x811c9dc5
+
+/// Counters keyed by place and name.
+struct Counts { keys: Vec<u64>, values: Vec<u32>, used: u64 }
+
+fn Counts.new() -> Counts { Counts { keys: Vec.filled(64, 0), values: Vec.filled(64, 0), used: 0 } }
+
+/// How often `key` came before.
+@overflow(wrap)
+fn Counts.next(mut c: Counts, key: u64) -> u32 {
+    if c.used * 2 >= c.keys.len() {
+        let bigger = Counts { keys: Vec.filled(c.keys.len() * 4, 0), values: Vec.filled(c.keys.len() * 4, 0), used: c.used }
+        for i in 0..c.keys.len() {
+            if c.keys[i] != 0 {
+                let at = bigger.slot(c.keys[i])
+                bigger.keys[at] = c.keys[i]
+                bigger.values[at] = c.values[i]
+            }
+        }
+        std.mem.swap(mut c, mut bigger)
+    }
+    let at = c.slot(key)
+    if c.keys[at] == 0 { c.keys[at] = key; c.used += 1 }
+    let n = c.values[at]
+    c.values[at] = n + 1
+    n
+}
+
+@overflow(wrap)
+fn Counts.slot(c: Counts, key: u64) -> u64 {
+    let mask = c.keys.len() - 1
+    let at = (key * 0x9E3779B97F4A7C15 >> 20) & mask
+    while c.keys[at] != 0 && c.keys[at] != key { at = (at + 1) & mask }
+    at
+}
+
+@derive(Copy, Eq)
+@repr(u8)
+priv enum Style { Type, Term, Method, Meta, Param, TypeParam, Space, Getter, Setter }
+
+/// Name everything `tree` declares and find what its names stand for.
+/// `prefix` starts the lasting name of whatever the file declares.
+pub fn bind(src: [u8], tree: Tree, prefix: [u8], library: bool, script: bool) -> Bound {
+    let count = tree.nodes.len()
+    let slots: u64 = 64
+    while slots < count / 12 { slots *= 2 }
+    let b = Binder {
+        b: Bound {
+            symbols: Vec.with_capacity(count / 16 + 8),
+            decls: Vec.with_capacity(count / 16 + 8),
+            tables: Vec.with_capacity(count / 24 + 8),
+            names: Vec.with_capacity(count),
+            slots: Vec.filled(slots, 0),
+            parent: Vec.filled(count, 0),
+            of: Vec.filled(count, 0),
+            imports: [], specifiers: [], exports: [], free: [],
+            is_module: false,
+        },
+        mentions: Vec.with_capacity(count / 4 + 8),
+        places: [],
+        counts: Counts.new(),
+        prefix_hash: hash_text(HASH_START, prefix),
+        library,
+        script,
+        inferred: [],
+    }
+    for id in 1..count {
+        let at = tree.nodes[id].first
+        while at != 0 {
+            b.b.parent[at.to_u64()] = id.to_u32()
+            at = tree.nodes[at.to_u64()].next
+        }
+    }
+    b.b.symbols.push(Symbol { name: 0, flags: SPACES, table: 0, first: 0, last: 0, chain: 0, sibling: 0, source: 0 })
+    b.b.decls.push(Decl { node: tree.root, name: 0, symbol: 0, next: 0, text: Span { at: 0, len: 0 }, members: 0 })
+    b.b.tables.push(Table { first: 0, last: 0, end: 0, parent: 0, node: tree.root })
+    b.b.of[tree.root.to_u64()] = 0
+    let s = Source { src, nodes: tree.nodes }
+    let c = At {}
+    c.place = b.place(Span { at: 0, len: 0 })
+    b.children(s, tree.root, c)
+    b.close(0)
+    b.resolve()
+    b.finish()
+}
+
+fn Binder.finish(move b: Binder) -> Bound { b.b }
+
+// Tables, symbols and declarations
+
+fn Binder.open(mut b: Binder, parent: u32, node: u32) -> u32 {
+    let id = b.b.tables.len().to_u32()
+    b.b.tables.push(Table { first: 0, last: 0, end: id, parent, node })
+    id
+}
+fn Binder.close(mut b: Binder, table: u32) { b.b.tables[table.to_u64()].end = b.b.tables.len().to_u32() - 1 }
+
+/// Where names in scope start. Scopes are searched by name alone.
+@inline
+fn Bound.scope_slot(b: Bound, name: u64) -> u64 { name >> 8 & (b.slots.len() - 1) }
+/// Where members start. Thousands of objects may have the same keys, so their table counts too.
+@inline @overflow(wrap)
+fn Bound.member_slot(b: Bound, table: u32, name: u64) -> u64 { ((name >> 8) ^ ((table.to_u64() + 1) * 0x9E3779B1)) & (b.slots.len() - 1) }
+
+/// The symbol `name` has in `table`, or 0.
+@inline
+pub fn Bound.find(b: Bound, table: u32, name: u64, on_class: bool) -> u32 {
+    let found = b.find_from(b.member_slot(table, name), table, name, on_class)
+    if found != 0 { found } else { b.find_from(b.scope_slot(name), table, name, on_class) }
+}
+
+@inline
+fn Bound.find_from(b: Bound, slot: u64, table: u32, name: u64, on_class: bool) -> u32 {
+    let at = b.slots[slot]
+    while at != 0 {
+        let s = b.symbols[at.to_u64()]
+        if s.name == name && s.table == table && ((s.flags & ON_CLASS) != 0) == on_class { return at }
+        at = s.chain
+    }
+    0
+}
+
+fn Binder.symbol(mut b: Binder, table: u32, name: u64, flags: u32) -> u32 {
+    let id = b.b.symbols.len().to_u32()
+    let slot = if (flags & MEMBER) != 0 { b.b.member_slot(table, name) } else { b.b.scope_slot(name) }
+    b.b.symbols.push(Symbol { name, flags, table, first: 0, last: 0, chain: b.b.slots[slot], sibling: 0, source: 0 })
+    if table == 0 && (flags & EXPORTED) != 0 { b.b.is_module = true }
+    if name != 0 { b.b.slots[slot] = id }
+    let last = b.b.tables[table.to_u64()].last
+    if last == 0 { b.b.tables[table.to_u64()].first = id } else { b.b.symbols[last.to_u64()].sibling = id }
+    b.b.tables[table.to_u64()].last = id
+    id
+}
+
+/// Record that `node` declares `name` in `table`. Declarations sharing a name merge.
+fn Binder.declare(mut b: Binder, table: u32, name: u64, flags: u32, node: u32, name_node: u32, text: Span) -> u32 {
+    let symbol = if name == 0 { 0 } else { b.b.find(table, name, (flags & ON_CLASS) != 0) }
+    if symbol == 0 { symbol = b.symbol(table, name, flags) }
+    b.attach(symbol, flags, node, name_node, text)
+}
+
+fn Binder.attach(mut b: Binder, symbol: u32, flags: u32, node: u32, name_node: u32, text: Span) -> u32 {
+    let id = b.b.decls.len().to_u32()
+    b.b.decls.push(Decl { node, name: name_node, symbol, next: 0, text, members: 0 })
+    let s = b.b.symbols[symbol.to_u64()]
+    s.flags |= flags
+    if s.first == 0 { s.first = id } else { b.b.decls[s.last.to_u64()].next = id }
+    s.last = id
+    b.b.symbols[symbol.to_u64()] = s
+    b.b.of[node.to_u64()] = id
+    id
+}
+
+@inline
+fn Binder.mention(mut b: Binder, s: Source, node: u32, table: u32, meaning: u32) {
+    b.mentions.push(Mention { node, table, meaning, name: hash_name(text(s.src, s.nodes[node.to_u64()])) })
+}
+
+/// Find each mentioned name in the scopes around it.
+fn Binder.resolve(mut b: Binder) {
+    for i in 0..b.mentions.len() {
+        let m = b.mentions[i]
+        let best: u32 = 0
+        let nearest: u32 = 0
+        let at = b.b.slots[b.b.scope_slot(m.name)]
+        while at != 0 {
+            let s = b.b.symbols[at.to_u64()]
+            if s.name == m.name && (s.flags & MEMBER) == 0 && (s.flags & (m.meaning | ALIAS)) != 0
+                && s.table <= m.table && (best == 0 || s.table >= nearest) && m.table <= b.b.tables[s.table.to_u64()].end {
+                best = at
+                nearest = s.table
+            }
+            at = s.chain
+        }
+        b.b.of[m.node.to_u64()] = best
+        if best == 0 { b.b.free.push(Free { node: m.node, name: m.name, meaning: m.meaning }) }
+    }
+}
+
+// Names that last
+
+priv fn is_plain(name: [u8]) -> bool {
+    for i in 0..name.len() {
+        let c = name[i]
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c is '_' | '$' | '+' | '-') { return false }
+    }
+    name.len() != 0
+}
+
+/// Append `name`, quoted when it is more than a word.
+pub fn push_name(mut out: Vec<u8>, name: [u8], number: u32, numbered: bool) {
+    let plain = is_plain(name)
+    if !plain { out.push('`') }
+    if plain { out.push_bytes(name) }
+    else { for i in 0..name.len() { if name[i] == '`' { out.push('`') }; out.push(name[i]) } }
+    if numbered { out.push('$'); out.push_u64(number.to_u64()) }
+    if !plain { out.push('`') }
+}
+
+fn Binder.name(mut b: Binder, owner: Span, name: [u8], style: Style) -> Span {
+    if !owner.exists() { return NONE }
+    let at = b.b.names.len()
+    for i in 0..owner.len.to_u64() { let c = b.b.names[owner.at.to_u64() + i]; b.b.names.push(c) }
+    if style is .Param { b.b.names.push('(') } else if style is .TypeParam { b.b.names.push('[') }
+    if style is .Getter | .Setter {
+        b.b.names.push_bytes(if style is .Getter { b"`<get>" } else { b"`<set>" })
+        for i in 0..name.len() { if name[i] == '`' { b.b.names.push('`') }; b.b.names.push(name[i]) }
+        b.b.names.push('`')
+    } else { push_name(mut b.b.names, name, 0, false) }
+    match style {
+        .Type => b.b.names.push('#'),
+        .Term => b.b.names.push('.'),
+        .Method | .Getter | .Setter => b.b.names.push_bytes(b"()."),
+        .Meta => b.b.names.push(':'),
+        .Param => b.b.names.push(')'),
+        .TypeParam => b.b.names.push(']'),
+        .Space => b.b.names.push('/'),
+    }
+    Span { at: at.to_u32(), len: (b.b.names.len() - at).to_u32() }
+}
+
+/// Start counting unnamed nodes in the heading and in the body of the declaration called `owner`.
+fn Binder.place(mut b: Binder, owner: Span) -> u32 {
+    let id = b.places.len().to_u32()
+    let state = b.prefix_hash
+    if owner.exists() { state = hash_text(state, b.b.names.view_of()[owner.at.to_u64()..(owner.at + owner.len).to_u64()]) }
+    b.places.push(hash_text(state, b" heading "))
+    b.places.push(hash_text(state, b" body "))
+    id
+}
+
+/// `name$123:` for something without a lasting name of its own, told apart by where it stands.
+fn Binder.counted(mut b: Binder, s: Source, node: u32, owner: Span, name: [u8], key: u64, place: u32) -> Span {
+    let number: u32 = 0
+    if b.library { number = s.nodes[node.to_u64()].lo }
+    else {
+        let ordinal = b.counts.next(key ^ (place.to_u64() + 1).wrapping_mul(0xD6E8FEB86659FD93))
+        let digits: Vec<u8> = []
+        digits.push_u64(ordinal.to_u64())
+        number = hash_text(b.places[place.to_u64()], digits) >> 1
+    }
+    let at = b.b.names.len()
+    if owner.exists() { for i in 0..owner.len.to_u64() { let c = b.b.names[owner.at.to_u64() + i]; b.b.names.push(c) } }
+    push_name(mut b.b.names, name, number, true)
+    b.b.names.push(':')
+    Span { at: at.to_u32(), len: (b.b.names.len() - at).to_u32() }
+}
+
+/// What a property key is looked up by: its text without quotes, or 0 when it is computed.
+pub fn key_name(s: Source, id: u32) -> u64 {
+    if id == 0 { return 0 }
+    let n = s.nodes[id.to_u64()]
+    match n.kind {
+        .Ident | .PrivateIdent | .Num => hash_name(text(s.src, n)),
+        .Str | .TemplateFull => literal_name(s, n),
+        .ComputedName => {
+            if n.first == 0 { return 0 }
+            let inner = s.nodes[n.first.to_u64()]
+            if inner.kind is .Str | .TemplateFull | .Num { return key_name(s, n.first) }
+            // `[Symbol.iterator]`
+            let t = text(s.src, inner)
+            if !(inner.kind is .Access) || t.len() < 8 || !std.slice.eq(t[0..7], b"Symbol.") { return 0 }
+            let named: Vec<u8> = ['@']
+            named.push_bytes(t)
+            hash_name(named)
+        }
+        _ => 0,
+    }
+}
+
+priv fn literal_name(s: Source, n: Node) -> u64 {
+    if n.hi < n.lo + 2 { return 0 }
+    let inner = s.src[n.lo.to_u64() + 1..n.hi.to_u64() - 1]
+    for i in 0..inner.len() { if inner[i] == '\\' { return hash_name(plain_text(inner)) } }
+    hash_name(inner)
+}
+
+/// The simple escapes; names rarely hold others.
+pub fn plain_text(text: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text[i]
+        if c == '\\' && i + 1 < text.len() {
+            i += 1
+            c = match text[i] { 'n' => '\n', 't' => '\t', 'r' => '\r', _ => text[i] }
+        }
+        out.push(c)
+        i += 1
+    }
+    out
+}

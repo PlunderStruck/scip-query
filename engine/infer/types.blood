@@ -1,0 +1,541 @@
+namespace infer
+
+/// What a type is. Anything the engine cannot work out for certain is `Unsure`, and nothing is claimed about it.
+@derive(Copy, Eq, Ord, Show)
+@repr(u8)
+pub enum Is {
+    Unsure, Any, Unknown, Never, Undefined, Null, Void,
+    String, Number, BigInt, Boolean, EsSymbol, NonPrimitive,
+    /// A string or number literal: `a` is its text.
+    Text, Digits,
+    True, False,
+    /// `unique symbol` declared by symbol `b` of unit `a`.
+    Unique,
+    /// Instance of an interface, class or enum: unit `a`, symbol `b`, arguments `c`.
+    Named,
+    /// A type parameter: unit `a`, symbol `b`.
+    Param,
+    /// `this` inside class or interface `b` of unit `a`.
+    Self_,
+    /// Whatever node `b` of unit `a` describes, with parameters replaced by mapper `c`.
+    Shape,
+    /// The value a declaration makes: unit `a`, symbol `b`, mapper `c`. Symbol 0 is the module itself.
+    Value,
+    EnumMember,
+    /// List `a`.
+    Union, Both,
+    /// Elements `a`, how each is held `b`, read-only `c`.
+    Tuple,
+    /// Waiting for a parameter to become known.
+    KeyOf, At, Cond, Pattern,
+    /// An alias met while it is being defined: unit `a`, symbol `b`, arguments `c`.
+    Later,
+    /// The type a homomorphic mapped type was made from: value type `a`, mapped type `b`.
+    Reversed,
+}
+
+@derive(Copy, Eq)
+pub struct Type { is_: Is, open: bool, a: u32, b: u32, c: u32 }
+
+pub const UNSURE: u32 = 0
+pub const ANY: u32 = 1
+pub const UNKNOWN: u32 = 2
+pub const NEVER: u32 = 3
+pub const UNDEFINED: u32 = 4
+pub const NULL: u32 = 5
+pub const VOID: u32 = 6
+pub const STRING: u32 = 7
+pub const NUMBER: u32 = 8
+pub const BIGINT: u32 = 9
+pub const BOOLEAN: u32 = 10
+pub const ES_SYMBOL: u32 = 11
+pub const NON_PRIMITIVE: u32 = 12
+pub const TRUE: u32 = 13
+pub const FALSE: u32 = 14
+
+/// How a tuple holds an element.
+pub const REQUIRED: u32 = 0
+pub const OPTIONAL: u32 = 1
+pub const SPREAD: u32 = 2
+
+pub const MISSING: u32 = 0xFFFFFFFF
+
+/// A map from 64-bit keys to ids. Keys are hashes and are trusted to differ.
+pub struct Memo {
+    keys: Vec<u64>
+    values: Vec<u32>
+    /// Places in use, so that emptying a large table costs only what was put in.
+    places: Vec<u32>
+}
+
+pub fn Memo.new(size: u64) -> Memo { Memo { keys: Vec.filled(size, 0), values: Vec.filled(size, 0), places: [] } }
+
+pub fn Memo.clear(mut m: Memo) {
+    for at in m.places { m.keys[at.to_u64()] = 0 }
+    m.places.clear()
+}
+
+@inline @overflow(wrap)
+fn Memo.slot(m: Memo, key: u64) -> u64 {
+    let mask = m.keys.len() - 1
+    let at = ((key * 0x9E3779B97F4A7C15) >> 24) & mask
+    while m.keys[at] != 0 && m.keys[at] != key { at = (at + 1) & mask }
+    at
+}
+
+@inline
+pub fn Memo.get(m: Memo, key: u64) -> u32 {
+    let at = m.slot(key)
+    if m.keys[at] == 0 { MISSING } else { m.values[at] }
+}
+
+pub fn Memo.put(mut m: Memo, key: u64, value: u32) {
+    if m.places.len() * 2 >= m.keys.len() {
+        let bigger = Memo.new(m.keys.len() * 2)
+        for i in 0..m.keys.len() {
+            if m.keys[i] != 0 {
+                let at = bigger.slot(m.keys[i])
+                bigger.keys[at] = m.keys[i]
+                bigger.values[at] = m.values[i]
+                bigger.places.push(at.to_u32())
+            }
+        }
+        std.mem.swap(mut m, mut bigger)
+    }
+    let at = m.slot(key)
+    if m.keys[at] == 0 { m.keys[at] = key; m.places.push(at.to_u32()) }
+    m.values[at] = value
+}
+
+@inline @overflow(wrap)
+pub fn mix(a: u64, b: u64) -> u64 {
+    let h = (a ^ (b * 0xD6E8FEB86659FD93)) * 0x9E3779B97F4A7C15
+    (h ^ (h >> 31)) | 1
+}
+@inline
+pub fn pair(a: u32, b: u32) -> u64 { ((a.to_u64() + 1) << 32) | b.to_u64() }
+
+@derive(Copy)
+struct Run { at: u32, len: u32 }
+
+/// Works out types for one worker. Everything it learns is kept, so a type is worked out once.
+pub struct Checker {
+    types: Vec<Type>
+    type_ids: Memo
+    /// Lists of ids, each stored once. List 0 is empty.
+    items: Vec<u32>
+    runs: Vec<Run>
+    run_ids: Memo
+    texts: Vec<Run>
+    letters: Vec<u8>
+    hashes: Vec<u64>
+    text_ids: Memo
+    props: Vec<Prop>
+    prop_ids: Memo
+    /// Types of nodes and symbols.
+    node_types: Memo
+    symbol_types: Memo
+    expression_types: Memo
+    name_lists: Memo
+    /// Parameters of functions passed to a call, once the call says what they are.
+    given: Memo
+    calls: Vec<Call>
+    call_ids: Memo
+    /// Aliases and values being worked out right now.
+    busy: Memo
+    /// Counts answers cut short because they depend on themselves.
+    cut: u64
+    depth: u64
+    fuel: u64
+    related: Memo
+    /// What is being compared or learned from right now, to notice types that only grow.
+    nested: Vec<u64>
+    learned: Memo
+    guesses: u32
+    facts: Vec<Facts>
+    fact_ids: Memo
+    known: Known
+    /// Notes on how a type was reached, kept only for `explain`.
+    tracing: bool
+    trace: str
+}
+
+/// Types the language itself relies on.
+@derive(Copy)
+pub struct Known {
+    array: project.Ref, readonly_array: project.Ref, promise: project.Ref, promise_like: project.Ref,
+    string: project.Ref, number: project.Ref, boolean: project.Ref, bigint: project.Ref, symbol: project.Ref,
+    function: project.Ref, object: project.Ref, regexp: project.Ref, map: project.Ref, set: project.Ref,
+    error: project.Ref, meta: project.Ref,
+}
+
+pub const NOWHERE: project.Ref = project.Ref { unit: 0xFFFFFFFF, symbol: 0 }
+
+pub fn Checker.new(p: project.Program) -> Checker {
+    let c = Checker {
+        types: Vec.with_capacity(4096), type_ids: Memo.new(8192),
+        items: Vec.with_capacity(8192), runs: [], run_ids: Memo.new(4096),
+        texts: [], letters: [], hashes: [], text_ids: Memo.new(4096),
+        props: [], prop_ids: Memo.new(8192),
+        node_types: Memo.new(8192), symbol_types: Memo.new(4096), expression_types: Memo.new(8192), name_lists: Memo.new(1024),
+        given: Memo.new(1024), calls: [], call_ids: Memo.new(1024), busy: Memo.new(256),
+        cut: 0, depth: 0, fuel: 0, related: Memo.new(4096), nested: [], learned: Memo.new(4096), guesses: 0, facts: [], fact_ids: Memo.new(64), tracing: false, trace: "",
+        known: Known {
+            array: global(p, b"Array"), readonly_array: global(p, b"ReadonlyArray"), promise: global(p, b"Promise"), promise_like: global(p, b"PromiseLike"),
+            string: global(p, b"String"), number: global(p, b"Number"), boolean: global(p, b"Boolean"), bigint: global(p, b"BigInt"), symbol: global(p, b"Symbol"),
+            function: global(p, b"Function"), object: global(p, b"Object"), regexp: global(p, b"RegExp"), map: global(p, b"Map"), set: global(p, b"Set"),
+            error: global(p, b"Error"), meta: global(p, b"ImportMeta"),
+        },
+    }
+    c.start()
+    c
+}
+
+/// Forget everything, so that what comes next does not depend on what came before.
+pub fn Checker.reset(mut c: Checker) {
+    c.types.clear()
+    c.items.clear()
+    c.runs.clear()
+    c.texts.clear()
+    c.letters.clear()
+    c.hashes.clear()
+    c.props.clear()
+    c.calls.clear()
+    c.nested.clear()
+    c.facts.clear()
+    c.type_ids.clear()
+    c.run_ids.clear()
+    c.text_ids.clear()
+    c.prop_ids.clear()
+    c.node_types.clear()
+    c.symbol_types.clear()
+    c.expression_types.clear()
+    c.name_lists.clear()
+    c.given.clear()
+    c.call_ids.clear()
+    c.busy.clear()
+    c.related.clear()
+    c.learned.clear()
+    c.fact_ids.clear()
+    c.cut = 0
+    c.depth = 0
+    c.guesses = 0
+    c.start()
+}
+
+/// The entries every number below a certain one stands for.
+fn Checker.start(mut c: Checker) {
+    c.runs.push(Run { at: 0, len: 0 })
+    c.texts.push(Run { at: 0, len: 0 })
+    c.hashes.push(0)
+    for _i in 0..3 { c.props.push(Prop.none()) }
+    let plain: [Is; 15] = [.Unsure, .Any, .Unknown, .Never, .Undefined, .Null, .Void, .String, .Number, .BigInt, .Boolean, .EsSymbol, .NonPrimitive, .True, .False]
+    for k in plain { c.types.push(Type { is_: k, open: false, a: 0, b: 0, c: 0 }) }
+}
+
+fn global(p: project.Program, name: [u8]) -> project.Ref {
+    if p.globals.get_view(ts.hash_name(name)) is .Some(refs) { return refs[0] }
+    NOWHERE
+}
+
+@inline
+pub fn Checker.at(c: Checker, t: u32) -> Type { c.types[t.to_u64()] }
+
+fn Checker.make(mut c: Checker, k: Is, open: bool, a: u32, b: u32, d: u32) -> u32 {
+    let key = mix(mix(pair(a, b), d.to_u64() + 1), kind_number(k))
+    let known = c.type_ids.get(key)
+    if known != MISSING { return known }
+    let id = c.types.len().to_u32()
+    c.types.push(Type { is_: k, open, a, b, c: d })
+    c.type_ids.put(key, id)
+    id
+}
+
+fn kind_number(k: Is) -> u64 {
+    match k {
+        .Text => 1, .Digits => 2, .Unique => 3, .Named => 4, .Param => 5, .Self_ => 6, .Shape => 7, .Value => 8, .EnumMember => 9,
+        .Union => 10, .Both => 11, .Tuple => 12, .KeyOf => 13, .At => 14, .Cond => 15, .Pattern => 16, .Later => 17, .Reversed => 18,
+        _ => 0,
+    }
+}
+
+// Lists
+
+pub fn Checker.list(mut c: Checker, ids: Vec<u32>) -> u32 {
+    if ids.len() == 0 { return 0 }
+    let key: u64 = ids.len()
+    for i in 0..ids.len() { key = mix(key, ids[i].to_u64() + 1) }
+    let known = c.run_ids.get(key)
+    if known != MISSING { return known }
+    let id = c.runs.len().to_u32()
+    c.runs.push(Run { at: c.items.len().to_u32(), len: ids.len().to_u32() })
+    for i in 0..ids.len() { c.items.push(ids[i]) }
+    c.run_ids.put(key, id)
+    id
+}
+@inline
+pub fn Checker.size(c: Checker, list: u32) -> u64 { c.runs[list.to_u64()].len.to_u64() }
+@inline
+pub fn Checker.item(c: Checker, list: u32, i: u64) -> u32 { c.items[c.runs[list.to_u64()].at.to_u64() + i] }
+pub fn Checker.taken(c: Checker, list: u32) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(c.size(list))
+    for i in 0..c.size(list) { out.push(c.item(list, i)) }
+    out
+}
+
+/// Whether anything in a list still depends on a type parameter.
+fn Checker.any_open(c: Checker, list: u32) -> bool {
+    for i in 0..c.size(list) { if c.types[c.item(list, i).to_u64()].open { return true } }
+    false
+}
+
+// Text
+
+pub fn Checker.text(mut c: Checker, bytes: [u8]) -> u32 {
+    let hash = ts.hash_name(bytes)
+    let known = c.text_ids.get(hash)
+    if known != MISSING { return known }
+    let id = c.texts.len().to_u32()
+    c.texts.push(Run { at: c.letters.len().to_u32(), len: bytes.len().to_u32() })
+    for i in 0..bytes.len() { c.letters.push(bytes[i]) }
+    c.hashes.push(hash)
+    c.text_ids.put(hash, id)
+    id
+}
+pub fn Checker.letters_of(c: Checker, text: u32) -> Vec<u8> {
+    let r = c.texts[text.to_u64()]
+    let out: Vec<u8> = Vec.with_capacity(r.len.to_u64())
+    for i in 0..r.len.to_u64() { out.push(c.letters[r.at.to_u64() + i]) }
+    out
+}
+@inline
+pub fn Checker.hash(c: Checker, text: u32) -> u64 { c.hashes[text.to_u64()] }
+
+// Making types
+
+pub fn Checker.literal(mut c: Checker, bytes: [u8]) -> u32 { let id = c.text(bytes); c.make(.Text, false, id, 0, 0) }
+pub fn Checker.digits(mut c: Checker, bytes: [u8]) -> u32 { let id = c.text(bytes); c.make(.Digits, false, id, 0, 0) }
+pub fn Checker.named(mut c: Checker, r: project.Ref, args: u32) -> u32 {
+    if r == NOWHERE { return UNSURE }
+    let open = c.any_open(args)
+    c.make(.Named, open, r.unit, r.symbol, args)
+}
+pub fn Checker.named_with(mut c: Checker, r: project.Ref, arg: u32) -> u32 { let args = c.list([arg]); c.named(r, args) }
+pub fn Checker.array_of(mut c: Checker, element: u32) -> u32 { let r = c.known.array; c.named_with(r, element) }
+pub fn Checker.param(mut c: Checker, unit: u32, symbol: u32) -> u32 { c.make(.Param, true, unit, symbol, 0) }
+pub fn Checker.value(mut c: Checker, r: project.Ref, mapper: u32) -> u32 { let open = c.mapper_open(mapper); c.make(.Value, open, r.unit, r.symbol, mapper) }
+
+/// Every member of `ids`, without repeats and without what others already cover.
+pub fn Checker.union(mut c: Checker, ids: Vec<u32>) -> u32 {
+    let flat: Vec<u32> = Vec.with_capacity(ids.len() + 4)
+    for i in 0..ids.len() { c.flatten(ids[i], .Union, mut flat) }
+    let has_string = false
+    let has_number = false
+    let has_true = false
+    let has_false = false
+    for i in 0..flat.len() {
+        let t = flat[i]
+        if t == ANY { return ANY }
+        if t == UNKNOWN { has_string = has_string }
+        if t == STRING { has_string = true }
+        if t == NUMBER { has_number = true }
+        if t == TRUE || t == BOOLEAN { has_true = true }
+        if t == FALSE || t == BOOLEAN { has_false = true }
+    }
+    let out: Vec<u32> = Vec.with_capacity(flat.len())
+    let sorted = true
+    for i in 0..flat.len() {
+        let t = flat[i]
+        if t == NEVER { continue }
+        if t == UNKNOWN { return UNKNOWN }
+        if has_true && has_false && t is TRUE | FALSE { t = BOOLEAN }
+        let k = c.types[t.to_u64()].is_
+        if (has_string && k is .Text | .Pattern) || (has_number && k is .Digits) { continue }
+        if out.len() < 16 { if out.contains(t) { continue } }
+        if out.len() != 0 && t < out[out.len() - 1] { sorted = false }
+        out.push(t)
+    }
+    if !sorted || out.len() >= 16 {
+        out.sort()
+        let kept: u64 = 0
+        for i in 0..out.len() { if i == 0 || out[i] != out[kept - 1] { out[kept] = out[i]; kept += 1 } }
+        out.truncate(kept)
+    }
+    if out.len() == 0 { return NEVER }
+    if out.len() == 1 { return out[0] }
+    let list = c.list(out)
+    let open = c.any_open(list)
+    c.make(.Union, open, list, 0, 0)
+}
+/// Whether `t` is one of the options of a union, which are kept in order when there are many.
+fn Checker.has_option(c: Checker, list: u32, t: u32) -> bool {
+    let from: u64 = 0
+    let to = c.size(list)
+    if to < 16 { for i in 0..to { if c.item(list, i) == t { return true } }; return false }
+    while from < to {
+        let mid = (from + to) / 2
+        let at = c.item(list, mid)
+        if at == t { return true }
+        if at < t { from = mid + 1 } else { to = mid }
+    }
+    false
+}
+pub fn Checker.union_of(mut c: Checker, a: u32, b: u32) -> u32 { if a == b { a } else { c.union([a, b]) } }
+
+fn Checker.flatten(c: Checker, t: u32, kind: Is, mut out: Vec<u32>) {
+    let n = c.types[t.to_u64()]
+    if n.is_ == kind { for i in 0..c.size(n.a) { out.push(c.item(n.a, i)) } } else { out.push(t) }
+}
+
+pub fn Checker.both(mut c: Checker, ids: Vec<u32>) -> u32 {
+    let flat: Vec<u32> = Vec.with_capacity(ids.len() + 4)
+    for i in 0..ids.len() { c.flatten(ids[i], .Both, mut flat) }
+    let out: Vec<u32> = Vec.with_capacity(flat.len())
+    let choice = MISSING
+    for i in 0..flat.len() {
+        let t = flat[i]
+        if t == UNSURE { return UNSURE }
+        if t == ANY { return ANY }
+        if t == NEVER { return NEVER }
+        if t == UNKNOWN || out.contains(t) { continue }
+        if c.types[t.to_u64()].is_ is .Union && choice == MISSING { choice = out.len().to_u32() }
+        out.push(t)
+    }
+    if out.len() == 0 { return UNKNOWN }
+    if out.len() == 1 { return out[0] }
+    // `(A | B) & C` is `A & C | B & C`.
+    if choice != MISSING {
+        let options = c.taken(c.types[out[choice.to_u64()].to_u64()].a)
+        if options.len() <= 64 {
+            let parts: Vec<u32> = Vec.with_capacity(options.len())
+            for i in 0..options.len() {
+                let next = out.clone()
+                next[choice.to_u64()] = options[i]
+                parts.push(c.both(next))
+            }
+            return c.union(parts)
+        }
+    }
+    // Two primitives that cannot meet.
+    let base: Is = .Unsure
+    let literal: u32 = 0
+    for i in 0..out.len() {
+        let k = c.types[out[i].to_u64()].is_
+        let b: Is = match k { .Text | .Pattern => .String, .Digits => .Number, .True | .False => .Boolean, .String | .Number | .BigInt | .Boolean | .EsSymbol | .Null | .Undefined | .Void => k, _ => .Unsure }
+        if b is .Unsure { continue }
+        if !(base is .Unsure) && base != b { return NEVER }
+        base = b
+        if k is .Text | .Digits | .True | .False { if literal != 0 && literal != out[i] { return NEVER }; literal = out[i] }
+    }
+    if literal != 0 {
+        // The literal says everything the wider type does.
+        let kept: Vec<u32> = []
+        for i in 0..out.len() { let t = out[i]; if !(t is STRING | NUMBER | BOOLEAN) { kept.push(t) } }
+        if kept.len() == 1 { return kept[0] }
+        out = move kept
+    }
+    let list = c.list(out)
+    let open = c.any_open(list)
+    c.make(.Both, open, list, 0, 0)
+}
+
+pub fn Checker.tuple(mut c: Checker, elements: Vec<u32>, holds: Vec<u32>, readonly: bool) -> u32 {
+    let a = c.list(elements)
+    let b = c.list(holds)
+    let open = c.any_open(a)
+    c.make(.Tuple, open, a, b, if readonly { 1 } else { 0 })
+}
+
+/// Members of a union, or the type alone.
+pub fn Checker.options(c: Checker, t: u32) -> Vec<u32> {
+    let n = c.types[t.to_u64()]
+    if n.is_ is .Union { c.taken(n.a) } else { [t] }
+}
+
+/// `t` without null and undefined.
+pub fn Checker.present(mut c: Checker, t: u32) -> u32 {
+    let n = c.types[t.to_u64()]
+    if t is UNDEFINED | NULL | VOID { return NEVER }
+    if !(n.is_ is .Union) { return t }
+    let first = c.item(n.a, 0)
+    if !(first is UNDEFINED | NULL | VOID) { return t }
+    let kept: Vec<u32> = []
+    for i in 0..c.size(n.a) { let m = c.item(n.a, i); if !(m is UNDEFINED | NULL | VOID) { kept.push(m) } }
+    c.union(kept)
+}
+
+/// The type a changeable place holding this value has: `'a'` becomes `string`.
+pub fn Checker.widen(mut c: Checker, t: u32) -> u32 {
+    let n = c.types[t.to_u64()]
+    match n.is_ {
+        .Text => STRING,
+        .Digits => NUMBER,
+        .True | .False => BOOLEAN,
+        .EnumMember => t,
+        .Union => {
+            let out: Vec<u32> = []
+            let changed = false
+            for i in 0..c.size(n.a) {
+                let m = c.item(n.a, i)
+                let w = if c.types[m.to_u64()].is_ is .Text { STRING } else if c.types[m.to_u64()].is_ is .Digits { NUMBER } else if m is TRUE | FALSE { BOOLEAN } else { m }
+                if w != m { changed = true }
+                out.push(w)
+            }
+            if changed { c.union(out) } else { t }
+        }
+        _ => t,
+    }
+}
+
+// Mappers: lists of (unit, symbol, type) saying what type parameters stand for
+
+fn Checker.mapper_open(c: Checker, mapper: u32) -> bool {
+    let i: u64 = 2
+    while i < c.size(mapper) { if c.types[c.item(mapper, i).to_u64()].open { return true }; i += 3 }
+    false
+}
+pub fn Checker.mapped(c: Checker, mapper: u32, unit: u32, symbol: u32) -> u32 {
+    let i: u64 = 0
+    while i < c.size(mapper) {
+        if c.item(mapper, i) == unit && c.item(mapper, i + 1) == symbol { return c.item(mapper, i + 2) }
+        i += 3
+    }
+    MISSING
+}
+/// `mapper` and one more entry, which wins.
+pub fn Checker.with(mut c: Checker, mapper: u32, unit: u32, symbol: u32, t: u32) -> u32 {
+    let out: Vec<u32> = [unit, symbol, t]
+    let i: u64 = 0
+    while i < c.size(mapper) {
+        if !(c.item(mapper, i) == unit && c.item(mapper, i + 1) == symbol) { out.push(c.item(mapper, i)); out.push(c.item(mapper, i + 1)); out.push(c.item(mapper, i + 2)) }
+        i += 3
+    }
+    c.ordered(out)
+}
+/// Entries of `over` first, then those of `under` it does not have.
+pub fn Checker.joined(mut c: Checker, over: u32, under: u32) -> u32 {
+    if over == 0 { return under }
+    if under == 0 || over == under { return over }
+    let out = c.taken(over)
+    let i: u64 = 0
+    while i < c.size(under) {
+        if c.mapped(over, c.item(under, i), c.item(under, i + 1)) == MISSING { out.push(c.item(under, i)); out.push(c.item(under, i + 1)); out.push(c.item(under, i + 2)) }
+        i += 3
+    }
+    c.ordered(out)
+}
+/// The same entries always make the same list.
+fn Checker.ordered(mut c: Checker, move entries: Vec<u32>) -> u32 {
+    let n = entries.len() / 3
+    for i in 1..n {
+        let k = i
+        while k > 0 {
+            let a = (k - 1) * 3
+            let b = k * 3
+            if entries[a] < entries[b] || (entries[a] == entries[b] && entries[a + 1] <= entries[b + 1]) { break }
+            for j in 0..3 { let x = entries[a + j]; entries[a + j] = entries[b + j]; entries[b + j] = x }
+            k -= 1
+        }
+    }
+    c.list(entries)
+}

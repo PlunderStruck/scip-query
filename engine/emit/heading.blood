@@ -1,0 +1,111 @@
+namespace emit
+
+/// Longest heading kept, in bytes.
+const LONGEST: u64 = 320
+
+/// How a declaration reads, on one line: `function load(id: string): Promise<User>`. False for one nobody asks about.
+pub fn heading(p: project.Program, unit: u32, decl: u32, mut out: Vec<u8>) -> bool {
+    let u = p.unit(unit)
+    if u.library || decl == 0 { return false }
+    let d = u.bound.decls[decl.to_u64()]
+    let nodes = u.tree.nodes
+    let n = nodes[d.node.to_u64()]
+    let from = if d.name != 0 { nodes[d.name.to_u64()].lo } else { n.lo }
+    let body = ts.child(nodes, d.node, .Body)
+    let end = if body != 0 { nodes[body.to_u64()].lo } else { n.hi }
+    let word: [u8] = match n.kind {
+        .Function => if d.name != 0 { b"function " } else { b"" },
+        .Method | .MethodSignature => b"(method) ",
+        .Class => b"class ",
+        .Interface => b"interface ",
+        .TypeAlias => b"type ",
+        .Enum => b"enum ",
+        .EnumMember => b"(enum member) ",
+        .Module => b"namespace ",
+        .Getter => b"get ",
+        .Setter => b"set ",
+        .Property | .PropertySignature => b"(property) ",
+        .Constructor | .ExportAssignment => b"",
+        .VarDecl | .BindingElement => {
+            let list = d.node
+            while !(nodes[list.to_u64()].kind is .VarList | .SourceFile) { list = u.bound.parent[list.to_u64()] }
+            let l = nodes[list.to_u64()]
+            if l.has(ts.CONST) { b"const " } else if l.has(ts.LET) { b"let " } else { b"var " }
+        }
+        _ => return false,
+    }
+    out.push_bytes(word)
+    match n.kind {
+        .Class | .Interface | .Enum => {
+            let stop = if d.name != 0 { nodes[d.name.to_u64()].hi } else { n.lo }
+            let at = n.first
+            while at != 0 {
+                let k = nodes[at.to_u64()]
+                if k.role is .TypeParam | .Heritage { stop = k.hi; if k.role is .TypeParam { stop = close(u.src, k.hi) } }
+                at = k.next
+            }
+            flat(u.src[from.to_u64()..stop.to_u64()], mut out)
+        }
+        .Module => flat(ts.text(u.src, nodes[d.name.to_u64()]), mut out),
+        .BindingElement => flat(ts.text(u.src, nodes[d.name.to_u64()]), mut out),
+        .VarDecl => {
+            let init = ts.child(nodes, d.node, .Init)
+            let v = nodes[init.to_u64()]
+            if init != 0 && v.kind is .Arrow | .FunctionExpression && ts.child(nodes, d.node, .Type) == 0 {
+                flat(ts.text(u.src, nodes[d.name.to_u64()]), mut out)
+                out.push_bytes(b": ")
+                callable(u, init, mut out)
+            } else { flat(u.src[from.to_u64()..end.to_u64()], mut out) }
+        }
+        _ => flat(u.src[from.to_u64()..end.to_u64()], mut out),
+    }
+    true
+}
+
+/// `(id: string) => Promise<User>` for a function written as a value.
+fn callable(u: project.Unit, id: u32, mut out: Vec<u8>) {
+    let nodes = u.tree.nodes
+    let n = nodes[id.to_u64()]
+    let from: u32 = 0
+    let to: u32 = n.lo
+    let type_: u32 = 0
+    let at = n.first
+    while at != 0 {
+        let k = nodes[at.to_u64()]
+        if k.role is .TypeParam | .Param { if from == 0 { from = k.lo }; to = k.hi }
+        if k.role is .Type { type_ = at }
+        at = k.next
+    }
+    let lone = from != 0 && u.src[to.to_u64()] == ' ' && u.src[std.num.max(from, 1).to_u64() - 1] != '('
+    if from == 0 { out.push_bytes(b"()") }
+    else {
+        if !lone && from != 0 && u.src[from.to_u64() - 1] == '<' { out.push('<') } else { out.push('(') }
+        flat(u.src[from.to_u64()..to.to_u64()], mut out)
+        out.push(')')
+    }
+    out.push_bytes(b" =>")
+    if type_ != 0 { out.push(' '); flat(ts.text(u.src, nodes[type_.to_u64()]), mut out) }
+}
+
+/// The end of a list closed by `>`.
+fn close(src: [u8], from: u32) -> u32 {
+    let at = from.to_u64()
+    while at < src.len() && src[at] is ' ' | '\n' | '\r' | '\t' | ',' { at += 1 }
+    if at < src.len() && src[at] == '>' { at.to_u32() + 1 } else { from }
+}
+
+/// Copy text with each run of white space as one space, cut where it gets long.
+fn flat(text: [u8], mut out: Vec<u8>) {
+    let gap = false
+    let started = out.len()
+    let stop = started + LONGEST
+    for i in 0..text.len() {
+        let c = text[i]
+        if c is ' ' | '\n' | '\r' | '\t' { gap = true; continue }
+        if out.len() >= stop && (c < 128 || c >= 192) { out.push_bytes([0xE2, 0x80, 0xA6]); return }
+        if gap && out.len() != started { out.push(' ') }
+        gap = false
+        out.push(c)
+    }
+    while out.len() > started && out[out.len() - 1] is ';' | ',' { out.truncate(out.len() - 1) }
+}

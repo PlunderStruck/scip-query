@@ -1,0 +1,55 @@
+namespace emit
+
+/// What can be said of a file without knowing what its names mean.
+@derive(std.Json)
+pub struct Measured { path: str, functions: Vec<MeasuredFunction>, imports: Vec<MeasuredImport> }
+
+/// Columns of the `functions` table, lines and columns from 0.
+@derive(std.Json)
+pub struct MeasuredFunction {
+    name: str
+    line: u32
+    column: u32
+    end_line: u32
+    end_column: u32
+    traits: u32
+    cyclomatic: u32
+    cognitive: u32
+    tokens: u32
+    whole: u64
+    body: u64
+    shape: u64
+}
+
+/// Columns of the `imports` table.
+@derive(std.Json)
+pub struct MeasuredImport { line: u32, form: u32, types_only: bool, leads: u32, target: str, specifier: str }
+
+/// The functions and imports of some files of a project, as it was or as it is.
+pub fn measure(p: project.Program, paths: Vec<str>) -> Vec<Measured> needs { std.sys.Fs, std.tasks.Tasks } {
+    std.tasks.par_map_dynamic(paths, 4) { path =>
+        let id = p.paths.get_cloned(path) ?? NO_UNIT
+        if id == NO_UNIT { Measured { path: path.clone(), functions: [], imports: [] } } else { measure_one(p, id) }
+    }
+}
+
+fn measure_one(p: project.Program, id: u32) -> Measured needs { std.sys.Fs } {
+    let u = p.unit(id)
+    let lines = project.Lines.of(u.src)
+    let out = Measured { path: u.path.clone(), functions: [], imports: [] }
+    for f in functions(u, lines) {
+        let from = lines.at(u.src, f.lo)
+        let to = lines.at(u.src, f.hi)
+        out.functions.push(MeasuredFunction {
+            name: std.text.from_utf8_lossy(f.name), line: from.line, column: from.column, end_line: to.line, end_column: to.column,
+            traits: f.traits, cyclomatic: f.cyclomatic, cognitive: f.cognitive, tokens: f.tokens, whole: f.whole, body: f.body, shape: f.shape,
+        })
+    }
+    for i in imports(p, id) {
+        out.imports.push(MeasuredImport {
+            line: lines.at(u.src, i.lo).line, form: i.how, types_only: i.types, leads: i.leads,
+            target: if i.leads == TO_FILE { p.about(i.target).path.clone() } else { "" }, specifier: std.text.from_utf8_lossy(u.src[i.lo.to_u64()..i.hi.to_u64()]),
+        })
+    }
+    out
+}

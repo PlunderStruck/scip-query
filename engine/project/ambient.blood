@@ -1,0 +1,194 @@
+namespace project
+
+/// How to look for something a file asks for.
+@derive(Copy, Eq, Show)
+@repr(u8)
+pub enum Find {
+    /// A path that is known to be a file.
+    File,
+    /// An import by package name.
+    Package,
+    /// A package of declarations, usually below `@types`.
+    Types,
+    /// One of the compiler's own library files.
+    Lib,
+}
+
+/// The `/// <reference … />` lines a file opens with.
+fn references(src: [u8]) -> Vec<(Find, str)> {
+    let out: Vec<(Find, str)> = []
+    let i: u64 = 0
+    while i < src.len() {
+        let c = src[i]
+        if c is ' ' | '\t' | '\r' | '\n' | 0xEF | 0xBB | 0xBF { i += 1; continue }
+        if c != '/' || i + 1 >= src.len() { break }
+        if src[i + 1] == '*' {
+            i += 2
+            while i + 1 < src.len() && !(src[i] == '*' && src[i + 1] == '/') { i += 1 }
+            i += 2
+            continue
+        }
+        if src[i + 1] != '/' { break }
+        let from = i
+        while i < src.len() && src[i] != '\n' { i += 1 }
+        let line = src[from..i]
+        if line.len() > 14 && line[2] == '/' {
+            if quoted_after(line, b" lib=") is .Some(name) { out.push((.Lib, name)) }
+            else if quoted_after(line, b" types=") is .Some(name) { out.push((.Types, name)) }
+            else if quoted_after(line, b" path=") is .Some(name) { out.push((.File, name)) }
+        }
+    }
+    out
+}
+
+fn quoted_after(line: [u8], word: [u8]) -> Option<str> {
+    let i: u64 = 3
+    while i + word.len() + 1 < line.len() {
+        if std.slice.eq(line[i..i + word.len()], word) {
+            let from = i + word.len() + 1
+            let to = from
+            while to < line.len() && !(line[to] is '"' | '\'') { to += 1 }
+            return .Some(std.text.from_utf8_lossy(line[from..to]))
+        }
+        i += 1
+    }
+    .None
+}
+
+/// What every project gets without asking: the language's own declarations and the installed `@types`.
+fn Program.ambient(p: Program) -> Vec<Question> needs { std.sys.Fs } {
+    let out: Vec<Question> = []
+    let used: Vec<u32> = []
+    for i in 0..p.units.len() {
+        let u = p.units[i]
+        if !used.contains(u.config) && p.configs[u.config.to_u64()].selects(u.path) { used.push(u.config) }
+    }
+    for id in used {
+        let c = p.configs[id.to_u64()]
+        let folder = std.path.join(p.root, c.folder)
+        if c.libs.len() == 0 { out.push(Question { folder: "", text: whole_lib(c.target), config: id, how: .Lib }) }
+        for lib in c.libs { out.push(Question { folder: "", text: lib.clone(), config: id, how: .Lib }) }
+        if c.every_type {
+            for root in p.module_roots {
+                if !(folder == root || (folder.len() > root.len() && folder.starts_with(root) && folder.byte(root.len()) == '/')) { continue }
+                let types = std.path.join(root, "node_modules/@types")
+                for entry in std.sys.Fs.list(types) ?? [] {
+                    if entry.name.starts_with(".") { continue }
+                    out.push(Question { folder: root.clone(), text: entry.name.clone(), config: id, how: .Types })
+                }
+            }
+        } else {
+            for name in c.types { if name != "*" { out.push(Question { folder: folder.clone(), text: name.clone(), config: id, how: .Types }) } }
+        }
+    }
+    out
+}
+
+/// The library a target brings when `lib` is left out.
+fn whole_lib(target: str) -> str {
+    let t = std.text.ascii_lower_str(target)
+    if t == "es3" || t == "es5" { return "" }
+    if t == "es6" || t == "es2015" { return "es6" }
+    if t.len() == 0 { return "esnext.full" }
+    "$t.full"
+}
+
+/// Folder of the compiler's library files.
+fn Program.lib_folder(p: Program) -> str needs { std.sys.Fs } {
+    for root in p.module_roots {
+        let base = std.path.join(root, "node_modules/typescript/lib")
+        if is_file(std.path.join(base, "lib.es5.d.ts")) { return base }
+    }
+    p.fallback_libs.clone()
+}
+
+/// Note what the units from `first` on add to names other files declare.
+fn Program.merge_all(mut p: Program, blocks: Vec<Ref>) {
+    // A `declare module 'x'` in a module adds to x.
+    for block in blocks {
+        let table: u32 = 0
+        let target = MISSING
+        let name: u64 = 0
+        {
+            let u = p.unit(block.unit)
+            let d = u.bound.decls[u.bound.symbols[block.symbol.to_u64()].first.to_u64()]
+            table = d.members
+            let slot = u.bound.of[d.name.to_u64()].to_u64()
+            if slot < u.links.len() { target = u.links[slot] }
+            name = u.bound.symbols[block.symbol.to_u64()].name
+        }
+        let here = Module { unit: block.unit, table }
+        if !target.found() {
+            if !p.declared_modules.contains(name) { p.declared_modules.insert(name, here) }
+            continue
+        }
+        if target == here { continue }
+        p.additions.push_entry(target, here)
+        let at = p.unit(block.unit).bound.tables[table.to_u64()].first
+        while at != 0 {
+            let s = p.unit(block.unit).bound.symbols[at.to_u64()]
+            if (s.flags & ts.ALIAS) == 0 {
+                if p.exported(target, s.name, 0) is .Some(known) {
+                    let added = Ref { unit: block.unit, symbol: at }
+                    if known != added && known.symbol != 0 { p.merge([known, added]) }
+                }
+            }
+            at = s.sibling
+        }
+    }
+}
+
+/// Say that these symbols are one.
+fn Program.merge(mut p: Program, refs: Vec<Ref>) {
+    let kept: Vec<Ref> = []
+    let group: u32 = 0xFFFFFFFF
+    for r in refs {
+        let s = p.unit(r.unit).bound.symbols[r.symbol.to_u64()]
+        if (s.flags & (ts.TYPE | ts.SPACES | ts.VALUE)) == 0 || (s.flags & ts.ALIAS) != 0 { continue }
+        if group == 0xFFFFFFFF { if p.shared.get_cloned(r) is .Some(at) { group = at; continue } }
+        kept.push(r)
+    }
+    if group == 0xFFFFFFFF {
+        if kept.len() < 2 { return }
+        group = p.groups.len().to_u32()
+        p.groups.push([])
+    }
+    for r in kept {
+        if p.groups[group.to_u64()].contains(r) { continue }
+        p.groups[group.to_u64()].push(r)
+        p.shared.insert(r, group)
+        p.units[r.unit.to_u64()].bound.symbols[r.symbol.to_u64()].flags |= ts.SHARED
+    }
+    // Namespaces merge what is inside them as well.
+    let inside: Map<u64, Vec<Ref>> = Map.new()
+    let names: Vec<u64> = []
+    let spaces: u64 = 0
+    for r in p.groups[group.to_u64()].clone() {
+        let u = p.unit(r.unit)
+        let decl = u.bound.symbols[r.symbol.to_u64()].first
+        let counted = false
+        while decl != 0 {
+            let d = u.bound.decls[decl.to_u64()]
+            decl = d.next
+            if d.members == 0 || !(u.tree.nodes[d.node.to_u64()].kind is .Module) { continue }
+            if !counted { spaces += 1; counted = true }
+            let at = u.bound.tables[d.members.to_u64()].first
+            while at != 0 {
+                let s = u.bound.symbols[at.to_u64()]
+                if s.name != 0 {
+                    let one = Ref { unit: r.unit, symbol: at }
+                    let known = false
+                    if inside.get_view(s.name) is .Some(list) { known = true; for k in 0..list.len() { if list[k] == one { known = true } } }
+                    if !known { names.push(s.name) }
+                    inside.push_entry(s.name, one)
+                }
+                at = s.sibling
+            }
+        }
+    }
+    if spaces < 2 { return }
+    for name in names {
+        let list = inside.get_cloned(name) ?? []
+        if list.len() > 1 { p.merge(list) }
+    }
+}

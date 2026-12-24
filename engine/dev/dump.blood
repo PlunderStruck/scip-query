@@ -1,0 +1,121 @@
+namespace dev
+
+struct Dumped { text: std.bytes.Bytes }
+
+fn place(l: project.Lines, src: [u8], lo: u32, hi: u32, mut out: std.bytes.Bytes) {
+    let a = l.at(src, lo)
+    let z = l.at(src, hi)
+    out.push_u64(a.line.to_u64())
+    out.push_byte(' ')
+    out.push_u64(a.column.to_u64())
+    out.push_byte(' ')
+    out.push_u64(z.line.to_u64())
+    out.push_byte(' ')
+    out.push_u64(z.column.to_u64())
+}
+
+/// `D range body name`, `K` for keys whose meaning depends on types, and `R range name…` for names the file explains itself.
+fn dump_file(root: str, path: str, prefix: str) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.new()
+    let src: Vec<u8> = std.sys.Fs.read(std.path.join(root, path)) ?? []
+    let language = ts.Language.of(path)
+    let tree = ts.parse(src, language, [])
+    let b = ts.bind(src, tree, prefix, false, !language.types)
+    let l = project.Lines.of(src)
+    out.push_str("F $path\n")
+    for i in 1..b.decls.len() {
+        let d = b.decls[i]
+        let n = tree.nodes[d.node.to_u64()]
+        if d.name == 0 || n.kind is .ClassExpression | .FunctionExpression { continue }
+        let name = tree.nodes[d.name.to_u64()]
+        if !(name.kind is .Ident | .PrivateIdent | .Str | .TemplateFull) { continue }
+        let keyed = tree.nodes[b.parent[d.node.to_u64()].to_u64()].kind is .Object
+        out.push_str(if keyed { "K " } else { "D " })
+        place(l, src, name.lo, name.hi, mut out)
+        out.push_byte(' ')
+        push_target(mut out, b, tree, src, l, i.to_u32())
+        out.push_byte('\n')
+    }
+    for i in 1..tree.nodes.len() {
+        let n = tree.nodes[i]
+        if !(n.kind is .Ident) || b.of[i] == 0 { continue }
+        let s = b.symbols[b.of[i].to_u64()]
+        if (s.flags & ts.ALIAS) != 0 { continue }
+        out.push_str("R ")
+        place(l, src, n.lo, n.hi, mut out)
+        let at = s.first
+        while at != 0 {
+            out.push_byte(if at == s.first { ' ' } else { '\t' })
+            push_target(mut out, b, tree, src, l, at)
+            at = b.decls[at.to_u64()].next
+        }
+        out.push_byte('\n')
+    }
+    out
+}
+
+fn push_target(mut out: std.bytes.Bytes, b: ts.Bound, tree: ts.Tree, src: [u8], l: project.Lines, id: u32) {
+    let d = b.decls[id.to_u64()]
+    if d.text.exists() {
+        for i in 0..d.text.len.to_u64() {
+            let c = b.names[d.text.at.to_u64() + i]
+            out.push_byte(if c == '\n' { 1 } else { c })
+        }
+        return
+    }
+    let n = tree.nodes[(if d.name != 0 { d.name } else { d.node }).to_u64()]
+    let a = l.at(src, n.lo)
+    out.push_str("local ${a.line}:${a.column}")
+}
+
+/// `M range name…` for every name of a unit that needs no types.
+fn dump_mentions(p: project.Program, id: u32, told: Vec<infer.Told>) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let u = p.unit(id)
+    let l = project.Lines.of(u.src)
+    out.push_str("F ${u.path}\n")
+    let found = p.mentions(id)
+    if id.to_u64() < told.len() {
+        for m in told[id.to_u64()].mentions { if !p.about(m.target.unit).library { found.push(m) } }
+        for node in told[id.to_u64()].unsure {
+            let n = u.tree.nodes[node.to_u64()]
+            out.push_str("U ")
+            place(l, u.src, n.lo, n.hi, mut out)
+            out.push_byte('\n')
+        }
+    }
+    for i in 0..found.len() {
+        let m = found[i]
+        let n = u.tree.nodes[m.node.to_u64()]
+        out.push_str("M ")
+        place(l, u.src, n.lo, n.hi, mut out)
+        out.push_byte(' ')
+        push_ref(mut out, p, id, l, m.target)
+        out.push_byte('\n')
+    }
+    out
+}
+
+fn push_ref(mut out: std.bytes.Bytes, p: project.Program, id: u32, l: project.Lines, target: project.Ref) {
+    let t = p.unit(target.unit)
+    if target.symbol == 0 { if target.unit != id { out.push_str(t.prefix) }; return }
+    let at = t.bound.symbols[target.symbol.to_u64()].first
+    let first = true
+    while at != 0 {
+        if !first { out.push_byte('\t') }
+        first = false
+        if target.unit == id { push_target(mut out, t.bound, t.tree, t.src, l, at) }
+        else {
+            let d = t.bound.decls[at.to_u64()]
+            if d.text.exists() {
+                out.push_str(t.prefix)
+                for i in 0..d.text.len.to_u64() {
+                    let c = t.bound.names[d.text.at.to_u64() + i]
+                    out.push_byte(if c == '\n' { 1 } else { c })
+                }
+            } else { out.push_str("local ?") }
+        }
+        if t.library { return }
+        at = t.bound.decls[at.to_u64()].next
+    }
+}

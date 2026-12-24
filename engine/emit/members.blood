@@ -1,0 +1,34 @@
+namespace emit
+
+/// Files a worker takes at a time.
+const RUN: u64 = 8
+
+/// Files of the project itself: those listed, then those others import that nobody listed, such as generated ones.
+pub fn own_files(p: project.Program, listed: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..listed { if !p.units[i].missing { out.push(i.to_u32()) } }
+    let more: Vec<u32> = []
+    for i in listed..p.units.len() {
+        let u = p.units[i]
+        if !u.library && !u.path.starts_with("/") && !u.path.starts_with("..") { more.push(i.to_u32()) }
+    }
+    more.sort_by { a, b => p.about(a).path.cmp(p.about(b).path) }
+    out.append_copy(more)
+    out
+}
+
+/// Every name that needs types. Each file is worked out from nothing, so its answers depend on the project alone
+/// and not on which files came before it.
+pub fn members(p: project.Program, units: Vec<u32>) -> Vec<infer.Told> needs { std.tasks.Tasks } {
+    let runs: Vec<u64> = []
+    for i in 0..(units.len() + RUN - 1) / RUN { runs.push(i * RUN) }
+    let parts = std.tasks.par_map_dynamic(runs, 1) { from =>
+        let c = infer.Checker.new(p)
+        let out: Vec<infer.Told> = []
+        for i in from..std.num.min(from + RUN, units.len()) { c.reset(); out.push(c.members(p, units[i])) }
+        out
+    }
+    let all: Vec<infer.Told> = Vec.with_capacity(units.len())
+    for part in move parts { for t in move part { all.push(move t) } }
+    all
+}

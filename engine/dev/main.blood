@@ -1,0 +1,143 @@
+namespace dev
+
+@overflow(wrap)
+fn mix(kind: u32, lo: u32, hi: u32) -> u32 {
+    let h = (kind * 0x9E3779B1) ^ lo
+    h = (h ^ (h >> 15)) * 0x85EBCA77
+    h = (h ^ hi ^ (h >> 13)) * 0xC2B2AE3D
+    h ^ (h >> 16)
+}
+
+struct Digest { path: str, bytes: u64, nodes: u64, sum: u32, errors: u32 }
+
+@overflow(wrap)
+fn digest(root: str, path: str) -> Digest needs { std.sys.Fs } {
+    let data: Vec<u8> = std.sys.Fs.read(std.path.join(root, path)) ?? []
+    let tree = ts.parse(data, ts.Language.of(path), [])
+    let sum: u32 = 0
+    let count: u64 = 0
+    let stack: Vec<u32> = [tree.root]
+    while (try stack.pop()).ok() is .Some(id) {
+        let n = tree.nodes[id.to_u64()]
+        if n.kind is .SourceFile | .JsxAttributes {} else { sum += mix(kind_code(n.kind), n.lo, n.hi); count += 1 }
+        if n.next != 0 { stack.push(n.next) }
+        if n.first != 0 { stack.push(n.first) }
+    }
+    Digest { path: path.clone(), bytes: data.len(), nodes: count, sum, errors: tree.errors }
+}
+
+/// Look inside the engine: `tree`, `trees`, `time`, `dump`, `mentions`, `members` or `explain`.
+pub fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    let mode = args[0].clone()
+    let root = args[1].clone()
+    if mode == "tree" {
+        let data: Vec<u8> = std.sys.Fs.read(root)?
+        let tree = ts.parse(data, ts.Language.of(root), [])
+        let out = std.bytes.Bytes.new()
+        let stack: Vec<(u32, u64)> = [(tree.root, 0)]
+        while (try stack.pop()).ok() is .Some(at) {
+            let n = tree.nodes[at.0.to_u64()]
+            out.push_str("${n.kind} ${n.lo} ${n.hi}\n")
+            if n.next != 0 { stack.push((n.next, at.1)) }
+            if n.first != 0 { stack.push((n.first, at.1 + 1)) }
+        }
+        out.push_str("errors ${tree.errors}\n")
+        std.sys.Stdio.write_out(out)?
+        return
+    }
+    let list = std.sys.Fs.read_text(args[2])?
+    let files: Vec<str> = list.lines()
+    let t1 = std.perf.now_ns()
+    if mode == "explain" {
+        // explain <root> <list> <path>:<line>:<column>…, counted from 0
+        if true {
+            let p = project.Program.load(root, files, "")
+            p.link(true)
+            for i in 3..args.len() {
+                let part = args[i].split(":")
+                let unit = p.paths.get_cloned(part[0]) ?? 0
+                let c = infer.Checker.new(p)
+                std.sys.Stdio.write_out("== ${args[i]}\n${c.explain(p, unit, std.num.parse_u64(part[1]) ?? 0, std.num.parse_u64(part[2]) ?? 0)}")?
+            }
+        }
+        return
+    }
+    if mode == "mentions" || mode == "members" {
+        if true {
+            let p = project.Program.load(root, files, "")
+            let t2 = std.perf.now_ns()
+            p.link(args.len() < 4)
+            let t3 = std.perf.now_ns()
+            let ids: Vec<u32> = []
+            for i in 0..files.len() { ids.push(i.to_u32()) }
+            let counts = std.tasks.par_map_dynamic(ids, 8) { id => p.mentions(id).len() }
+            let total: u64 = 0
+            for c in counts { total += c }
+            let t4 = std.perf.now_ns()
+            std.sys.Stdio.eprintln("load ${(t2 - t1) / 1000}us, link ${(t3 - t2) / 1000}us, mentions $total in ${(t4 - t3) / 1000}us, units ${p.units.len()}")
+            let told = if mode == "members" { emit.members(p, ids) } else { [] }
+            if mode == "members" { report(p, told, std.perf.now_ns() - t4) }
+            if args.len() < 5 {
+                let parts = std.tasks.par_map_dynamic(ids, 4) { id => dump_mentions(p, id, told) }
+                for part in parts { std.sys.Stdio.write_out(part)? }
+            }
+        }
+        return
+    }
+    if mode == "dump" {
+        let prefixes = project.Prefixes.new(root)
+        let work: Vec<(str, str)> = []
+        for f in files { work.push((f.clone(), prefixes.of(f))) }
+        if true {
+            let parts = std.tasks.par_map_dynamic(work, 4) { w => dump_file(root, w.0, w.1) }
+            for p in parts { std.sys.Stdio.write_out(p)? }
+        }
+        std.sys.Stdio.eprintln("dumped ${files.len()} files in ${(std.perf.now_ns() - t1) / 1000}us")
+        return
+    }
+    if true {
+        if mode == "time" {
+            let out = std.tasks.par_map_dynamic(files, 16) { f => timed(root, f) }
+            let nodes: u64 = 0
+            for r in out { nodes += r }
+            std.sys.Stdio.write_out("files ${files.len()} nodes $nodes in ${(std.perf.now_ns() - t1) / 1000}us\n")?
+            return
+        }
+        let digests = std.tasks.par_map_dynamic(files, 16) { f => digest(root, f) }
+        let out = std.bytes.Bytes.new()
+        for d in digests { out.push_str("${d.path}\t${d.nodes}\t${d.sum}\t${d.errors}\n") }
+        std.sys.Stdio.write_out(out)?
+    }
+}
+
+fn timed(root: str, path: str) -> u64 needs { std.sys.Fs } {
+    let data: Vec<u8> = std.sys.Fs.read(std.path.join(root, path)) ?? []
+    let tree = ts.parse(data, ts.Language.of(path), [])
+    let b = ts.bind(data, tree, "scip-typescript npm x 1.0 a/b/", false, false)
+    tree.nodes.len() + b.free.len()
+}
+
+fn report(p: project.Program, told: Vec<infer.Told>, took: u64) needs { std.sys.Stdio } {
+    let found: u64 = 0
+    let unsure: u64 = 0
+    let steps: u64 = 0
+    let spent: u64 = 0
+    let busy: u64 = 0
+    let worst: Vec<(u64, u32)> = []
+    for t in told {
+        found += t.mentions.len()
+        unsure += t.unsure.len()
+        steps += t.steps
+        busy += t.took
+        if t.spent { spent += 1 }
+        worst.push((t.took, t.unit))
+    }
+    worst.sort_by { a, b => b.0.cmp(a.0) }
+    std.sys.Stdio.eprintln("members $found, unsure $unsure, steps $steps, files out of steps $spent, in ${took / 1000}us, busy ${busy / 1000}us")
+    for i in 0..std.num.min(worst.len(), 6) {
+        let t = told[worst[i].1.to_u64()]
+        let u = p.unit(t.unit)
+        let at = project.Lines.of(u.src).at(u.src, u.tree.nodes[t.worst.to_u64()].hi)
+        std.sys.Stdio.eprintln("  slowest ${worst[i].0 / 1000}us, ${t.steps} steps, ${t.worst_steps} at ${u.path}:${at.line}:${at.column}")
+    }
+}

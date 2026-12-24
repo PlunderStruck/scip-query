@@ -1,0 +1,503 @@
+namespace ts
+
+fn Parser.type_parameters(mut p: Parser, mut kids: Kids) {
+    if !(p.s.tok is .Lt) { return }
+    p.s.next()
+    while !(p.s.tok is .Gt | .End) {
+        let lo = p.s.lo
+        let inner = Kids {}
+        let flags: u16 = 0
+        while p.s.tok is .Const | .In | .Out && p.peek().tok.is_word() && !(p.peek().tok is .Extends) {
+            if p.s.tok is .Const { flags |= CONST }
+            p.s.next()
+        }
+        let name = p.identifier()
+        p.add(mut inner, name, .Name)
+        if p.accept(.Extends) {
+            let bound = p.type_()
+            p.add(mut inner, bound, .Constraint)
+        }
+        if p.accept(.Assign) {
+            let value = p.type_()
+            p.add(mut inner, value, .Init)
+        }
+        let id = p.make(.TypeParameter, lo, inner, flags)
+        p.add(mut kids, id, .TypeParam)
+        if !p.accept(.Comma) { break }
+    }
+    let _ = p.expect(.Gt)
+}
+
+/// `<A, B>` in a type, where a line break is no obstacle.
+fn Parser.type_arguments(mut p: Parser, mut kids: Kids) {
+    p.s.rescan_less()
+    if !(p.s.tok is .Lt) { return }
+    p.s.next()
+    while !(p.s.tok is .Gt | .End) {
+        let id = p.type_()
+        p.add(mut kids, id, .TypeArg)
+        if !p.accept(.Comma) { break }
+    }
+    let _ = p.expect(.Gt)
+}
+
+fn Parser.type_(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    if p.at_function_type() { return p.function_type() }
+    let checked = p.union_type()
+    if p.ctx.no_conditional || p.s.newline || !(p.s.tok is .Extends) { return checked }
+    p.s.next()
+    let kids = Kids {}
+    p.add(mut kids, checked, .Expr)
+    let saved = p.ctx.no_conditional
+    p.ctx.no_conditional = true
+    let bound = p.type_()
+    p.ctx.no_conditional = saved
+    p.add(mut kids, bound, .Constraint)
+    p.s.rescan_question()
+    p.expect(.Question)
+    let then = p.type_()
+    p.add(mut kids, then, .Then)
+    p.expect(.Colon)
+    let other = p.type_()
+    p.add(mut kids, other, .Else)
+    p.make(.ConditionalType, lo, kids, 0)
+}
+
+/// A type anywhere brackets isolate it from an enclosing `extends`.
+fn Parser.type_inside(mut p: Parser) -> u32 {
+    let saved = p.ctx.no_conditional
+    p.ctx.no_conditional = false
+    let id = p.type_()
+    p.ctx.no_conditional = saved
+    id
+}
+
+fn Parser.return_type(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    if p.at_identifier() || p.s.tok is .This {
+        let after = p.peek()
+        if after.tok is .Is && !after.newline { return p.predicate(lo) }
+    }
+    p.type_()
+}
+
+/// `x is T`, or `asserts x` once `asserts` is behind.
+fn Parser.predicate(mut p: Parser, lo: u64) -> u32 {
+    let kids = Kids {}
+    let name = if p.s.tok is .This { p.leaf(.ThisType) } else { p.identifier() }
+    p.add(mut kids, name, .Name)
+    if p.s.tok is .Is && !p.s.newline {
+        p.s.next()
+        let type_ = p.type_()
+        p.add(mut kids, type_, .Type)
+    }
+    p.make(.TypePredicate, lo, kids, 0)
+}
+
+fn Parser.at_function_type(p: Parser) -> bool {
+    match p.s.tok {
+        .Lt | .New => return true,
+        .Abstract => return p.peek().tok is .New,
+        .LParen => {}
+        _ => return false,
+    }
+    let s = p.peek()
+    if s.tok is .RParen | .DotDotDot { return true }
+    // Past the first parameter's name, only a parameter list goes on with these.
+    while s.tok is .Readonly | .Public | .PrivateKw | .Protected {
+        let after = s
+        after.next()
+        if !p.names(after.tok) { break }
+        s = after
+    }
+    if s.tok is .LBrace | .LBracket {
+        if !skip_brackets(mut s) { return false }
+    } else if p.names(s.tok) || s.tok is .This { s.next() }
+    else { return false }
+    if s.tok is .Colon | .Comma | .Question | .Assign { return true }
+    if !(s.tok is .RParen) { return false }
+    s.next()
+    s.tok is .Arrow
+}
+
+/// Move past a bracketed group. `false` when the file ends first.
+priv fn skip_brackets(mut s: Scan) -> bool {
+    let depth: u64 = 0
+    loop {
+        match s.tok {
+            .LBrace | .LBracket | .LParen => { depth += 1 }
+            .RBrace | .RBracket | .RParen => { if depth > 0 { depth -= 1 } }
+            .End => return false,
+            _ => {}
+        }
+        s.next()
+        if depth == 0 { return true }
+    }
+}
+
+fn Parser.function_type(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    let kids = Kids {}
+    let kind: Kind = .FunctionType
+    let flags: u16 = 0
+    if p.accept(.Abstract) { flags = ABSTRACT }
+    if p.accept(.New) { kind = .ConstructorType }
+    p.type_parameters(mut kids)
+    p.parameters(mut kids, 0)
+    p.expect(.Arrow)
+    let saved = p.ctx.no_conditional
+    p.ctx.no_conditional = false
+    let result = p.return_type()
+    p.ctx.no_conditional = saved
+    p.add(mut kids, result, .Type)
+    p.make(kind, lo, kids, flags)
+}
+
+fn Parser.union_type(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    let leading = p.accept(.Bar)
+    let first = if leading && p.at_function_type() { p.function_type() } else { p.intersection_type() }
+    if !leading && !(p.s.tok is .Bar) { return first }
+    let kids = Kids {}
+    p.add(mut kids, first, .Member)
+    while p.accept(.Bar) {
+        let id = if p.at_function_type() { p.function_type() } else { p.intersection_type() }
+        p.add(mut kids, id, .Member)
+    }
+    p.make(.UnionType, lo, kids, 0)
+}
+
+fn Parser.intersection_type(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    let leading = p.accept(.Amp)
+    let first = p.operator_type()
+    if !leading && !(p.s.tok is .Amp) { return first }
+    let kids = Kids {}
+    p.add(mut kids, first, .Member)
+    while p.accept(.Amp) {
+        let id = if p.at_function_type() { p.function_type() } else { p.operator_type() }
+        p.add(mut kids, id, .Member)
+    }
+    p.make(.IntersectionType, lo, kids, 0)
+}
+
+fn Parser.operator_type(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    if p.s.tok is .KeyOf | .Unique | .Readonly && starts_type(p.peek().tok) && !(p.peek().tok is .Extends) {
+        let does = operation(p.s.tok)
+        p.s.next()
+        let kids = Kids {}
+        let id = p.operator_type()
+        p.add(mut kids, id, .Type)
+        return p.make(.TypeOperator, lo, kids, does)
+    }
+    if p.s.tok is .Infer && p.names(p.peek().tok) {
+        p.s.next()
+        let from = p.s.lo
+        let inner = Kids {}
+        let name = p.identifier()
+        p.add(mut inner, name, .Name)
+        if p.s.tok is .Extends {
+            // `infer U extends X ? A : B` tests `U`; anything else after `X` bounds it.
+            let mark = p.mark()
+            p.s.next()
+            let saved = p.ctx.no_conditional
+            p.ctx.no_conditional = true
+            let bound = p.type_()
+            p.ctx.no_conditional = saved
+            if saved || !(p.s.tok is .Question) { p.add(mut inner, bound, .Constraint) } else { p.reset(mark) }
+        }
+        let parameter = p.make(.TypeParameter, from, inner, 0)
+        let kids = Kids {}
+        p.add(mut kids, parameter, .TypeParam)
+        return p.make(.InferType, lo, kids, 0)
+    }
+    let saved = p.ctx.no_conditional
+    p.ctx.no_conditional = false
+    let id = p.postfix_type()
+    p.ctx.no_conditional = saved
+    id
+}
+
+fn Parser.postfix_type(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    let id = p.primary_type()
+    while p.s.tok is .LBracket && !p.s.newline {
+        p.s.next()
+        let kids = Kids {}
+        p.add(mut kids, id, .Expr)
+        if p.s.tok is .RBracket {
+            p.s.next()
+            id = p.make(.ArrayType, lo, kids, 0)
+            continue
+        }
+        let index = p.type_()
+        p.add(mut kids, index, .Arg)
+        p.expect(.RBracket)
+        id = p.make(.IndexedAccess, lo, kids, 0)
+    }
+    id
+}
+
+priv fn starts_type(tok: Tok) -> bool {
+    if tok is .Str | .Num | .BigInt | .TemplateFull | .TemplateHead | .LBrace | .LBracket | .LParen | .Lt | .Bar | .Amp | .Minus | .DotDotDot { return true }
+    if tok is .This | .Void | .Null | .True | .False | .TypeOf | .New | .Import | .Function { return true }
+    tok.is_word() && !tok.is_reserved()
+}
+
+fn Parser.primary_type(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    match p.s.tok {
+        .Any | .UnknownKw | .String | .Number | .BigIntKw | .Symbol | .Boolean | .Undefined | .Never | .Object | .Intrinsic => {
+            if !(p.peek().tok is .Dot) { return p.leaf(.KeywordType) }
+        }
+        .Void => return p.leaf(.KeywordType),
+        .Str | .Num | .BigInt | .TemplateFull | .True | .False | .Null => {
+            let kids = Kids {}
+            let kind: Kind = match p.s.tok { .Str => .Str, .TemplateFull => .TemplateFull, .Num => .Num, .BigInt => .BigInt, _ => .Literal }
+            let value = p.leaf(kind)
+            p.add(mut kids, value, .Expr)
+            return p.make(.LiteralType, lo, kids, 0)
+        }
+        .Minus => {
+            p.s.next()
+            p.s.next()
+            return p.make(.LiteralType, lo, Kids {}, 0)
+        }
+        .This => {
+            let after = p.peek()
+            if after.tok is .Is && !after.newline { return p.predicate(lo) }
+            return p.leaf(.ThisType)
+        }
+        .TypeOf => {
+            if p.peek().tok is .Import { return p.import_type() }
+            p.s.next()
+            let kids = Kids {}
+            let name = p.entity_name(true)
+            p.add(mut kids, name, .Name)
+            if !p.s.newline { p.type_arguments(mut kids) }
+            return p.make(.TypeQuery, lo, kids, 0)
+        }
+        .Import => return p.import_type(),
+        .LBrace => {
+            if p.at_mapped_type() { return p.mapped_type() }
+            let kids = Kids {}
+            p.type_members(mut kids)
+            return p.make(.TypeLiteral, lo, kids, 0)
+        }
+        .LBracket => return p.tuple_type(),
+        .LParen => {
+            p.s.next()
+            let kids = Kids {}
+            let inner = p.type_inside()
+            p.add(mut kids, inner, .Type)
+            p.expect(.RParen)
+            return p.make(.ParenType, lo, kids, 0)
+        }
+        .TemplateHead => return p.template(.TemplateType),
+        .Asserts => {
+            let after = p.peek()
+            if !after.newline && (after.tok is .This || p.names(after.tok)) {
+                p.s.next()
+                return p.predicate(lo)
+            }
+        }
+        // `?string`, `!string` and `*`: Flow and old JSDoc spellings.
+        .Star | .Question | .Not => {
+            let prefix = !(p.s.tok is .Star)
+            p.errors += 1
+            p.s.next()
+            let kids = Kids {}
+            if prefix {
+                let inner = p.type_()
+                p.add(mut kids, inner, .Type)
+            }
+            return p.make(.None, lo, kids, 0)
+        }
+        _ => {}
+    }
+    let kids = Kids {}
+    let name = p.entity_name(true)
+    if name == 0 { return 0 }
+    p.add(mut kids, name, .Name)
+    if !p.s.newline { p.type_arguments(mut kids) }
+    p.make(.TypeReference, lo, kids, 0)
+}
+
+/// `a.b.c`
+fn Parser.entity_name(mut p: Parser, reserved: bool) -> u32 {
+    let lo = p.s.lo
+    let id: u32 = if p.s.tok is .This { p.leaf(.This) } else if reserved && p.s.tok is .Default | .Const { p.leaf(.Ident) } else { p.identifier() }
+    while id != 0 && p.s.tok is .Dot {
+        p.s.next()
+        let kids = Kids {}
+        p.add(mut kids, id, .Left)
+        let name = if p.s.tok is .Private { p.leaf(.PrivateIdent) } else { p.any_name() }
+        p.add(mut kids, name, .Name)
+        id = p.make(.QualifiedName, lo, kids, 0)
+    }
+    id
+}
+
+fn Parser.import_type(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    let flags: u16 = if p.accept(.TypeOf) { STATIC } else { 0 }
+    p.expect(.Import)
+    p.expect(.LParen)
+    let kids = Kids {}
+    let path = p.type_inside()
+    p.add(mut kids, path, .Specifier)
+    if p.accept(.Comma) && p.s.tok is .LBrace {
+        let _ = p.object_literal()
+        p.accept(.Comma)
+    }
+    p.expect(.RParen)
+    if p.accept(.Dot) {
+        let name = p.entity_name(true)
+        p.add(mut kids, name, .Name)
+    }
+    if !p.s.newline { p.type_arguments(mut kids) }
+    p.make(.ImportType, lo, kids, flags)
+}
+
+fn Parser.tuple_type(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    p.s.next()
+    let kids = Kids {}
+    while !(p.s.tok is .RBracket | .End) {
+        let from = p.s.lo
+        let named = p.at_named_member()
+        let inner = Kids {}
+        let id: u32 = 0
+        if named {
+            p.accept(.DotDotDot)
+            let name = p.any_name()
+            p.add(mut inner, name, .Name)
+            p.accept(.Question)
+            p.expect(.Colon)
+            let type_ = p.type_inside()
+            p.add(mut inner, type_, .Type)
+            id = p.make(.TupleMember, from, inner, 0)
+        } else if p.accept(.DotDotDot) {
+            let type_ = p.type_inside()
+            p.add(mut inner, type_, .Type)
+            id = p.make(.RestType, from, inner, 0)
+        } else {
+            id = p.type_inside()
+            if p.accept(.Question) {
+                p.add(mut inner, id, .Type)
+                id = p.make(.OptionalType, from, inner, 0)
+            }
+        }
+        p.add(mut kids, id, .Member)
+        if !p.accept(.Comma) { break }
+    }
+    p.expect(.RBracket)
+    p.make(.TupleType, lo, kids, 0)
+}
+
+/// `name:`, `name?:` or `...name:` in a tuple.
+fn Parser.at_named_member(p: Parser) -> bool {
+    let s = p.s
+    if s.tok is .DotDotDot { s.next() }
+    if !s.tok.is_word() { return false }
+    s.next()
+    if s.tok is .Question { s.next() }
+    s.tok is .Colon
+}
+
+fn Parser.at_mapped_type(p: Parser) -> bool {
+    let s = p.peek()
+    if s.tok is .Plus | .Minus {
+        s.next()
+        return s.tok is .Readonly
+    }
+    if s.tok is .Readonly { s.next() }
+    if !(s.tok is .LBracket) { return false }
+    s.next()
+    if !p.names(s.tok) { return false }
+    s.next()
+    s.tok is .In
+}
+
+fn Parser.mapped_type(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    p.s.next()
+    if p.s.tok is .Plus | .Minus { p.s.next() }
+    p.accept(.Readonly)
+    p.expect(.LBracket)
+    let kids = Kids {}
+    let from = p.s.lo
+    let inner = Kids {}
+    let name = p.identifier()
+    p.add(mut inner, name, .Name)
+    p.expect(.In)
+    let keys = p.type_inside()
+    p.add(mut inner, keys, .Constraint)
+    let parameter = p.make(.TypeParameter, from, inner, 0)
+    p.add(mut kids, parameter, .TypeParam)
+    if p.accept(.As) {
+        let renamed = p.type_inside()
+        p.add(mut kids, renamed, .Name)
+    }
+    p.expect(.RBracket)
+    let removes = p.s.tok is .Minus
+    if p.s.tok is .Plus | .Minus { p.s.next() }
+    let flags: u16 = if p.accept(.Question) { if removes { STAR } else { OPTIONAL } } else { 0 }
+    if p.accept(.Colon) {
+        let value = p.type_inside()
+        p.add(mut kids, value, .Type)
+    }
+    p.semicolon()
+    p.expect(.RBrace)
+    p.make(.MappedType, lo, kids, flags)
+}
+
+/// `{ … }` as members of the interface or literal being built.
+fn Parser.type_members(mut p: Parser, mut kids: Kids) {
+    if !p.expect(.LBrace) { return }
+    let saved = p.ctx
+    p.ctx.no_conditional = false
+    p.ctx.no_in = false
+    while !(p.s.tok is .RBrace | .End) {
+        let at = p.s.lo
+        let id = p.type_member()
+        p.add(mut kids, id, .Member)
+        if p.s.lo == at { p.errors += 1; p.s.next() }
+    }
+    p.ctx = saved
+    let _ = p.expect(.RBrace)
+}
+
+fn Parser.type_member(mut p: Parser) -> u32 {
+    let lo = p.s.lo
+    let kids = Kids {}
+    if p.s.tok is .LParen | .Lt {
+        p.signature(mut kids, 0)
+        p.member_separator()
+        return p.make(.CallSignature, lo, kids, 0)
+    }
+    if p.s.tok is .New && p.peek().tok is .LParen | .Lt {
+        p.s.next()
+        p.signature(mut kids, 0)
+        p.member_separator()
+        return p.make(.ConstructSignature, lo, kids, 0)
+    }
+    let flags = p.modifiers(mut kids, true)
+    if p.s.tok is .Get | .Set && modifies(p.s, true) { return p.accessor(lo, flags, kids) }
+    if p.at_index_signature() { return p.index_signature(lo, flags, kids) }
+    let name = p.property_name()
+    p.add(mut kids, name, .Name)
+    if p.accept(.Question) { flags |= OPTIONAL }
+    let kind: Kind = .PropertySignature
+    if p.s.tok is .LParen | .Lt {
+        kind = .MethodSignature
+        p.signature(mut kids, 0)
+    } else {
+        p.type_annotation(mut kids)
+        p.initializer(mut kids)
+    }
+    p.member_separator()
+    p.make(kind, lo, kids, flags)
+}

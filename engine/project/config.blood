@@ -1,0 +1,259 @@
+namespace project
+
+/// What a tsconfig says about finding modules and choosing files.
+pub struct Config {
+    /// Folder of the tsconfig, relative to the root.
+    folder: str
+    mappings: Vec<Mapping> = []
+    /// Extra file name endings, as in `button.ios.ts`.
+    suffixes: Vec<str> = []
+    conditions: Vec<str> = []
+    include: Vec<str> = []
+    exclude: Vec<str> = []
+    files: Vec<str> = []
+    /// Type packages to load, or all of them.
+    types: Vec<str> = []
+    every_type: bool = true
+    /// Parts of the language's own declarations, or none to follow the target.
+    libs: Vec<str> = []
+    target: str = ""
+    allow_js: bool = false
+    /// Every file is a module, even without imports.
+    force_modules: bool = false
+    /// Exports of packages choose between `import` and `require`.
+    node_style: bool = false
+    chooses: bool = false
+    /// The files this was read from, relative to the root when they are below it.
+    sources: Vec<str> = []
+}
+
+/// One entry of `paths`.
+pub struct Mapping { before: str, after: str, wild: bool, targets: Vec<str> }
+
+pub fn Config.empty(folder: str) -> Config { Config { folder: folder.clone() } }
+
+/// Names a folder's settings go by, the first that exists counts.
+pub fn config_names() -> Vec<str> { ["tsconfig.json", "jsconfig.json"] }
+
+/// The tsconfig in `folder` with everything it extends.
+pub fn Config.load(root: str, older: str, folder: str) -> Config needs { std.sys.Fs } {
+    let c = Config.empty(folder)
+    for name in config_names() {
+        c.apply(root, older, std.path.join(root, std.path.join(folder, name)), folder, 0)
+        if c.sources.len() != 0 { return c }
+    }
+    c
+}
+
+fn Config.apply(mut c: Config, root: str, older: str, path: str, owner: str, depth: u64) needs { std.sys.Fs } {
+    let data = read_as_of(root, older, within(root, path)) ?? []
+    if data.len() == 0 || depth > 8 { return }
+    c.sources.push(within(root, path))
+    let clean = plain_json(data)
+    let top = std.json.Cursor.new(clean)
+    let here = folder_of(path)
+    if (top.get_field("extends") ?? .None) is .Some(bases) {
+        if (try bases.as_str()).ok() is .Some(base) { c.extend(root, older, here, base, owner, depth) }
+        else {
+            while (bases.next_elem() ?? .None) is .Some(item) {
+                if (try item.as_str()).ok() is .Some(base) { c.extend(root, older, here, base, owner, depth) }
+            }
+        }
+    }
+    let local = within(root, here)
+    let from = std.path.join(root, owner)
+    if texts(top, "include") is .Some(list) { c.include = placed(list, local, from, root); c.chooses = true }
+    if texts(top, "exclude") is .Some(list) { c.exclude = placed(list, local, from, root) }
+    if texts(top, "files") is .Some(list) { c.files = placed(list, local, from, root); c.chooses = true }
+    if (top.get_field("compilerOptions") ?? .None) is .Some(options) {
+        let base = here.clone()
+        if (options.opt_str("baseUrl") ?? .None) is .Some(url) { base = std.path.normalize(std.path.join(here, url)) }
+        let based = (options.opt_str("baseUrl") ?? .None) is .Some(_)
+        if (options.get_field("paths") ?? .None) is .Some(paths) {
+            c.mappings = []
+            while (paths.next_field() ?? .None) is .Some(field) {
+                let key = std.text.from_utf8_lossy(field.key_raw)
+                let targets: Vec<str> = []
+                let value = field.value
+                while (value.next_elem() ?? .None) is .Some(item) {
+                    if (try item.as_str()).ok() is .Some(target) { targets.push(std.path.normalize(std.path.join(base, target))) }
+                }
+                c.mappings.push(Mapping.new(key, move targets))
+            }
+        }
+        if based { c.mappings.push(Mapping.new("*", [std.path.join(base, "*")])) }
+        if texts(options, "moduleSuffixes") is .Some(list) { c.suffixes = list }
+        if texts(options, "customConditions") is .Some(list) { c.conditions = list }
+        if texts(options, "lib") is .Some(list) { c.libs = list }
+        if (options.opt_str("target") ?? .None) is .Some(target) { c.target = target }
+        if texts(options, "types") is .Some(list) { c.every_type = list.contains("*"); c.types = list }
+        if (options.opt_bool("allowJs") ?? .None) is .Some(allowed) { c.allow_js = allowed }
+        let resolution = std.text.ascii_lower_str((options.opt_str("moduleResolution") ?? .None) ?? "")
+        if resolution.len() != 0 { c.node_style = resolution.starts_with("node") && resolution != "node" && resolution != "node10" }
+        else if (options.opt_str("module") ?? .None) is .Some(kind) { c.node_style = std.text.ascii_lower_str(kind).starts_with("node") }
+        if (options.opt_str("moduleDetection") ?? .None) is .Some(kind) { c.force_modules = kind == "force" }
+    }
+}
+
+fn Config.extend(mut c: Config, root: str, older: str, here: str, base: str, owner: str, depth: u64) needs { std.sys.Fs } {
+    if base.starts_with("./") || base.starts_with("../") || base.starts_with("/") {
+        let path = std.path.normalize(std.path.join(here, base))
+        if !path.ends_with(".json") { path.push(".json") }
+        c.apply(root, older, path, owner, depth + 1)
+        return
+    }
+    let folder = here.clone()
+    loop {
+        let path = std.path.join(folder, std.path.join("node_modules", base))
+        let names: Vec<str> = [path.clone(), "$path.json", std.path.join(path, "tsconfig.json")]
+        for name in names {
+            if name.ends_with(".json") && (std.sys.Fs.exists(name) ?? false) { c.apply(root, older, name, owner, depth + 1); return }
+        }
+        if folder.len() <= 1 { return }
+        folder = folder_of(folder)
+    }
+}
+
+fn Mapping.new(pattern: str, move targets: Vec<str>) -> Mapping {
+    if (try pattern.find("*")).ok() is .Some(at) {
+        let before: view str = pattern[0..at]
+        let after: view str = pattern[at + 1..]
+        return Mapping { before: before.to_owned(), after: after.to_owned(), wild: true, targets: move targets }
+    }
+    Mapping { before: pattern.clone(), after: "", wild: false, targets: move targets }
+}
+
+/// What `*` stands for when `name` fits the pattern.
+pub fn Mapping.captured(m: Mapping, name: str) -> Option<str> {
+    if !m.wild { return if name == m.before { .Some("") } else { .None } }
+    if name.len() < m.before.len() + m.after.len() || !name.starts_with(m.before) || !name.ends_with(m.after) { return .None }
+    let middle: view str = name[m.before.len()..name.len() - m.after.len()]
+    .Some(middle.to_owned())
+}
+
+/// `path` relative to `root`, or unchanged when it is elsewhere.
+pub fn within(root: str, path: str) -> str {
+    if path == root { return "" }
+    if path.len() > root.len() && path.starts_with(root) && path.byte(root.len()) == '/' {
+        let rest: view str = path[root.len() + 1..]
+        return rest.to_owned()
+    }
+    path.clone()
+}
+
+fn placed(list: Vec<str>, folder: str, owner: str, root: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in list {
+        let text = item.replace("$${configDir}", owner)
+        if text.starts_with("/") { out.push(within(root, text)) }
+        else { out.push(std.path.normalize(if folder.len() == 0 { text } else { "$folder/$text" })) }
+    }
+    out
+}
+
+fn texts(c: std.json.Cursor, key: str) -> Option<Vec<str>> {
+    if (c.get_field(key) ?? .None) is .Some(list) {
+        let out: Vec<str> = []
+        while (list.next_elem() ?? .None) is .Some(item) { if (try item.as_str()).ok() is .Some(text) { out.push(text) } }
+        return .Some(move out)
+    }
+    .None
+}
+
+/// JSON without the comments and trailing commas a tsconfig may have.
+pub fn plain_json(src: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(src.len())
+    let i: u64 = if src.len() >= 3 && src[0] == 0xEF { 3 } else { 0 }
+    while i < src.len() {
+        let c = src[i]
+        if c == '"' {
+            let from = i
+            i += 1
+            while i < src.len() && src[i] != '"' { i += if src[i] == '\\' { 2 } else { 1 } }
+            i += 1
+            out.push_bytes(src[from..std.num.min(i, src.len())])
+            continue
+        }
+        if c == '/' && i + 1 < src.len() && src[i + 1] == '/' {
+            while i < src.len() && src[i] != '\n' { i += 1 }
+            continue
+        }
+        if c == '/' && i + 1 < src.len() && src[i + 1] == '*' {
+            i += 2
+            while i + 1 < src.len() && !(src[i] == '*' && src[i + 1] == '/') { i += 1 }
+            i += 2
+            continue
+        }
+        if c is '}' | ']' {
+            let last = out.len()
+            while last > 0 && out[last - 1] is ' ' | '\n' | '\r' | '\t' { last -= 1 }
+            if last > 0 && out[last - 1] == ',' { out.truncate(last - 1) }
+        }
+        out.push(c)
+        i += 1
+    }
+    out
+}
+
+/// Whether the config picks `path`, a source file under the root.
+pub fn Config.selects(c: Config, path: str) -> bool {
+    if !c.allow_js && is_script(path) { return false }
+    for file in c.files { if file == path { return true } }
+    if c.chooses && c.include.len() == 0 { return false }
+    let included = !c.chooses && (c.folder.len() == 0 || (path.starts_with(c.folder) && path.len() > c.folder.len() && path.byte(c.folder.len()) == '/'))
+    for pattern in c.include { if fits(pattern, path) { included = true } }
+    if !included { return false }
+    for pattern in c.exclude { if fits(pattern, path) { return false } }
+    true
+}
+
+pub fn is_script(path: str) -> bool { path.ends_with(".js") || path.ends_with(".jsx") || path.ends_with(".mjs") || path.ends_with(".cjs") }
+
+/// A pattern without wildcards in its last part names a folder and everything below it.
+fn fits(pattern: str, path: str) -> bool {
+    if fits_from(pattern, 0, path, 0) { return true }
+    fits_folder(pattern, path)
+}
+
+fn fits_folder(pattern: str, path: str) -> bool {
+    for i in 0..path.len() {
+        if path.byte(i) == '/' {
+            let folder: view str = path[0..i]
+            if fits_from(pattern, 0, folder, 0) { return true }
+        }
+    }
+    false
+}
+
+fn fits_from(pattern: str, from: u64, path: str, at: u64) -> bool {
+    let i = from
+    let j = at
+    while i < pattern.len() {
+        let c = pattern.byte(i)
+        if c == '*' {
+            if i + 1 < pattern.len() && pattern.byte(i + 1) == '*' {
+                let rest = if i + 2 < pattern.len() && pattern.byte(i + 2) == '/' { i + 3 } else { i + 2 }
+                if fits_from(pattern, rest, path, j) { return true }
+                for k in j..path.len() { if path.byte(k) == '/' && fits_from(pattern, rest, path, k + 1) { return true } }
+                return rest >= pattern.len()
+            }
+            let k = j
+            loop {
+                if fits_from(pattern, i + 1, path, k) { return true }
+                if k >= path.len() || path.byte(k) == '/' { return false }
+                k += 1
+            }
+        }
+        if j >= path.len() { return false }
+        if c != '?' && c != path.byte(j) { return false }
+        i += 1
+        j += 1
+    }
+    j == path.len()
+}
+
+test "patterns pick files as tsc does" {
+    assert fits("**/*.ts", "src/a.ts") && fits("**/*.ts", "a.ts") && !fits("**/*.ts", "a.tsx")
+    assert fits("src/**/*", "src/a/b.ts") && !fits("src/**/*", "test/a.ts")
+    assert fits("node_modules", "node_modules/x/y.ts") && fits("services/workers", "services/workers/a.ts")
+}

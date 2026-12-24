@@ -1,0 +1,131 @@
+namespace emit
+
+/// What people call a symbol: the last part of its name. Nothing for files, parameters and what has no name of its own,
+/// nor for an object's keys unless they hold code or another object.
+fn lookup_name(p: project.Program, unit: u32, decl: u32) -> [u8] {
+    let name = tail(p, unit, decl)
+    if name.len() == 0 { return [] }
+    let end = name.len() - 1
+    let last = name[end]
+    if last is ')' | ']' { return [] }
+    if last == '.' && end != 0 && name[end - 1] == ')' { while end != 0 && name[end] != '(' { end -= 1 } }
+    if last == ':' {
+        let u = p.unit(unit)
+        if u.path.ends_with(".json") { return [] }
+        let value = ts.child(u.tree.nodes, u.bound.decls[decl.to_u64()].node, .Init)
+        if value != 0 {
+            let v = u.tree.nodes[ts.unwrapped(u.source(), value).to_u64()]
+            if !(v.kind is .Arrow | .FunctionExpression | .ClassExpression | .Object | .Call) { return [] }
+        }
+        while end != 0 && name[end] != '$' { end -= 1 }
+    }
+    if end == 0 { return [] }
+    let from = end
+    if name[end - 1] == '`' {
+        end -= 1
+        from = end
+        while from != 0 && name[from - 1] != '`' { from -= 1 }
+        let quoted = name[from..end]
+        if quoted.len() > 5 && quoted[0] == '<' && quoted[4] == '>' { return quoted[5..] }
+        if quoted.len() > 2 && quoted[0] is '"' | '\'' | '<' { return quoted[1..quoted.len() - 1] }
+        return quoted
+    }
+    while from != 0 && (ts.is_word_byte(name[from - 1]) || name[from - 1] is '-' | '+') { from -= 1 }
+    let word = name[from..end]
+    if std.slice.eq(word, b"objectLiteral") || std.slice.eq(word, b"typeLiteral") { [] } else { word }
+}
+
+/// The first eight letters without regard to case, so that comparing numbers compares names.
+fn first_letters(name: [u8]) -> u64 {
+    let out: u64 = 0
+    for i in 0..8 { out = out << 8 | (if i < name.len() { lower_case(name[i]).to_u64() } else { 0 }) }
+    out
+}
+
+fn lower_case(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+/// The order SQLite calls NOCASE.
+fn compare_names(a: [u8], b: [u8]) -> std.Ordering {
+    let n = std.num.min(a.len(), b.len())
+    for i in 0..n {
+        let x = lower_case(a[i])
+        let y = lower_case(b[i])
+        if x != y { return if x < y { .Less } else { .Greater } }
+    }
+    a.len().cmp(b.len())
+}
+
+/// Symbols by what they are called, `letters, symbol` for each.
+@derive(Copy)
+struct Called { letters: u64, symbol: u32 }
+
+/// Shelves of fewer names are not worth a worker of their own.
+const SHELF: u64 = 20000
+
+/// The index of symbols by what they are called. Each worker sorts the names that start within one range.
+fn lookup_index(p: project.Program, names: Names, called: Vec<Vec<Called>>, mut w: store.Pages, disk: store.Disk) -> u32 needs { std.sys.Fs, std.tasks.Tasks } {
+    let total: u64 = 0
+    for list in called { total += list.len() }
+    let count = std.num.min(total / SHELF + 1, std.tasks.Tasks.width() * 2)
+    let sample: Vec<u64> = []
+    for list in called { let i: u64 = 0; while i < list.len() { sample.push(list[i].letters); i += 61 } }
+    sample.sort_u64()
+    let limits: Vec<u64> = []
+    for i in 1..count { limits.push(sample[sample.len() * i / count]) }
+    limits.dedup()
+    let sorted = std.tasks.par_map(ranges(limits)) { r =>
+        let mine: Vec<Called> = []
+        for list in called { for c in list { if c.letters >= r.0 && (c.letters < r.1 || r.1 == 0) { mine.push(c) } } }
+        mine.sort_unstable_by { a, b => compare_called(p, names, a, b) }
+        mine
+    }
+    // Every part but the last has to have entries enough to give one away.
+    let full: Vec<Vec<Called>> = []
+    for list in move sorted {
+        if full.len() != 0 && (list.len() < 64 || full[full.len() - 1].len() < 64) { full[full.len() - 1].append_copy(list) }
+        else { full.push(move list) }
+    }
+    let places: Vec<u64> = []
+    for i in 0..full.len() { places.push(i) }
+    let parts = std.tasks.par_map(places) { i =>
+        let own = store.Pages.new()
+        let keys = store.Keys.new()
+        let row = store.Record.new()
+        let out: Vec<u8> = []
+        for c in full[i] {
+            let owner = names.owners[c.symbol.to_u64() - 1]
+            row.clear()
+            row.text(lookup_name(p, owner.0, owner.1))
+            row.int(c.symbol.to_u64())
+            row.into(mut out)
+            keys.add(mut own, disk, out)
+        }
+        let branch = keys.finish(mut own, disk, i + 1 != full.len())
+        let spare = own.drain(disk)
+        (branch, spare, own.failed)
+    }
+    let branches: Vec<store.Branch> = []
+    for part in move parts {
+        let x = move part
+        for e in x.1 { w.spare.push(e) }
+        if x.2 { w.failed = true }
+        branches.push(move x.0)
+    }
+    store.index_root(mut w, disk, branches)
+}
+
+fn ranges(limits: Vec<u64>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    for x in limits { if x > from { out.push((from, x)); from = x } }
+    out.push((from, 0))
+    out
+}
+
+fn compare_called(p: project.Program, names: Names, a: Called, b: Called) -> std.Ordering {
+    if a.letters != b.letters { return a.letters.cmp(b.letters) }
+    let x = names.owners[a.symbol.to_u64() - 1]
+    let y = names.owners[b.symbol.to_u64() - 1]
+    let order = compare_names(lookup_name(p, x.0, x.1), lookup_name(p, y.0, y.1))
+    if order is .Equal { a.symbol.cmp(b.symbol) } else { order }
+}

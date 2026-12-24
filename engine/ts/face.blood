@@ -1,0 +1,71 @@
+namespace ts
+
+/// What was hidden from other files, by where it starts and ends, in source order.
+struct Hidden { spans: Vec<(u32, u32)> }
+
+/// Hash of everything other files can learn from this one. It leaves out what a function does once its result is
+/// written down, as well as comments and layout. `typed` is false for JavaScript, which writes no results down.
+pub fn face(s: Source, root: u32, b: Bound, typed: bool) -> u64 {
+    let hidden = Hidden { spans: [] }
+    let h = seen(s, root, typed, 0, mut hidden)
+    // The numbers in names of unnamed objects count what comes before them, hidden or not.
+    for i in 1..b.decls.len() {
+        let d = b.decls[i]
+        if !d.text.exists() || hidden.covers(s.nodes[d.node.to_u64()].lo) { continue }
+        h = join(h, hash_name(b.names[d.text.at.to_u64()..d.text.at.to_u64() + d.text.len.to_u64()]))
+    }
+    // Small enough for a JavaScript number.
+    h >> 12
+}
+
+fn Hidden.covers(h: Hidden, at: u32) -> bool {
+    let lo: u64 = 0
+    let hi = h.spans.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if h.spans[mid].1 <= at { lo = mid + 1 } else { hi = mid }
+    }
+    lo < h.spans.len() && h.spans[lo].0 <= at
+}
+
+@overflow(wrap)
+fn join(h: u64, x: u64) -> u64 { let m = (h ^ x) * 0xBF58476D1CE4E5B9; m ^ (m >> 31) }
+
+fn seen(s: Source, id: u32, typed: bool, before: u64, mut hidden: Hidden) -> u64 {
+    let n = s.nodes[id.to_u64()]
+    let h = join(before, n.flags.to_u64() + 1)
+    if n.first == 0 || n.kind is .Template | .TemplateType { h = join(h, hash_name(text(s.src, n))) }
+    let closed = typed && n.kind is .Function | .FunctionExpression | .Arrow | .Method | .Getter && child(s.nodes, id, .Type) != 0
+    let from = n.lo
+    let at = n.first
+    while at != 0 {
+        let k = s.nodes[at.to_u64()]
+        h = between(s.src, from, k.lo, h)
+        if closed && k.role is .Body { hidden.spans.push((k.lo, k.hi)) } else { h = seen(s, at, typed, h, mut hidden) }
+        from = std.num.max(from, k.hi)
+        at = k.next
+    }
+    if n.first != 0 { h = between(s.src, from, n.hi, h) }
+    h
+}
+
+/// The punctuation and keywords between two nodes.
+fn between(src: [u8], from: u32, to: u32, before: u64) -> u64 {
+    let h = before
+    let i = from.to_u64()
+    let end = to.to_u64()
+    while i < end {
+        let c = src[i]
+        if c == '/' && i + 1 < end && src[i + 1] == '/' { while i < end && src[i] != '\n' { i += 1 }; continue }
+        if c == '/' && i + 1 < end && src[i + 1] == '*' {
+            i += 2
+            while i + 1 < end && !(src[i] == '*' && src[i + 1] == '/') { i += 1 }
+            i += 2
+            continue
+        }
+        // A trailing comma or semicolon says nothing.
+        if !(c is ' ' | '\n' | '\r' | '\t' | ',' | ';') { h = join(h, c.to_u64()) }
+        i += 1
+    }
+    h
+}

@@ -1,0 +1,820 @@
+namespace infer
+
+@derive(Copy, Eq, Ord, Show)
+@repr(u8)
+pub enum Fits { No, Maybe, Yes }
+
+fn worse(a: Fits, b: Fits) -> Fits { if a < b { a } else { b } }
+
+/// Whether a value of type `s` can go where `t` is wanted.
+pub fn Checker.fits(mut c: Checker, p: project.Program, s0: u32, t0: u32) -> Fits {
+    if s0 == t0 { return .Yes }
+    let s = c.force(p, s0)
+    let t = c.force(p, t0)
+    if s == t || t is ANY | UNKNOWN || s == NEVER || s == ANY { return if t == NEVER && s != NEVER { .No } else { .Yes } }
+    if s == UNSURE || t == UNSURE { return .Maybe }
+    if t == NEVER { return if c.at(s).open { .Maybe } else { .No } }
+    let key = mix(pair(s, t), 0x77)
+    let known = c.related.get(key)
+    if known != MISSING { return match known { 0 => .No, 1 => .Maybe, _ => .Yes } }
+    let mark = mix(c.identity(s), c.identity(t))
+    if c.grows(mark, 3) { return .Yes }
+    if !c.enter() { return .Maybe }
+    c.nested.push(mark)
+    // A type that leads back to itself fits as long as nothing else speaks against it.
+    c.related.put(key, 3)
+    let before = c.cut
+    let v = c.fits_now(p, s, t)
+    let _ = c.nested.pop() ?? 0
+    c.leave()
+    c.related.put(key, if c.cut == before || v is .No { match v { .No => 0, .Maybe => 1, .Yes => 2 } } else { 1 })
+    v
+}
+
+fn Checker.fits_now(mut c: Checker, p: project.Program, s: u32, t: u32) -> Fits {
+    let a = c.at(s)
+    let b = c.at(t)
+    if a.is_ is .Union {
+        let out: Fits = .Yes
+        for i in 0..c.size(a.a) { out = worse(out, c.fits(p, c.item(a.a, i), t)); if out is .No { return .No } }
+        return out
+    }
+    if s == BOOLEAN && !(t == BOOLEAN) && b.is_ is .Union { return worse(c.fits(p, TRUE, t), c.fits(p, FALSE, t)) }
+    if b.is_ is .Union {
+        if c.has_option(b.a, s) { return .Yes }
+        let out: Fits = .No
+        for i in 0..c.size(b.a) { let v = c.fits(p, s, c.item(b.a, i)); if v is .Yes { return .Yes }; if v > out { out = v } }
+        return out
+    }
+    if b.is_ is .Both {
+        let out: Fits = .Yes
+        for i in 0..c.size(b.a) { out = worse(out, c.fits(p, s, c.item(b.a, i))); if out is .No { return .No } }
+        return out
+    }
+    if a.is_ is .Param | .Self_ | .At | .Cond | .KeyOf {
+        if b.is_ is .Param | .Self_ | .At | .Cond { return .Maybe }
+        let bound = c.bound(p, s)
+        if bound == UNSURE { return .Maybe }
+        if bound == UNKNOWN { return if c.is_empty_object(p, b) { .Maybe } else { .No } }
+        let v = c.fits(p, bound, t)
+        return if v is .No { .Maybe } else { v }
+    }
+    if b.is_ is .Param | .Self_ | .At | .Cond | .KeyOf { return .Maybe }
+    if s is UNDEFINED | NULL | VOID { return if t == VOID && s == UNDEFINED { .Yes } else { .No } }
+    if t is UNDEFINED | NULL | VOID { return .No }
+    if s == UNKNOWN { return .No }
+    // Primitives
+    let base: u32 = match a.is_ { .Text | .Pattern => STRING, .Digits => NUMBER, .True | .False => BOOLEAN, .Unique => ES_SYMBOL, .EnumMember => if c.enum_is_text(p, a.a, a.b) { STRING } else { NUMBER }, _ => MISSING }
+    match b.is_ {
+        .String | .Number | .Boolean | .BigInt | .EsSymbol => {
+            if s == t || base == t { return .Yes }
+            if a.is_ is .Named {
+                let members = c.enum_members(p, project.Ref { unit: a.a, symbol: a.b })
+                if members.len() != 0 { return c.fits(p, members[0], t) }
+            }
+            if a.is_ is .Both {
+                for i in 0..c.size(a.a) { if c.fits(p, c.item(a.a, i), t) is .Yes { return .Yes } }
+            }
+            return .No
+        }
+        .Text | .Digits | .True | .False | .Unique => {
+            if a.is_ is .EnumMember { let v = c.enum_text(p, a.a, a.b); let _ = v; return .No }
+            if a.is_ is .Both { for i in 0..c.size(a.a) { if c.fits(p, c.item(a.a, i), t) is .Yes { return .Yes } } }
+            return .No
+        }
+        .EnumMember => return if a.is_ is .Digits { .Maybe } else { .No },
+        .Pattern => return if a.is_ is .Text | .Digits { c.matches(p, a, b) } else if a.is_ is .Pattern { .Maybe } else { .No },
+        .NonPrimitive => return if base != MISSING || s is STRING | NUMBER | BOOLEAN | BIGINT | ES_SYMBOL { .No } else { .Yes },
+        _ => {}
+    }
+    if a.is_ is .EnumMember && b.is_ is .Named {
+        // A member fits its own enum.
+        let d = decl_of(p, a.a, symbol_of(p, project.Ref { unit: a.a, symbol: a.b }).first)
+        let holder = p.unit(a.a).bound.of[up(p, a.a, d.node).to_u64()]
+        if holder != 0 && b.a == a.a && decl_of(p, a.a, holder).symbol == b.b { return .Yes }
+    }
+    if a.is_ is .Both {
+        let some: Fits = .No
+        for i in 0..c.size(a.a) { let v = c.fits(p, c.item(a.a, i), t); if v is .Yes { return .Yes }; if v > some { some = v } }
+        let whole = c.fits_by_members(p, s, t, a, b)
+        return if whole > some { whole } else { some }
+    }
+    if a.is_ is .Named && b.is_ is .Named {
+        if a.a == b.a && a.b == b.b { return c.fits_arguments(p, a, b) }
+        if c.is_array(b) && c.is_array(a) {
+            // A plain array fits a read-only one, not the other way round.
+            if b.a == c.known.array.unit && b.b == c.known.array.symbol { return .No }
+            return c.fits(p, c.item(a.c, 0), c.item(b.c, 0))
+        }
+        let bases = c.bases(p, a.a, a.b, a.c, s)
+        for i in 0..bases.len() {
+            let n = c.at(bases[i])
+            if n.is_ is .Named && n.a == b.a && n.b == b.b { return c.fits(p, bases[i], t) }
+        }
+        for i in 0..bases.len() { if c.at(bases[i]).is_ is .Named { if c.fits(p, bases[i], t) is .Yes { return .Yes } } }
+        if p.is_class(b.a, b.b) && c.has_private(p, b) { return .No }
+        if p.is_enum(b.a, b.b) || p.is_enum(a.a, a.b) { return .No }
+    }
+    if a.is_ is .Tuple {
+        if b.is_ is .Tuple { return c.fits_tuple(p, a, b) }
+        if c.is_array(b) {
+            if a.c != 0 && b.a == c.known.array.unit && b.b == c.known.array.symbol { return .No }
+            let out: Fits = .Yes
+            let want = c.item(b.c, 0)
+            for i in 0..c.size(a.a) { let e = c.item(a.a, i); let v = if c.item(a.b, i) > SPREAD { Fits.Maybe } else { c.fits(p, e, want) }; out = worse(out, v) }
+            return out
+        }
+    }
+    if b.is_ is .Tuple { return .No }
+    c.fits_by_members(p, s, t, a, b)
+}
+
+fn Checker.is_empty_object(c: Checker, p: project.Program, b: Type) -> bool {
+    let _ = c.cut
+    b.is_ is .Shape && node_of(p, b.a, b.b).kind is .TypeLiteral && node_of(p, b.a, b.b).first == 0
+}
+
+fn Checker.has_private(c: Checker, p: project.Program, b: Type) -> bool {
+    let _ = c.cut
+    let r = project.Ref { unit: b.a, symbol: b.b }
+    let d = decl_of(p, b.a, symbol_of(p, r).first)
+    for k in kids(p, b.a, d.node, .Member) {
+        let name = kid(p, b.a, k, .Name)
+        if name != 0 && node_of(p, b.a, name).kind is .PrivateIdent { return true }
+        let src = p.unit(b.a).src
+        let at = node_of(p, b.a, k).lo.to_u64()
+        if at + 9 < src.len() && (std.slice.eq(src[at..at + 8], b"private ") || std.slice.eq(src[at..at + 9], b"protected")) { return true }
+    }
+    false
+}
+
+fn Checker.fits_arguments(mut c: Checker, p: project.Program, a: Type, b: Type) -> Fits {
+    let out: Fits = .Yes
+    let params = kids(p, a.a, decl_of(p, a.a, symbol_of(p, project.Ref { unit: a.a, symbol: a.b }).first).node, .TypeParam)
+    for i in 0..std.num.min(c.size(a.c), c.size(b.c)) {
+        let x = c.item(a.c, i)
+        let y = c.item(b.c, i)
+        if i < params.len() && x != y {
+            // Whatever is passed for a parameter already fits what the parameter asks for.
+            let of = c.param(a.a, param_symbol(p, a.a, params[i]))
+            let bound = c.bound(p, of)
+            if bound != ANY && bound == c.force(p, y) { continue }
+        }
+        let v = c.fits(p, x, y)
+        // The parameter may be one that only goes in.
+        if v is .No { let w = c.fits(p, y, x); v = if w is .No { .No } else { .Maybe } }
+        out = worse(out, v)
+        if out is .No { return .No }
+    }
+    out
+}
+
+fn Checker.fits_tuple(mut c: Checker, p: project.Program, a: Type, b: Type) -> Fits {
+    if a.c != 0 && b.c == 0 { return .No }
+    let out: Fits = .Yes
+    let open_end = false
+    for i in 0..c.size(a.b) { if c.item(a.b, i) >= SPREAD { open_end = true } }
+    for i in 0..c.size(b.a) {
+        let how = c.item(b.b, i)
+        if how >= SPREAD {
+            let want = c.item(b.a, i)
+            let after = c.size(b.a) - i - 1
+            let k = i
+            while k + after < c.size(a.a) { out = worse(out, c.fits(p, c.item(a.a, k), want)); k += 1 }
+            for j in 0..after { let e = c.tuple_element(a, k + j); if e == MISSING { return .No }; out = worse(out, c.fits(p, e, c.item(b.a, i + 1 + j))) }
+            return out
+        }
+        let e = c.tuple_element(a, i)
+        if e == MISSING || (open_end && i >= c.size(a.a) - 1 && how == REQUIRED) { if how == OPTIONAL { continue }; return .No }
+        out = worse(out, c.fits(p, e, c.item(b.a, i)))
+        if out is .No { return .No }
+    }
+    if c.size(a.a) > c.size(b.a) { return .No }
+    out
+}
+
+fn Checker.fits_by_members(mut c: Checker, p: project.Program, s: u32, t: u32, a: Type, b: Type) -> Fits {
+    let out: Fits = .Yes
+    if b.is_ is .Reversed { return .Maybe }
+    // Calls
+    for round in 0..2 {
+        let wanted = c.signatures(p, t, round == 1)
+        if wanted.len() == 0 { continue }
+        let have = c.signatures(p, s, round == 1)
+        if have.len() == 0 {
+            if round == 0 && a.is_ is .Named && a.a == c.known.function.unit && a.b == c.known.function.symbol { return .Yes }
+            return .No
+        }
+        for i in 0..wanted.len() {
+            let best: Fits = .No
+            for k in 0..have.len() { let v = c.fits_call(p, have[k], wanted[i]); if v > best { best = v }; if best is .Yes { break } }
+            out = worse(out, best)
+            if out is .No { return .No }
+        }
+    }
+    if b.is_ is .Named && b.a == c.known.function.unit && b.b == c.known.function.symbol {
+        return if c.signatures(p, s, false).len() + c.signatures(p, s, true).len() != 0 { .Yes } else { .No }
+    }
+    // Index signatures
+    let texts = if b.is_ is .Named | .Shape { c.index_type(p, t, STRING) } else { MISSING }
+    if texts != MISSING {
+        let own = c.index_type(p, s, STRING)
+        if own != MISSING { return worse(out, c.fits(p, own, texts)) }
+        if a.is_ is .Named { return if texts == ANY { out } else { .No } }
+        if !(a.is_ is .Shape | .Both) { return .No }
+        if texts is ANY | UNKNOWN { return out }
+        let list = c.names_of(p, s)
+        if list == MISSING { return .Maybe }
+        for i in 0..c.size(list) {
+            let q = c.property(p, s, c.hash(c.item(list, i)))
+            let v = c.type_of_prop(p, q)
+            out = worse(out, c.fits(p, v, texts))
+            if out is .No { return .No }
+        }
+        return out
+    }
+    let names = c.names_of(p, t)
+    if names == MISSING { return .Maybe }
+    let shared: u64 = 0
+    for i in 0..c.size(names) {
+        let hash = c.hash(c.item(names, i))
+        let want = c.property(p, t, hash)
+        let have = c.property(p, s, hash)
+        if have == UNSURE_PROP || want == UNSURE_PROP { out = worse(out, .Maybe); continue }
+        if have == ABSENT { if want != ANY_PROP && c.props[want.to_u64()].optional { continue }; return .No }
+        shared += 1
+        if want != ANY_PROP && have != ANY_PROP && c.props[have.to_u64()].optional && !c.props[want.to_u64()].optional { return .No }
+        let y = c.type_of_prop(p, want)
+        if y is ANY | UNKNOWN { continue }
+        let x = c.type_of_prop(p, have)
+        out = worse(out, c.fits(p, x, y))
+        if out is .No { return .No }
+    }
+    // Everything optional and nothing in common is a mistake the compiler reports.
+    if shared == 0 && c.size(names) != 0 {
+        let own = c.names_of(p, s)
+        if own != MISSING { if c.size(own) != 0 { return .No } }
+    }
+    out
+}
+
+/// Whether function `s` can stand in for function `t`.
+fn Checker.fits_call(mut c: Checker, p: project.Program, s: u32, t: u32) -> Fits {
+    let a = c.at(s)
+    let b = c.at(t)
+    let x = sig_params(p, a.a, a.b)
+    let y = sig_params(p, b.a, b.b)
+    let required: u64 = 0
+    for q in x { let n = node_of(p, a.a, q); if n.has(ts.REST) || n.has(ts.OPTIONAL) || kid(p, a.a, q, .Init) != 0 { break }; required += 1 }
+    let open_end = y.len() != 0 && node_of(p, b.a, y[y.len() - 1]).has(ts.REST)
+    if required > y.len() && !open_end { return .No }
+    let out: Fits = .Yes
+    for i in 0..std.num.min(x.len(), std.num.max(y.len(), 1)) {
+        let u = c.param_at(p, s, i)
+        let v = c.param_at(p, t, i)
+        if u == MISSING || v == MISSING { continue }
+        let f = c.fits(p, v, u)
+        if f is .No { let g = c.fits(p, u, v); if g is .No { return .No }; f = .Maybe }
+        out = worse(out, f)
+    }
+    let r = c.returned(p, t)
+    if r is VOID | ANY | UNKNOWN { return out }
+    let q = c.returned(p, s)
+    worse(out, c.fits(p, q, r))
+}
+
+/// Whether a text can come out of a template pattern.
+fn Checker.matches(mut c: Checker, p: project.Program, a: Type, b: Type) -> Fits {
+    let n = node_of(p, b.a, b.b)
+    let whole = c.letters_of(a.a)
+    let src = p.unit(b.a).src
+    let head_end = n.lo.to_u64() + 1
+    while head_end < n.hi.to_u64() && src[head_end] != '`' && !(src[head_end] == '$' && src[head_end + 1] == '{') { head_end += 1 }
+    let head = src[n.lo.to_u64() + 1..head_end]
+    if whole.len() < head.len() || !std.slice.eq(whole.view_of()[0..head.len()], head) { return .No }
+    .Maybe
+}
+
+// Working out what type parameters stand for
+
+/// One attempt at filling in type parameters.
+pub struct Guess {
+    unit: u32
+    /// Symbols of the parameters, and what was seen for each.
+    params: Vec<u32>
+    seen: Vec<Vec<u32>>
+    /// Seen only where a value goes in.
+    taken: Vec<Vec<u32>>
+    id: u32
+}
+pub fn Guess.new(unit: u32, move params: Vec<u32>) -> Guess {
+    let seen: Vec<Vec<u32>> = []
+    let taken: Vec<Vec<u32>> = []
+    for i in 0..params.len() { seen.push([]); taken.push([]) }
+    Guess { unit, params: move params, seen: move seen, taken: move taken, id: 0 }
+}
+fn Guess.index(g: Guess, n: Type) -> u32 {
+    if n.is_ is .Param && n.a == g.unit { for i in 0..g.params.len() { if g.params[i] == n.b { return i.to_u32() } } }
+    MISSING
+}
+
+/// Learn from a value of type `s` going where `t` is wanted. `into` is true where values flow the other way.
+pub fn Checker.learn(mut c: Checker, p: project.Program, mut g: Guess, s0: u32, t0: u32, into: bool) {
+    if !c.at(t0).open || s0 == t0 { return }
+    if g.id == 0 { c.guesses += 1; g.id = c.guesses }
+    let key = mix(mix(pair(s0, t0), g.id.to_u64()), if into { 5 } else { 9 })
+    if c.learned.get(key) != MISSING { return }
+    let mark = c.identity(t0)
+    if c.grows(mark, 3) || !c.enter() { return }
+    c.learned.put(key, 1)
+    c.nested.push(mark)
+    c.learn_now(p, mut g, s0, t0, into)
+    let _ = c.nested.pop() ?? 0
+    c.leave()
+}
+
+/// The declaration a type is made from, whatever fills its parameters.
+fn Checker.identity(c: Checker, t: u32) -> u64 {
+    let n = c.at(t)
+    match n.is_ {
+        .Named | .Shape | .Cond | .Later | .Value => mix(pair(n.a, n.b), kind_number(n.is_)),
+        _ => 0,
+    }
+}
+/// Whether the same declaration is already being looked at `limit` times over.
+fn Checker.grows(c: Checker, mark: u64, limit: u64) -> bool {
+    if mark == 0 { return false }
+    let count: u64 = 0
+    let i = c.nested.len()
+    while i > 0 { i -= 1; if c.nested[i] == mark { count += 1; if count >= limit { return true } } }
+    false
+}
+
+fn Checker.learn_now(mut c: Checker, p: project.Program, mut g: Guess, s0: u32, t0: u32, into: bool) {
+    let t = c.force(p, t0)
+    let b = c.at(t)
+    let k = g.index(b)
+    if k != MISSING {
+        if into { if !g.taken[k.to_u64()].contains(s0) { g.taken[k.to_u64()].push(s0) } }
+        else if !g.seen[k.to_u64()].contains(s0) { g.seen[k.to_u64()].push(s0) }
+        return
+    }
+    let s = c.force(p, s0)
+    if s == UNSURE { c.learn_unsure(p, mut g, t, 0); return }
+    if s == ANY { c.learn_any(p, mut g, t, 0); return }
+    let a = c.at(s)
+    match b.is_ {
+        .Union => {
+            let wants = c.taken(b.a)
+            let haves = c.options(s)
+            let rest: Vec<u32> = []
+            for i in 0..haves.len() { if !wants.contains(haves[i]) { rest.push(haves[i]) } }
+            if rest.len() == 0 { return }
+            let bare: Vec<u32> = []
+            let used: Vec<u32> = []
+            for i in 0..wants.len() {
+                let w = c.at(wants[i])
+                if !w.open { continue }
+                if g.index(w) != MISSING { bare.push(wants[i]); continue }
+                for j in 0..rest.len() {
+                    if c.alike(p, rest[j], wants[i]) { c.learn(p, mut g, rest[j], wants[i], into); used.push(rest[j]) }
+                }
+            }
+            if bare.len() == 0 { return }
+            let left: Vec<u32> = []
+            for i in 0..rest.len() { if !used.contains(rest[i]) { left.push(rest[i]) } }
+            if left.len() == 0 { return }
+            let u = c.union(left)
+            for i in 0..bare.len() { c.learn(p, mut g, u, bare[i], into) }
+            return
+        }
+        .Both => {
+            let wants = c.taken(b.a)
+            for i in 0..wants.len() { c.learn(p, mut g, s, wants[i], into) }
+            return
+        }
+        .Cond => {
+            let then = c.written(p, b.a, kid(p, b.a, b.b, .Then), b.c)
+            let other = c.written(p, b.a, kid(p, b.a, b.b, .Else), b.c)
+            c.learn(p, mut g, s, then, into)
+            c.learn(p, mut g, s, other, into)
+            return
+        }
+        .KeyOf => { if g.index(c.at(b.a)) != MISSING { return }; return }
+        .At => return,
+        .Pattern => { c.learn_pattern(p, mut g, a, b); return }
+        _ => {}
+    }
+    if a.is_ is .Union {
+        let haves = c.taken(a.a)
+        for i in 0..haves.len() { if !(haves[i] is UNDEFINED | NULL) { c.learn(p, mut g, haves[i], t, into) } }
+        return
+    }
+    if a.is_ is .Param | .Self_ {
+        let bound = c.bound(p, s)
+        if !(bound is UNSURE | UNKNOWN) { c.learn(p, mut g, bound, t, into) }
+        return
+    }
+    if b.is_ is .Named {
+        if a.is_ is .Named && a.a == b.a && a.b == b.b { c.learn_lists(p, mut g, a.c, b.c, into); return }
+        if c.is_array(b) {
+            if a.is_ is .Tuple || c.is_array(a) { let e = c.element_of(p, s); c.learn(p, mut g, e, c.item(b.c, 0), into); return }
+        }
+        if a.is_ is .Named {
+            let from = c.base_named(p, s, b.a, b.b, 0)
+            if from != 0 { c.learn_lists(p, mut g, c.at(from).c, b.c, into); return }
+        }
+    }
+    if b.is_ is .Tuple {
+        if a.is_ is .Tuple {
+            for i in 0..c.size(b.a) {
+                let how = c.item(b.b, i)
+                let w = c.item(b.a, i)
+                if how > SPREAD {
+                    // `...T` takes whatever is left, as a tuple.
+                    let elements: Vec<u32> = []
+                    let holds: Vec<u32> = []
+                    let after = c.size(b.a) - i - 1
+                    let j = i
+                    while j + after < c.size(a.a) { elements.push(c.item(a.a, j)); holds.push(c.item(a.b, j)); j += 1 }
+                    let whole = c.tuple(elements, holds, false)
+                    c.learn(p, mut g, whole, w, into)
+                    for q in 0..after { let e = c.tuple_element(a, j + q); if e != MISSING { c.learn(p, mut g, e, c.item(b.a, i + 1 + q), into) } }
+                    return
+                }
+                if how == SPREAD { for j in i..c.size(a.a) { c.learn(p, mut g, c.item(a.a, j), w, into) }; return }
+                let e = c.tuple_element(a, i)
+                if e != MISSING { c.learn(p, mut g, e, w, into) }
+            }
+        } else if c.is_array(a) { let e = c.item(a.c, 0); for i in 0..c.size(b.a) { if c.item(b.b, i) > SPREAD { c.learn(p, mut g, s, c.item(b.a, i), into) } else { c.learn(p, mut g, e, c.item(b.a, i), into) } } }
+        return
+    }
+    if b.is_ is .Shape && node_of(p, b.a, b.b).kind is .MappedType { c.learn_mapped(p, mut g, s, a, t, b, into); return }
+    if !(b.is_ is .Shape | .Named) { return }
+    for round in 0..2 {
+        let wanted = c.signatures(p, t, round == 1)
+        if wanted.len() == 0 { continue }
+        let have = c.signatures(p, s, round == 1)
+        if have.len() == 0 { continue }
+        for i in 0..wanted.len() {
+            // Overloads pair up from the end.
+            if have.len() + i < wanted.len() { continue }
+            c.learn_call(p, mut g, have[have.len() + i - wanted.len()], wanted[i], into)
+        }
+    }
+    let texts = c.index_type(p, t, STRING)
+    if texts != MISSING && c.at(texts).open {
+        let own = c.index_type(p, s, STRING)
+        if own != MISSING { c.learn(p, mut g, own, texts, into) }
+        else {
+            let list = c.names_of(p, s)
+            if list != MISSING {
+                let all: Vec<u32> = []
+                for i in 0..c.size(list) { let q = c.property(p, s, c.hash(c.item(list, i))); all.push(c.type_of_prop(p, q)) }
+                if all.len() != 0 { let u = c.union(all); c.learn(p, mut g, u, texts, into) }
+            }
+        }
+    }
+    let names = c.names_of(p, t)
+    if names == MISSING { return }
+    for i in 0..c.size(names) {
+        let hash = c.hash(c.item(names, i))
+        let want = c.property(p, t, hash)
+        if want is ABSENT | UNSURE_PROP | ANY_PROP { continue }
+        let w = c.type_of_prop(p, want)
+        if !c.at(w).open { continue }
+        let have = c.property(p, s, hash)
+        if have == ABSENT { continue }
+        let h = c.type_of_prop(p, have)
+        c.learn(p, mut g, h, w, into)
+    }
+}
+
+/// Whether a member of a union on one side is meant for this member on the other.
+fn Checker.alike(mut c: Checker, p: project.Program, s0: u32, t0: u32) -> bool {
+    let s = c.force(p, s0)
+    let t = c.force(p, t0)
+    let a = c.at(s)
+    let b = c.at(t)
+    if s is UNSURE | ANY { return true }
+    if b.is_ is .Named {
+        if c.is_array(b) { return a.is_ is .Tuple || c.is_array(a) }
+        if a.is_ is .Named { return (a.a == b.a && a.b == b.b) || c.base_named(p, s, b.a, b.b, 0) != 0 || (!p.is_class(b.a, b.b) && c.signatures(p, t, false).len() != 0 && c.signatures(p, s, false).len() != 0) || c.shares_names(p, s, t) }
+        return a.is_ is .Shape | .Both && c.shares_names(p, s, t)
+    }
+    if b.is_ is .Tuple { return a.is_ is .Tuple || c.is_array(a) }
+    if b.is_ is .Shape {
+        let calls = c.signatures(p, t, false).len() != 0
+        if calls { return c.signatures(p, s, false).len() != 0 }
+        if node_of(p, b.a, b.b).kind is .MappedType { return a.is_ is .Shape | .Named | .Both && c.signatures(p, s, false).len() == 0 }
+        return a.is_ is .Shape | .Named | .Both && c.shares_names(p, s, t)
+    }
+    if b.is_ is .Pattern { return a.is_ is .Text | .String }
+    true
+}
+
+fn Checker.shares_names(mut c: Checker, p: project.Program, s: u32, t: u32) -> bool {
+    let names = c.names_of(p, t)
+    if names == MISSING { return true }
+    for i in 0..c.size(names) {
+        let hash = c.hash(c.item(names, i))
+        let q = c.property(p, s, hash)
+        if q == ABSENT { let w = c.property(p, t, hash); if w > ANY_PROP && !c.props[w.to_u64()].optional { return false } }
+    }
+    true
+}
+
+fn Checker.learn_lists(mut c: Checker, p: project.Program, mut g: Guess, a: u32, b: u32, into: bool) {
+    for i in 0..std.num.min(c.size(a), c.size(b)) { let x = c.item(a, i); let y = c.item(b, i); c.learn(p, mut g, x, y, into) }
+}
+
+/// `s` seen as one of the classes or interfaces it builds on, or 0.
+pub fn Checker.base_named(mut c: Checker, p: project.Program, s: u32, unit: u32, symbol: u32, depth: u64) -> u32 {
+    let a = c.at(s)
+    if a.is_ is .Both { let options = c.taken(a.a); for i in 0..options.len() { let f = c.base_named(p, options[i], unit, symbol, depth + 1); if f != 0 { return f } }; return 0 }
+    if !(a.is_ is .Named) || depth > 12 { return 0 }
+    if a.a == unit && a.b == symbol { return s }
+    let bases = c.bases(p, a.a, a.b, a.c, s)
+    for i in 0..bases.len() { let f = c.base_named(p, bases[i], unit, symbol, depth + 1); if f != 0 { return f } }
+    0
+}
+
+fn Checker.learn_call(mut c: Checker, p: project.Program, mut g: Guess, s: u32, t: u32, into: bool) {
+    let a = c.at(s)
+    let b = c.at(t)
+    let params = sig_params(p, b.a, b.b)
+    for i in 0..params.len() {
+        if node_of(p, b.a, params[i]).has(ts.REST) {
+            let raw = c.param_written(p, b, params[i])
+            if c.at(raw).open { let all = c.rest_param(p, s, i); c.learn(p, mut g, all, raw, !into) }
+            break
+        }
+        let w = c.param_at(p, t, i)
+        if w == MISSING || !c.at(w).open { continue }
+        // A parameter without a written type says nothing itself.
+        let own = sig_params(p, a.a, a.b)
+        if i < own.len() && kid(p, a.a, own[i], .Type) == 0 && node_of(p, a.a, a.b).kind is .Arrow | .FunctionExpression | .Method { continue }
+        let h = c.param_at(p, s, i)
+        if h != MISSING { c.learn(p, mut g, h, w, !into) }
+    }
+    let want = kid(p, b.a, b.b, .Type)
+    if node_of(p, b.a, want).kind is .TypePredicate {
+        let have = kid(p, a.a, a.b, .Type)
+        if node_of(p, a.a, have).kind is .TypePredicate {
+            let x = c.written(p, a.a, kid(p, a.a, have, .Type), a.c)
+            let y = c.written(p, b.a, kid(p, b.a, want, .Type), b.c)
+            c.learn(p, mut g, x, y, into)
+        }
+        return
+    }
+    let w = c.returned(p, t)
+    if !c.at(w).open { return }
+    let r = c.returned(p, s)
+    c.learn(p, mut g, r, w, into)
+}
+
+fn Checker.learn_mapped(mut c: Checker, p: project.Program, mut g: Guess, s: u32, a: Type, t: u32, b: Type, into: bool) {
+    let over = kid(p, b.a, kid(p, b.a, b.b, .TypeParam), .Constraint)
+    let n = node_of(p, b.a, over)
+    if n.kind is .TypeOperator && n.flags == ts.OP_KEYOF {
+        let from = c.written(p, b.a, n.first, b.c)
+        if g.index(c.at(from)) != MISSING {
+            // `{ [K in keyof T]: Box<T[K]> }` read backwards.
+            if a.is_ is .Shape | .Named | .Both { let r = c.make(.Reversed, a.open, s, t, 0); c.learn(p, mut g, r, from, into) }
+            return
+        }
+        return
+    }
+    let raw = c.written(p, b.a, over, b.c)
+    if c.at(raw).open { let k = c.keys(p, s); if k != UNSURE { c.learn(p, mut g, k, raw, into) } }
+    let value = c.mapped_value(p, b.a, b.b, b.c, STRING)
+    if !c.at(value).open { return }
+    let own = c.index_type(p, s, STRING)
+    if own != MISSING { c.learn(p, mut g, own, value, into); return }
+    let list = c.names_of(p, s)
+    if list == MISSING { return }
+    let all: Vec<u32> = []
+    for i in 0..c.size(list) { let q = c.property(p, s, c.hash(c.item(list, i))); all.push(c.type_of_prop(p, q)) }
+    if all.len() != 0 { let u = c.union(all); c.learn(p, mut g, u, value, into) }
+}
+
+/// The T[K] inside a mapped type, given one mapped value.
+fn Checker.unmapped(mut c: Checker, p: project.Program, value: u32, mapped: u32) -> u32 {
+    let b = c.at(mapped)
+    let param = param_symbol(p, b.a, kid(p, b.a, b.b, .TypeParam))
+    let body = kid(p, b.a, b.b, .Type)
+    let want = c.written(p, b.a, body, b.c)
+    let found = c.find_slot(p, value, want, b.a, param, 0)
+    if found == MISSING { UNSURE } else { found }
+}
+
+/// Where `want` has `T[K]`, what `s` has there.
+fn Checker.find_slot(mut c: Checker, p: project.Program, s0: u32, want0: u32, unit: u32, param: u32, depth: u64) -> u32 {
+    if depth > 6 { return MISSING }
+    let want = c.force(p, want0)
+    let b = c.at(want)
+    if !b.open { return MISSING }
+    if b.is_ is .At { let k = c.at(b.b); if k.is_ is .Param && k.a == unit && k.b == param { return s0 } }
+    let s = c.force(p, s0)
+    let a = c.at(s)
+    match b.is_ {
+        .Union => {
+            let wants = c.taken(b.a)
+            for i in 0..wants.len() { if c.at(wants[i]).open && c.alike(p, s, wants[i]) { let f = c.find_slot(p, s, wants[i], unit, param, depth + 1); if f != MISSING { return f } } }
+        }
+        .Named => {
+            let from = c.base_named(p, s, b.a, b.b, 0)
+            if from != 0 { let f = c.at(from); for i in 0..c.size(b.c) { let r = c.find_slot(p, c.item(f.c, i), c.item(b.c, i), unit, param, depth + 1); if r != MISSING { return r } } }
+        }
+        .Shape => {
+            let wanted = c.signatures(p, want, false)
+            let have = c.signatures(p, s, false)
+            if wanted.len() != 0 && have.len() != 0 {
+                let w = c.returned(p, wanted[0])
+                if c.at(w).open { let h = c.returned(p, have[0]); return c.find_slot(p, h, w, unit, param, depth + 1) }
+            }
+        }
+        _ => {}
+    }
+    let _ = a
+    MISSING
+}
+
+/// Nothing certain is known about anything `t` mentions.
+fn Checker.learn_unsure(mut c: Checker, p: project.Program, mut g: Guess, t: u32, depth: u64) { c.learn_plain(p, mut g, t, UNSURE, depth) }
+fn Checker.learn_any(mut c: Checker, p: project.Program, mut g: Guess, t: u32, depth: u64) { c.learn_plain(p, mut g, t, ANY, depth) }
+fn Checker.learn_plain(mut c: Checker, p: project.Program, mut g: Guess, t: u32, value: u32, depth: u64) {
+    let b = c.at(t)
+    if !b.open || depth > 4 { return }
+    let k = g.index(b)
+    if k != MISSING { if !g.seen[k.to_u64()].contains(value) { g.seen[k.to_u64()].push(value) }; return }
+    match b.is_ {
+        .Union | .Both | .Tuple => { let parts = c.taken(b.a); for i in 0..parts.len() { c.learn_plain(p, mut g, parts[i], value, depth + 1) } }
+        .Named => { let parts = c.taken(b.c); for i in 0..parts.len() { c.learn_plain(p, mut g, parts[i], value, depth + 1) } }
+        _ => {}
+    }
+}
+
+fn Checker.learn_pattern(mut c: Checker, p: project.Program, mut g: Guess, a: Type, b: Type) {
+    if !(a.is_ is .Text) {
+        let at = node_of(p, b.a, b.b).first
+        while at != 0 { let t = c.written(p, b.a, at, b.c); let k = g.index(c.at(t)); if k != MISSING && !g.seen[k.to_u64()].contains(STRING) { g.seen[k.to_u64()].push(STRING) }; at = node_of(p, b.a, at).next }
+        return
+    }
+    let whole = c.letters_of(a.a)
+    let n = node_of(p, b.a, b.b)
+    let src = p.unit(b.a).src
+    let i: u64 = 0
+    let from = n.lo.to_u64() + 1
+    let at = n.first
+    let waiting: u32 = MISSING
+    loop {
+        // The fixed piece before the next part.
+        let end = from
+        while end < n.hi.to_u64() - 1 && !(src[end] == '$' && src[end + 1] == '{') { end += 1 }
+        let piece = src[from..end]
+        if waiting == MISSING {
+            if i + piece.len() > whole.len() || !std.slice.eq(whole.view_of()[i..i + piece.len()], piece) { return }
+            i += piece.len()
+        } else {
+            let stop = whole.len()
+            if piece.len() != 0 {
+                let k = i
+                let found = false
+                while k + piece.len() <= whole.len() { if std.slice.eq(whole.view_of()[k..k + piece.len()], piece) && (at != 0 || k + piece.len() == whole.len()) { found = true; break }; k += 1 }
+                if !found { return }
+                stop = k
+            } else if at != 0 { stop = std.num.min(i + 1, whole.len()) }
+            let part: Vec<u8> = []
+            for k in i..stop { part.push(whole[k]) }
+            let v = c.literal(part)
+            c.learn(p, mut g, v, waiting, false)
+            i = stop + piece.len()
+        }
+        if at == 0 { return }
+        waiting = c.written(p, b.a, at, b.c)
+        let hi = node_of(p, b.a, at).hi.to_u64()
+        while src[hi] != '}' { hi += 1 }
+        from = hi + 1
+        at = node_of(p, b.a, at).next
+    }
+}
+
+// Conditional types
+
+/// `A extends B ? C : D`
+pub fn Checker.conditional(mut c: Checker, p: project.Program, unit: u32, id: u32, m0: u32) -> u32 {
+    let m = c.relevant(p, unit, id, m0)
+    let check = kid(p, unit, id, .Expr)
+    let k = node_of(p, unit, check)
+    // Over a bare parameter it applies to each member of a union in turn.
+    if k.kind is .TypeReference && k.first != 0 && node_of(p, unit, k.first).next == 0 && node_of(p, unit, k.first).kind is .Ident {
+        let s = p.unit(unit).bound.of[k.first.to_u64()]
+        if s != 0 {
+            let known = c.mapped(m, unit, s)
+            if known != MISSING {
+                let t = c.force(p, known)
+                if t == NEVER { return NEVER }
+                if c.at(t).is_ is .Union || t == BOOLEAN {
+                    let options = if t == BOOLEAN { let both: Vec<u32> = [TRUE, FALSE]; both } else { c.options(t) }
+                    let out: Vec<u32> = []
+                    for i in 0..options.len() { let next = c.with(m, unit, s, options[i]); out.push(c.conditional_one(p, unit, id, next)) }
+                    return c.union(out)
+                }
+            }
+        }
+    }
+    c.conditional_one(p, unit, id, m)
+}
+
+fn find_infers(p: project.Program, unit: u32, id: u32, mut out: Vec<u32>) {
+    let n = node_of(p, unit, id)
+    if n.kind is .InferType { let s = param_symbol(p, unit, n.first); if !out.contains(s) { out.push(s) } }
+    let at = n.first
+    while at != 0 { find_infers(p, unit, at, mut out); at = node_of(p, unit, at).next }
+}
+
+fn Checker.conditional_one(mut c: Checker, p: project.Program, unit: u32, id: u32, m: u32) -> u32 {
+    if !c.enter() { return UNSURE }
+    let t = c.conditional_now(p, unit, id, m)
+    c.leave()
+    t
+}
+
+fn Checker.conditional_now(mut c: Checker, p: project.Program, unit: u32, id: u32, m: u32) -> u32 {
+    let raw = c.written(p, unit, kid(p, unit, id, .Expr), m)
+    let check = c.force(p, raw)
+    if check == UNSURE { return UNSURE }
+    let bound = kid(p, unit, id, .Constraint)
+    let infers: Vec<u32> = []
+    find_infers(p, unit, bound, mut infers)
+    let want0 = c.written(p, unit, bound, m)
+    let waiting = c.at(check).is_ is .Param | .Self_ | .At | .Cond | .KeyOf || (c.at(check).open && !(want0 is ANY | UNKNOWN) && c.waits(check, 0))
+    if waiting && check != want0 { return c.make(.Cond, true, unit, id, m) }
+    let inner = m
+    if infers.len() != 0 {
+        let g = Guess.new(unit, infers.clone())
+        c.learn(p, mut g, check, want0, false)
+        for i in 0..infers.len() {
+            let t = c.settle(p, g, i, false)
+            if t == MISSING {
+                let d = decl_of(p, unit, symbol_of(p, project.Ref { unit, symbol: infers[i] }).first)
+                let limit = kid(p, unit, d.node, .Constraint)
+                t = if limit != 0 { c.written(p, unit, limit, m) } else { UNKNOWN }
+            }
+            inner = c.with(inner, unit, infers[i], t)
+        }
+    }
+    let want = if infers.len() != 0 { c.written(p, unit, bound, inner) } else { want0 }
+    if check == ANY && !(want is ANY | UNKNOWN) {
+        let a = c.written(p, unit, kid(p, unit, id, .Then), inner)
+        let b = c.written(p, unit, kid(p, unit, id, .Else), m)
+        return c.union_of(a, b)
+    }
+    let verdict = c.fits(p, check, want)
+    if c.tracing { c.trace.push("cond ${c.show(p, check, 3)} against ${c.show(p, want, 3)} open ${c.at(want0).open} infers ${infers.len()}: $verdict inner ${c.show_mapper(p, inner, 3)}\n") }
+    match verdict {
+        .Yes => c.written(p, unit, kid(p, unit, id, .Then), inner),
+        .No => c.written(p, unit, kid(p, unit, id, .Else), m),
+        .Maybe => {
+            if c.at(check).open || c.at(want).open { return c.make(.Cond, true, unit, id, m) }
+            let a = c.written(p, unit, kid(p, unit, id, .Then), inner)
+            let b = c.written(p, unit, kid(p, unit, id, .Else), m)
+            // Both ways may lead to the same place.
+            if a == b { a } else if b == NEVER { a } else { UNSURE }
+        }
+    }
+}
+
+/// Whether the outcome of a test on `t` can still change once its parameters are known.
+fn Checker.waits(c: Checker, t: u32, depth: u64) -> bool {
+    let n = c.at(t)
+    if !n.open { return false }
+    match n.is_ {
+        .Param | .Self_ | .At | .Cond | .KeyOf => true,
+        .Union => { for i in 0..c.size(n.a) { if c.waits(c.item(n.a, i), depth + 1) { return true } }; false }
+        .Tuple => { if depth > 3 { return true }; for i in 0..c.size(n.a) { if c.waits(c.item(n.a, i), depth + 1) { return true } }; false }
+        _ => false,
+    }
+}
+
+/// The type parameter `i` of a guess stands for, or MISSING when nothing was seen.
+pub fn Checker.settle(mut c: Checker, p: project.Program, g: Guess, i: u64, widen: bool) -> u32 {
+    let from = if g.seen[i].len() != 0 { g.seen[i].clone() } else { g.taken[i].clone() }
+    if from.len() == 0 { return MISSING }
+    if from.contains(UNSURE) { return UNSURE }
+    if g.seen[i].len() == 0 && from.len() > 1 { return c.both(from) }
+    let all: Vec<u32> = []
+    for k in 0..from.len() { let t = if widen { c.widen(from[k]) } else { from[k] }; if !all.contains(t) { all.push(t) } }
+    if all.len() == 1 { return all[0] }
+    if !widen { return c.union(all) }
+    // The widest one that holds the others.
+    let best = NEVER
+    let missing = false
+    for k in 0..all.len() {
+        if all[k] is UNDEFINED | NULL { missing = true; continue }
+        if best == NEVER { best = all[k]; continue }
+        if c.fits(p, best, all[k]) is .Yes { best = all[k] }
+    }
+    if missing { all.clear(); all.push(best); all.push(UNDEFINED); c.union(all) } else { best }
+}

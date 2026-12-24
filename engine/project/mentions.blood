@@ -1,0 +1,143 @@
+namespace project
+
+/// A name in a file and what it stands for.
+@derive(Copy)
+pub struct Mention { node: u32, target: Ref }
+
+/// Every name of a unit whose meaning needs no types.
+pub fn Program.mentions(p: Program, id: u32) -> Vec<Mention> {
+    let u = p.unit(id)
+    let b = u.bound
+    let nodes = u.tree.nodes
+    let out: Vec<Mention> = Vec.with_capacity(nodes.len() / 5)
+    for i in 1..nodes.len() {
+        let n = nodes[i]
+        let node = i.to_u32()
+        match n.kind {
+            .Ident => {
+                if b.of[i] == 0 { continue }
+                let own = Ref { unit: id, symbol: b.of[i] }
+                if p.follow(own, 0) is .Some(target) { out.push(Mention { node, target }) }
+                // `const x = require('y')` declares `x` as well as importing it.
+                let s = b.symbols[own.symbol.to_u64()]
+                if (s.flags & ts.ALIAS) != 0 && nodes[b.decls[s.first.to_u64()].node.to_u64()].kind is .VarDecl | .BindingElement { out.push(Mention { node, target: own }) }
+            }
+            .Str | .TemplateFull => {
+                if ts.is_module_path(u.source(), b, node) && b.of[i].to_u64() < u.links.len() {
+                    let m = u.links[b.of[i].to_u64()]
+                    if m.found() { out.push(Mention { node, target: p.module_symbol(m) }) }
+                }
+            }
+            .ExportSpecifier => {
+                if b.of[i] != 0 {
+                    if p.imported(id, b.of[i], 0) is .Some(target) {
+                        let property = ts.child(nodes, node, .PropertyName)
+                        out.push(Mention { node: ts.child(nodes, node, .Name), target })
+                        if property != 0 { out.push(Mention { node: property, target }) }
+                    }
+                } else if ts.child(nodes, node, .PropertyName) != 0 {
+                    if p.path(id, ts.child(nodes, node, .PropertyName), 0) is .Some(target) { out.push(Mention { node: ts.child(nodes, node, .Name), target }) }
+                }
+            }
+            .NamespaceExport => {
+                if b.of[i] != 0 { if p.imported(id, b.of[i], 0) is .Some(target) { out.push(Mention { node: ts.child(nodes, node, .Name), target }) } }
+            }
+            .QualifiedName | .Access => {
+                if p.path(id, node, 0) is .Some(target) { out.push(Mention { node: ts.child(nodes, node, .Name), target }) }
+            }
+            .ImportType => {
+                let name = ts.child(nodes, node, .Name)
+                if name != 0 {
+                    if p.module_at(id, nodes[ts.child(nodes, node, .Specifier).to_u64()].first) is .Some(m) {
+                        let whole = if p.exported(m, ts.EQUALS, 0) is .Some(v) { v } else { p.module_symbol(m) }
+                        let _ = p.chain(id, name, whole, mut out)
+                    }
+                }
+            }
+            .Call => {
+                if nodes[n.first.to_u64()].kind is .Super { if p.super_target(id, node) is .Some(target) { out.push(Mention { node: n.first, target }) } }
+            }
+            _ => {}
+        }
+    }
+    for i in 0..b.free.len() {
+        let f = b.free[i]
+        if p.globals.get_view(f.name) is .Some(refs) {
+            for k in 0..refs.len() {
+                // What a library declares for everyone is not worth an entry.
+                if p.about(refs[k].unit).library { continue }
+                if p.follow(refs[k], 0) is .Some(target) { out.push(Mention { node: f.node, target }) }
+            }
+        }
+    }
+    out
+}
+
+/// Each name of `a.b.c` in `import('x').a.b.c`.
+fn Program.chain(p: Program, unit: u32, id: u32, whole: Ref, mut out: Vec<Mention>) -> Option<Ref> {
+    let u = p.unit(unit)
+    let n = u.tree.nodes[id.to_u64()]
+    let owner = whole
+    let name = id
+    if n.kind is .QualifiedName {
+        if p.chain(unit, n.first, whole, mut out) is .Some(r) { owner = r } else { return .None }
+        name = ts.child(u.tree.nodes, id, .Name)
+    }
+    let found = p.static_member(owner, ts.key_name(u.source(), name), 0)
+    if found is .Some(target) { out.push(Mention { node: name, target }) }
+    found
+}
+
+/// The constructor `super(…)` runs, or the base class when no class above declares one.
+fn Program.super_target(p: Program, unit: u32, call: u32) -> Option<Ref> {
+    let at = call
+    while at != 0 && !(p.unit(unit).tree.nodes[at.to_u64()].kind is .Class | .ClassExpression) { at = p.unit(unit).bound.parent[at.to_u64()] }
+    if at == 0 { return .None }
+    let base: Option<Ref> = .None
+    let of = unit
+    for _step in 0..32 {
+        if p.base_class(of, at) is .Some(r) {
+            if base is .None { base = .Some(r) }
+            let own = p.constructor_of(r)
+            if own.symbol != 0 { return .Some(own) }
+            of = r.unit
+            at = p.first_node(r)
+        } else { return base }
+    }
+    base
+}
+
+fn Program.first_node(p: Program, r: Ref) -> u32 {
+    let b = p.unit(r.unit).bound
+    b.decls[b.symbols[r.symbol.to_u64()].first.to_u64()].node
+}
+
+/// The constructor a class declares itself; symbol 0 when it has none.
+pub fn Program.constructor_of(p: Program, r: Ref) -> Ref {
+    let b = p.unit(r.unit).bound
+    let at = b.symbols[r.symbol.to_u64()].first
+    while at != 0 {
+        let d = b.decls[at.to_u64()]
+        if d.members != 0 && p.unit(r.unit).tree.nodes[d.node.to_u64()].kind is .Class | .ClassExpression {
+            return Ref { unit: r.unit, symbol: b.find(d.members, ts.CONSTRUCTOR, false) }
+        }
+        at = d.next
+    }
+    Ref { unit: r.unit, symbol: 0 }
+}
+
+/// The class another one extends, when its name says so.
+fn Program.base_class(p: Program, unit: u32, node: u32) -> Option<Ref> {
+    let nodes = p.unit(unit).tree.nodes
+    let at = nodes[node.to_u64()].first
+    while at != 0 {
+        let h = nodes[at.to_u64()]
+        if h.kind is .Heritage && !h.has(ts.GLOBAL) {
+            let name = ts.unwrapped(p.unit(unit).source(), nodes[h.first.to_u64()].first)
+            if nodes[name.to_u64()].kind is .Ident | .Access { if p.path(unit, name, 0) is .Some(r) { if p.is_class(r.unit, r.symbol) { return .Some(r) } } }
+            return .None
+        }
+        at = h.next
+    }
+    .None
+}

@@ -1,0 +1,112 @@
+namespace infer
+
+/// A union the way the compiler makes it for `a ? b : c`, array literals, `??` and several returns:
+/// a member that says nothing the others do not is dropped.
+fn Checker.reduced(mut c: Checker, p: project.Program, ids: Vec<u32>) -> u32 {
+    let whole = c.union(ids)
+    let n = c.at(whole)
+    if !(n.is_ is .Union) { return whole }
+    let options = c.taken(n.a)
+    let shaped: Vec<Placed> = []
+    let plain: Vec<u32> = []
+    for i in 0..options.len() {
+        let f = c.force(p, options[i])
+        let k = c.at(f)
+        if k.is_ is .Shape | .Named | .Both | .Tuple { shaped.push(c.placed(p, options[i], f, k)) } else { plain.push(options[i]) }
+    }
+    if shaped.len() < 2 || shaped.len() > 600 { return whole }
+    shaped.sort_by() { a, b => a.before(b) }
+    let budget: u64 = 3000
+    let i = shaped.len()
+    let dropped = false
+    while i > 0 && budget > 0 {
+        i -= 1
+        for k in 0..shaped.len() {
+            if k == i || budget == 0 { continue }
+            budget -= 1
+            if c.says_less(p, shaped[i].t, shaped[k].t) { let _ = try shaped.remove(i); dropped = true; break }
+        }
+    }
+    if !dropped { return whole }
+    for s in shaped { plain.push(s.t) }
+    c.union(plain)
+}
+
+/// Where a type comes from: those with a name first, by name, the others by place.
+@derive(Copy)
+struct Placed { t: u32, named: bool, name: u64, unit: u32, lo: u32 }
+
+fn Placed.before(a: Placed, b: Placed) -> std.Ordering {
+    if a.named != b.named { return if a.named { .Less } else { .Greater } }
+    if a.name != b.name { return if a.name < b.name { .Less } else { .Greater } }
+    if a.unit != b.unit { return if a.unit < b.unit { .Less } else { .Greater } }
+    if a.lo == b.lo { .Equal } else if a.lo < b.lo { .Less } else { .Greater }
+}
+
+/// The first letters of a name as a number, which sorts the way the name does.
+fn leading(p: project.Program, unit: u32, id: u32) -> u64 {
+    if id == 0 { return 0 }
+    let t = words(p, unit, id)
+    let out: u64 = 0
+    for i in 0..8 { out = (out << 8) | (if i < t.len() { t[i].to_u64() } else { 0 }) }
+    out
+}
+
+fn Checker.placed(c: Checker, p: project.Program, t: u32, f: u32, k: Type) -> Placed {
+    let _ = c.cut
+    let _ = f
+    if k.is_ is .Named {
+        let d = decl_of(p, k.a, symbol_of(p, project.Ref { unit: k.a, symbol: k.b }).first)
+        return Placed { t, named: true, name: leading(p, k.a, d.name), unit: k.a, lo: node_of(p, k.a, d.node).lo }
+    }
+    if k.is_ is .Shape {
+        let above = up(p, k.a, k.b)
+        let lo = node_of(p, k.a, k.b).lo
+        if node_of(p, k.a, above).kind is .TypeAlias { return Placed { t, named: true, name: leading(p, k.a, kid(p, k.a, above, .Name)), unit: k.a, lo } }
+        return Placed { t, named: false, name: 0, unit: k.a, lo }
+    }
+    Placed { t, named: false, name: 0, unit: 0xFFFFFFFF, lo: t }
+}
+
+/// Whether `s` is a strict subtype of `t`.
+fn Checker.says_less(mut c: Checker, p: project.Program, s0: u32, t0: u32) -> bool {
+    let s = c.force(p, s0)
+    let t = c.force(p, t0)
+    if s == t { return true }
+    let a = c.at(s)
+    let b = c.at(t)
+    let literal = a.is_ is .Shape && node_of(p, a.a, a.b).kind is .Object
+    if a.is_ is .Shape | .Named | .Both && b.is_ is .Shape | .Named | .Both && !c.is_array(a) && !c.is_array(b) {
+        // The names alone tell most pairs apart.
+        let mine = c.names_of(p, s)
+        let theirs = c.names_of(p, t)
+        if mine == MISSING || theirs == MISSING { return false }
+        if c.size(theirs) == 0 && c.size(mine) != 0 && c.signatures(p, t, false).len() == 0 { return false }
+        if mine != theirs {
+            for i in 0..c.size(theirs) {
+                let word = c.item(theirs, i)
+                let found = false
+                for k in 0..c.size(mine) { if c.item(mine, k) == word { found = true; break } }
+                if found { continue }
+                if !literal { return false }
+                let q = c.property(p, t, c.hash(word))
+                if q <= ANY_PROP || !c.props[q.to_u64()].optional { return false }
+            }
+        }
+        for i in 0..c.size(theirs) {
+            let hash = c.hash(c.item(theirs, i))
+            let have = c.property(p, s, hash)
+            if have == ABSENT { continue }
+            let want = c.property(p, t, hash)
+            if have <= ANY_PROP || want <= ANY_PROP { if have != want { return false }; continue }
+            if c.props[have.to_u64()].optional && !c.props[want.to_u64()].optional { return false }
+            let x = c.type_of_prop(p, have)
+            let y = c.type_of_prop(p, want)
+            if x == y { if x == UNSURE { return false }; continue }
+            if x is ANY | UNSURE || y == UNSURE { return false }
+            if !(c.fits(p, x, y) is .Yes) { return false }
+        }
+        if c.signatures(p, t, false).len() == 0 && c.signatures(p, s, false).len() == 0 { return true }
+    }
+    c.fits(p, s, t) is .Yes
+}

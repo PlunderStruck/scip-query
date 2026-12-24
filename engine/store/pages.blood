@@ -1,0 +1,443 @@
+namespace store
+
+pub const PAGE: u64 = 8192
+/// Pages a worker fills before writing them out together.
+const RUN: u64 = 16
+
+/// An SQLite file being written by several workers at once.
+pub struct Disk { fd: std.os.Fd, next: std.sync.Atomic<u64> }
+
+/// Pages one worker fills.
+pub struct Pages {
+    data: Vec<u8>
+    /// Number of the run's first page, and how many of the run are taken.
+    first: u64
+    used: u64
+    /// Numbers of pages left unused.
+    spare: Vec<u32>
+    failed: bool
+}
+
+pub fn Pages.new() -> Pages { Pages { data: Vec.filled(RUN * PAGE, 0), first: 0, used: RUN, spare: [], failed: false } }
+
+/// Store a finished page and tell its number.
+pub fn Pages.put(mut w: Pages, d: Disk, page: [u8]) -> u32 needs { std.sys.Fs } {
+    if w.used == RUN {
+        w.flush(d)
+        w.first = d.next.fetch_add(RUN, .Relaxed)
+        w.used = 0
+    }
+    w.data.copy_from_slice(w.used * PAGE, page, 0, PAGE)
+    w.used += 1
+    (w.first + w.used - 1).to_u32()
+}
+
+fn Pages.flush(mut w: Pages, d: Disk) needs { std.sys.Fs } {
+    if w.first == 0 { return }
+    let at: u64 = 0
+    while at < w.data.len() {
+        let wrote = std.sys.Fs.write_at(d.fd, (w.first - 1) * PAGE + at, w.data[at..]) ?? 0
+        if wrote == 0 { w.failed = true; return }
+        at += wrote
+    }
+}
+
+pub fn Pages.close(mut w: Pages, d: Disk) needs { std.sys.Fs } {
+    if w.first == 0 { return }
+    for i in w.used..RUN { w.spare.push((w.first + i).to_u32()) }
+    for i in w.used * PAGE..RUN * PAGE { w.data[i] = 0 }
+    w.flush(d)
+    w.used = RUN
+    w.first = 0
+}
+
+/// Store what does not fit beside a cell's start. Chained from the end, so each page knows the next.
+fn Pages.spill(mut w: Pages, d: Disk, rest: [u8]) -> u32 needs { std.sys.Fs } {
+    let room = PAGE - 4
+    let page: Vec<u8> = Vec.filled(PAGE, 0)
+    let next: u32 = 0
+    let from = (rest.len() - 1) / room * room
+    loop {
+        put_u32(mut page, 0, next)
+        let size = std.num.min(rest.len() - from, room)
+        page.copy_from_slice(4, rest, from, size)
+        next = w.put(d, page)
+        if from == 0 { return next }
+        from -= room
+    }
+}
+
+fn put_u16(mut to: Vec<u8>, at: u64, v: u64) {
+    to[at] = (v >> 8 & 255).to_u8()
+    to[at + 1] = (v & 255).to_u8()
+}
+fn put_u32(mut to: Vec<u8>, at: u64, v: u32) {
+    to[at] = (v >> 24).to_u8()
+    to[at + 1] = (v >> 16 & 255).to_u8()
+    to[at + 2] = (v >> 8 & 255).to_u8()
+    to[at + 3] = (v & 255).to_u8()
+}
+
+/// SQLite's variable-length integer: seven bits a byte, high ones first.
+pub fn push_varint(mut to: Vec<u8>, v: u64) {
+    if v < 0x80 { to.push(v.to_u8()); return }
+    if v < 0x4000 { to.push((v >> 7 | 0x80).to_u8()); to.push((v & 0x7F).to_u8()); return }
+    let shift: u64 = 14
+    while shift < 56 && (v >> (shift + 7)) != 0 { shift += 7 }
+    while shift != 0 { to.push((v >> shift & 0x7F | 0x80).to_u8()); shift -= 7 }
+    to.push((v & 0x7F).to_u8())
+}
+
+const MIN_LOCAL: u64 = (PAGE - 12) * 32 / 255 - 23
+const MAX_ROW: u64 = PAGE - 35
+const MAX_KEY: u64 = (PAGE - 12) * 64 / 255 - 23
+
+/// How much of `size` bytes stays in the cell.
+fn kept(size: u64, most: u64) -> u64 {
+    if size <= most { return size }
+    let k = MIN_LOCAL + (size - MIN_LOCAL) % (PAGE - 4)
+    if k <= most { k } else { MIN_LOCAL }
+}
+
+/// A page being filled: pointers grow from the top, cells from the bottom.
+struct Leaf { bytes: Vec<u8>, base: u64, cells: u64, low: u64, last: u64 }
+
+fn Leaf.new(base: u64) -> Leaf { Leaf { bytes: Vec.filled(PAGE, 0), base, cells: 0, low: PAGE, last: 0 } }
+fn Leaf.fits(l: Leaf, size: u64) -> bool { l.base + 8 + (l.cells + 1) * 2 + size <= l.low }
+fn Leaf.push(mut l: Leaf, cell: [u8]) {
+    l.low -= cell.len()
+    l.bytes.copy_from_slice(l.low, cell, 0, cell.len())
+    let at = l.base + 8 + l.cells * 2
+    let low = l.low
+    put_u16(mut l.bytes, at, low)
+    l.cells += 1
+    l.last = cell.len()
+}
+/// Take back the cell added last.
+fn Leaf.pop(mut l: Leaf) -> Vec<u8> {
+    let cell: Vec<u8> = Vec.with_capacity(l.last)
+    for i in l.low..l.low + l.last { cell.push(l.bytes[i]) }
+    l.low += l.last
+    l.cells -= 1
+    cell
+}
+fn Leaf.head(mut l: Leaf, kind: u8) {
+    let base = l.base
+    l.bytes[base] = kind
+    put_u16(mut l.bytes, base + 1, 0)
+    let cells = l.cells
+    put_u16(mut l.bytes, base + 3, cells)
+    let low = l.low
+    put_u16(mut l.bytes, base + 5, low)
+    l.bytes[base + 7] = 0
+}
+fn Leaf.clear(mut l: Leaf) { l.cells = 0; l.low = PAGE }
+
+/// Rows of a table, given by rising id.
+pub struct Rows { leaf: Leaf, cell: Vec<u8>, last: u64, ends: Vec<(u64, u32)> }
+
+pub fn Rows.new() -> Rows { Rows { leaf: Leaf.new(0), cell: [], last: 0, ends: [] } }
+
+pub fn Rows.add(mut r: Rows, mut w: Pages, d: Disk, id: u64, row: [u8]) needs { std.sys.Fs } {
+    r.cell.clear()
+    push_varint(mut r.cell, row.len())
+    push_varint(mut r.cell, id)
+    let keep = kept(row.len(), MAX_ROW)
+    r.cell.push_bytes(row[0..keep])
+    if keep < row.len() { push_u32(mut r.cell, w.spill(d, row[keep..])) }
+    if !r.leaf.fits(r.cell.len()) { r.turn(mut w, d) }
+    r.leaf.push(r.cell)
+    r.last = id
+}
+
+fn push_u32(mut to: Vec<u8>, v: u32) {
+    let at = to.len()
+    for _i in 0..4 { to.push(0) }
+    put_u32(mut to, at, v)
+}
+
+fn Rows.turn(mut r: Rows, mut w: Pages, d: Disk) needs { std.sys.Fs } {
+    if r.leaf.cells == 0 { return }
+    r.leaf.head(13)
+    let last = r.last
+    r.ends.push((last, w.put(d, r.leaf.bytes)))
+    r.leaf.clear()
+}
+
+/// The finished pages with the last id on each.
+pub fn Rows.finish(move r: Rows, mut w: Pages, d: Disk) -> Vec<(u64, u32)> needs { std.sys.Fs } {
+    r.turn(mut w, d)
+    r.ends
+}
+
+/// Build the levels above the leaves of a table and tell its root.
+pub fn table_root(mut w: Pages, d: Disk, leaves: Vec<(u64, u32)>) -> u32 needs { std.sys.Fs } {
+    let level: Vec<(u64, u32)> = leaves.clone()
+    if level.len() == 0 {
+        let empty = Leaf.new(0)
+        empty.head(13)
+        return w.put(d, empty.bytes)
+    }
+    let most = (PAGE - 12) / 15 + 1
+    while level.len() > 1 {
+        let pages = (level.len() + most - 1) / most
+        let above: Vec<(u64, u32)> = []
+        let page = Leaf.new(4)
+        for i in 0..pages {
+            let from = level.len() * i / pages
+            let to = level.len() * (i + 1) / pages
+            page.clear()
+            let cell: Vec<u8> = []
+            for k in from..to - 1 {
+                cell.clear()
+                push_u32(mut cell, level[k].1)
+                push_varint(mut cell, level[k].0)
+                page.push(cell)
+            }
+            let number = page.branch(5, level[to - 1].1, mut w, d)
+            above.push((level[to - 1].0, number))
+        }
+        level = move above
+    }
+    level[0].1
+}
+
+/// Store a page that leads to others. `right` holds whatever comes after its cells.
+fn Leaf.branch(mut l: Leaf, kind: u8, right: u32, mut w: Pages, d: Disk) -> u32 needs { std.sys.Fs } {
+    l.bytes[0] = kind
+    put_u16(mut l.bytes, 1, 0)
+    let cells = l.cells
+    put_u16(mut l.bytes, 3, cells)
+    let low = l.low
+    put_u16(mut l.bytes, 5, low)
+    l.bytes[7] = 0
+    put_u32(mut l.bytes, 8, right)
+    w.put(d, l.bytes)
+}
+
+/// Entries of an index, given in order. Between two pages stands one entry that belongs to the level above.
+pub struct Keys {
+    leaf: Leaf
+    cell: Vec<u8>
+    /// The page before this one, and the entry after it, kept until this one is known to need no help.
+    before: Leaf
+    waiting: bool
+    gap: Vec<u8>
+    tree: Branch
+}
+
+/// Pages of one level and the entries between them.
+pub struct Branch { kids: Vec<u32>, gaps: Vec<u8>, ends: Vec<u32> }
+
+fn Branch.new() -> Branch { Branch { kids: [], gaps: [], ends: [] } }
+fn Branch.gap(b: Branch, i: u64) -> [u8] {
+    let from: u64 = if i == 0 { 0 } else { b.ends[i - 1].to_u64() }
+    b.gaps[from..b.ends[i].to_u64()]
+}
+fn Branch.push_gap(mut b: Branch, cell: [u8]) {
+    b.gaps.push_bytes(cell)
+    let end = b.gaps.len().to_u32()
+    b.ends.push(end)
+}
+
+pub fn Keys.new() -> Keys { Keys { leaf: Leaf.new(0), cell: [], before: Leaf.new(0), waiting: false, gap: [], tree: Branch.new() } }
+
+pub fn Keys.add(mut k: Keys, mut w: Pages, d: Disk, entry: [u8]) needs { std.sys.Fs } {
+    k.cell.clear()
+    push_varint(mut k.cell, entry.len())
+    let keep = kept(entry.len(), MAX_KEY)
+    k.cell.push_bytes(entry[0..keep])
+    if keep < entry.len() { push_u32(mut k.cell, w.spill(d, entry[keep..])) }
+    while k.cell.len() < 4 { k.cell.push(0) }
+    if k.leaf.fits(k.cell.len()) {
+        // One entry alone may still have to move, so the page before stays until there are two.
+        if k.waiting && k.leaf.cells != 0 { k.release(mut w, d) }
+        k.leaf.push(k.cell)
+        return
+    }
+    if k.waiting { k.release(mut w, d) }
+    std.mem.swap(mut k.leaf, mut k.before)
+    std.mem.swap(mut k.gap, mut k.cell)
+    k.leaf.clear()
+    k.waiting = true
+}
+
+fn Keys.release(mut k: Keys, mut w: Pages, d: Disk) needs { std.sys.Fs } {
+    k.before.head(10)
+    k.tree.kids.push(w.put(d, k.before.bytes))
+    k.tree.push_gap(k.gap)
+    k.waiting = false
+}
+
+/// Close the index, or with `open` a part of one whose last entry is to stand before the next part.
+pub fn Keys.finish(move k: Keys, mut w: Pages, d: Disk, open: bool) -> Branch needs { std.sys.Fs } {
+    let tail: Vec<u8> = []
+    let has_tail = false
+    if open {
+        if k.leaf.cells == 0 && k.waiting {
+            k.before.head(10)
+            k.tree.kids.push(w.put(d, k.before.bytes))
+            k.tree.push_gap(k.gap)
+            return k.tree
+        }
+        if k.leaf.cells != 0 { tail = k.leaf.pop(); has_tail = true }
+    }
+    if k.leaf.cells == 0 && k.waiting {
+        let moved = k.before.pop()
+        k.leaf.push(k.gap)
+        k.gap = move moved
+    }
+    if k.waiting { k.release(mut w, d) }
+    if k.leaf.cells != 0 {
+        k.leaf.head(10)
+        k.tree.kids.push(w.put(d, k.leaf.bytes))
+    }
+    if has_tail { k.tree.push_gap(tail) }
+    k.tree
+}
+
+/// Join the parts of an index, build the levels above and tell its root.
+pub fn index_root(mut w: Pages, d: Disk, parts: Vec<Branch>) -> u32 needs { std.sys.Fs } {
+    let level = Branch.new()
+    for p in parts {
+        for kid in p.kids { level.kids.push(kid) }
+        for i in 0..p.ends.len() { level.push_gap(p.gap(i)) }
+    }
+    if level.kids.len() == 0 {
+        let empty = Leaf.new(0)
+        empty.head(10)
+        return w.put(d, empty.bytes)
+    }
+    while level.kids.len() > 1 {
+        // Where each page ends: the entry at a break goes up.
+        let breaks: Vec<u64> = []
+        let used: u64 = 12
+        for i in 0..level.ends.len() {
+            let size = level.gap(i).len() + 6
+            if used + size > PAGE { breaks.push(i); used = 12 } else { used += size }
+        }
+        if breaks.len() != 0 && breaks[breaks.len() - 1] + 1 == level.ends.len() {
+            let at = breaks.len() - 1
+            breaks[at] -= 1
+        }
+        let above = Branch.new()
+        let page = Leaf.new(4)
+        let from: u64 = 0
+        let cell: Vec<u8> = []
+        for b in 0..breaks.len() + 1 {
+            let to = if b < breaks.len() { breaks[b] } else { level.ends.len() }
+            page.clear()
+            for i in from..to {
+                cell.clear()
+                push_u32(mut cell, level.kids[i])
+                cell.push_bytes(level.gap(i))
+                page.push(cell)
+            }
+            above.kids.push(page.branch(2, level.kids[to], mut w, d))
+            if b < breaks.len() { above.push_gap(level.gap(to)) }
+            from = to + 1
+        }
+        level = move above
+    }
+    level.kids[0]
+}
+
+/// A row or index entry in SQLite's record format.
+pub struct Record { head: Vec<u8>, body: Vec<u8> }
+
+pub fn Record.new() -> Record { Record { head: [], body: [] } }
+pub fn Record.clear(mut r: Record) { r.head.clear(); r.body.clear() }
+pub fn Record.none(mut r: Record) { r.head.push(0) }
+pub fn Record.int(mut r: Record, v: u64) {
+    if v == 0 { r.head.push(8); return }
+    if v == 1 { r.head.push(9); return }
+    let size: u64 = if v < 0x80 { 1 } else if v < 0x8000 { 2 } else if v < 0x800000 { 3 } else if v < 0x80000000 { 4 } else if v < 0x800000000000 { 6 } else { 8 }
+    r.head.push(if size == 6 { 5 } else if size == 8 { 6 } else { size.to_u8() })
+    let at = size
+    while at != 0 { at -= 1; r.body.push((v >> (at * 8) & 255).to_u8()) }
+}
+pub fn Record.text(mut r: Record, v: [u8]) { push_varint(mut r.head, v.len() * 2 + 13); r.body.push_bytes(v) }
+pub fn Record.blob(mut r: Record, v: [u8]) { push_varint(mut r.head, v.len() * 2 + 12); r.body.push_bytes(v) }
+/// Text made of two pieces.
+pub fn Record.joined(mut r: Record, a: [u8], b: [u8]) {
+    push_varint(mut r.head, (a.len() + b.len()) * 2 + 13)
+    r.body.push_bytes(a)
+    r.body.push_bytes(b)
+}
+/// Write the record into `to`, replacing what is there.
+pub fn Record.into(r: Record, mut to: Vec<u8>) {
+    to.clear()
+    push_varint(mut to, r.head.len() + (if r.head.len() < 127 { 1 } else { 2 }))
+    to.push_bytes(r.head)
+    to.push_bytes(r.body)
+}
+
+/// Close and hand over the unused pages.
+pub fn Pages.drain(mut w: Pages, d: Disk) -> Vec<u32> needs { std.sys.Fs } {
+    w.close(d)
+    let out: Vec<u32> = []
+    std.mem.swap(mut out, mut w.spare)
+    out
+}
+
+/// Write the list of free pages and the first page, which holds the schema. Gives the size in pages.
+pub fn finish(mut w: Pages, d: Disk, schema: Vec<(str, str, str, u32, str)>) -> u64 needs { std.sys.Fs } {
+    let total = d.next.load(.Relaxed) - 1
+    let free = w.spare.clone()
+    free.sort()
+    let trunk: u32 = 0
+    let most = PAGE / 4 - 8
+    let left = free.len()
+    let page: Vec<u8> = Vec.filled(PAGE, 0)
+    while left != 0 {
+        // Each list page names itself plus up to `most` others.
+        let size = std.num.min(left, most + 1)
+        let from = left - size
+        for i in 0..PAGE { page[i] = 0 }
+        put_u32(mut page, 0, trunk)
+        put_u32(mut page, 4, (size - 1).to_u32())
+        for i in 1..size { put_u32(mut page, 4 + i * 4, free[from + i]) }
+        trunk = free[from]
+        if (std.sys.Fs.write_at(d.fd, (trunk.to_u64() - 1) * PAGE, page) ?? 0) != PAGE { w.failed = true }
+        left = from
+    }
+    let leaf = Leaf.new(100)
+    let row = Record.new()
+    let out: Vec<u8> = []
+    let cell: Vec<u8> = []
+    for i in 0..schema.len() {
+        let s = schema[i]
+        row.clear()
+        row.text(std.bytes.of_str(s.0))
+        row.text(std.bytes.of_str(s.1))
+        row.text(std.bytes.of_str(s.2))
+        row.int(s.3.to_u64())
+        if s.4.len() == 0 { row.none() } else { row.text(std.bytes.of_str(s.4)) }
+        row.into(mut out)
+        cell.clear()
+        push_varint(mut cell, out.len())
+        push_varint(mut cell, i + 1)
+        cell.push_bytes(out)
+        leaf.push(cell)
+    }
+    leaf.head(13)
+    let head = b"SQLite format 3"
+    for i in 0..head.len() { leaf.bytes[i] = head[i] }
+    put_u16(mut leaf.bytes, 16, PAGE)
+    leaf.bytes[18] = 1
+    leaf.bytes[19] = 1
+    leaf.bytes[21] = 64
+    leaf.bytes[22] = 32
+    leaf.bytes[23] = 32
+    put_u32(mut leaf.bytes, 24, 1)
+    put_u32(mut leaf.bytes, 28, total.to_u32())
+    put_u32(mut leaf.bytes, 32, trunk)
+    put_u32(mut leaf.bytes, 36, free.len().to_u32())
+    put_u32(mut leaf.bytes, 40, 1)
+    put_u32(mut leaf.bytes, 44, 4)
+    put_u32(mut leaf.bytes, 56, 1)
+    put_u32(mut leaf.bytes, 92, 1)
+    put_u32(mut leaf.bytes, 96, 3045000)
+    if (std.sys.Fs.write_at(d.fd, 0, leaf.bytes) ?? 0) != PAGE { w.failed = true }
+    total
+}

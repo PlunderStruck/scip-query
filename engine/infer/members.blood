@@ -1,0 +1,878 @@
+namespace infer
+
+/// Where a property's type comes from.
+@derive(Copy, Eq)
+@repr(u8)
+pub enum How {
+    /// It is `a`.
+    Known,
+    /// Declared by symbol `b` of unit `a`, seen through mapper `c` on receiver `d`.
+    Member,
+    /// Made by mapped type `a` for key `b`; `c` is 1 when it drops `undefined`.
+    Mapped,
+    /// Any of, or all of, the properties in list `a`.
+    OneOf, AllOf,
+    /// From the inside of a reversed mapped type: value type `a`, mapped type `b`.
+    Reversed,
+}
+
+@derive(Copy)
+pub struct Prop {
+    how: How
+    optional: bool
+    /// List of the declarations: unit, symbol, unit, symbol, …
+    refs: u32
+    a: u32
+    b: u32
+    c: u32
+    d: u32
+    value: u32
+}
+
+pub const ABSENT: u32 = 0
+pub const UNSURE_PROP: u32 = 1
+pub const ANY_PROP: u32 = 2
+
+pub fn Prop.none() -> Prop { Prop { how: .Known, optional: false, refs: 0, a: 0, b: 0, c: 0, d: 0, value: 0 } }
+
+fn Checker.known_prop(mut c: Checker, t: u32) -> u32 {
+    if t == ANY { return ANY_PROP }
+    let q = Prop.none()
+    q.a = t
+    q.value = t
+    c.props.push(q)
+    c.props.len().to_u32() - 1
+}
+
+fn Checker.member_prop(mut c: Checker, p: project.Program, unit: u32, symbol: u32, mapper: u32, receiver: u32) -> u32 {
+    let q = Prop.none()
+    q.how = .Member
+    q.a = unit
+    q.b = symbol
+    q.c = mapper
+    q.d = receiver
+    q.value = MISSING
+    q.refs = c.list([unit, symbol])
+    let d = decl_of(p, unit, symbol_of(p, project.Ref { unit, symbol }).first)
+    q.optional = d.node != 0 && node_of(p, unit, d.node).has(ts.OPTIONAL) && node_of(p, unit, d.node).kind is .PropertySignature | .Property | .Parameter | .MethodSignature | .Method
+    c.props.push(q)
+    c.props.len().to_u32() - 1
+}
+
+fn Checker.group_prop(mut c: Checker, move parts: Vec<u32>, how: How) -> u32 {
+    if parts.len() == 1 { return parts[0] }
+    let refs: Vec<u32> = []
+    let optional = how is .AllOf
+    let many = parts.len() > 16
+    let listed = Memo.new(if many { 64 } else { 1 })
+    for i in 0..parts.len() {
+        let q = c.props[parts[i].to_u64()]
+        if how is .AllOf { if !q.optional { optional = false } } else if q.optional { optional = true }
+        let k: u64 = 0
+        while k < c.size(q.refs) {
+            let u = c.item(q.refs, k)
+            let s = c.item(q.refs, k + 1)
+            let seen = false
+            if many {
+                seen = listed.get(pair(u, s)) != MISSING
+                if !seen { listed.put(pair(u, s), 1) }
+            } else {
+                let j: u64 = 0
+                while j < refs.len() { if refs[j] == u && refs[j + 1] == s { seen = true }; j += 2 }
+            }
+            if !seen { refs.push(u); refs.push(s) }
+            k += 2
+        }
+    }
+    let q = Prop.none()
+    q.how = how
+    q.optional = optional
+    q.refs = c.list(refs)
+    q.a = c.list(parts)
+    q.value = MISSING
+    c.props.push(q)
+    c.props.len().to_u32() - 1
+}
+
+/// The property called `name` of a type: ABSENT, UNSURE_PROP, or an entry of `props`.
+pub fn Checker.property(mut c: Checker, p: project.Program, t: u32, name: u64) -> u32 {
+    if t == UNSURE || name == 0 { return UNSURE_PROP }
+    c.property_on(p, t, name, t)
+}
+
+/// The same, for a property reached through a base of `receiver`.
+fn Checker.property_on(mut c: Checker, p: project.Program, t: u32, name: u64, receiver: u32) -> u32 {
+    let key = mix(mix(name, t.to_u64() + 1), receiver.to_u64())
+    let known = c.prop_ids.get(key)
+    if known != MISSING { return known }
+    if !c.enter() { return UNSURE_PROP }
+    let before = c.cut
+    let id = c.find_property(p, t, name, receiver)
+    c.leave()
+    if c.cut == before { c.prop_ids.put(key, id) }
+    id
+}
+
+fn Checker.property_of_global(mut c: Checker, p: project.Program, r: project.Ref, name: u64) -> u32 {
+    if r == NOWHERE { return UNSURE_PROP }
+    let t = c.named(r, 0)
+    c.property(p, t, name)
+}
+
+fn Checker.find_property(mut c: Checker, p: project.Program, t: u32, name: u64, receiver: u32) -> u32 {
+    let n = c.at(t)
+    match n.is_ {
+        .Unsure => UNSURE_PROP,
+        .Any => ANY_PROP,
+        .Unknown | .Never | .Undefined | .Null | .Void => ABSENT,
+        .String | .Text | .Pattern => { let r = c.known.string; c.property_of_global(p, r, name) }
+        .Number | .Digits => { let r = c.known.number; c.property_of_global(p, r, name) }
+        .BigInt => { let r = c.known.bigint; c.property_of_global(p, r, name) }
+        .Boolean | .True | .False => { let r = c.known.boolean; c.property_of_global(p, r, name) }
+        .EsSymbol | .Unique => { let r = c.known.symbol; c.property_of_global(p, r, name) }
+        .NonPrimitive => { let r = c.known.object; c.property_of_global(p, r, name) }
+        .EnumMember => {
+            let r = if c.enum_is_text(p, n.a, n.b) { c.known.string } else { c.known.number }
+            c.property_of_global(p, r, name)
+        }
+        .Named => c.named_property(p, n, name, receiver),
+        .Param | .KeyOf | .At | .Cond => {
+            let b = c.bound(p, t)
+            if b == UNSURE { return UNSURE_PROP }
+            if b == UNKNOWN { return ABSENT }
+            c.property_on(p, b, name, b)
+        }
+        .Self_ => { let own = c.own_instance(p, n.a, n.b); c.property_on(p, own, name, receiver) }
+        .Later => { let f = c.force(p, t); if f == UNSURE { return UNSURE_PROP }; c.property_on(p, f, name, f) }
+        .Shape => c.shape_property(p, t, n, name, receiver),
+        .Value => c.value_property(p, n, name),
+        .Union => c.union_property(p, n, name),
+        .Both => {
+            let parts: Vec<u32> = []
+            let unsure = false
+            // `this` inside any part is the whole.
+            for i in 0..c.size(n.a) {
+                let q = c.property_on(p, c.item(n.a, i), name, receiver)
+                if q == UNSURE_PROP { unsure = true } else if q != ABSENT && !parts.contains(q) { parts.push(q) }
+            }
+            // `string & {}` and the like: the plain object part adds nothing.
+            if parts.len() == 0 { return if unsure { UNSURE_PROP } else { ABSENT } }
+            c.group_prop(parts, .AllOf)
+        }
+        .Tuple => {
+            let known = c.text_ids.get(name)
+            if known != MISSING {
+                let digits = c.letters_of(known)
+                if digits.len() != 0 && digits.len() < 4 && digits[0] >= '0' && digits[0] <= '9' {
+                    let i: u64 = 0
+                    for d in digits { if !(d >= '0' && d <= '9') { return ABSENT }; i = i * 10 + (d - '0').to_u64() }
+                    let e = c.tuple_element(n, i)
+                    return if e == MISSING { ABSENT } else { c.known_prop(e) }
+                }
+            }
+            let elements = c.taken(n.a)
+            let e = c.union(elements)
+            let r = if n.c != 0 { c.known.readonly_array } else { c.known.array }
+            let whole = c.named_with(r, e)
+            c.property(p, whole, name)
+        }
+        .Reversed => c.reversed_property(p, n, name),
+    }
+}
+
+/// Element `i`, counting what a spread stands for.
+fn Checker.tuple_element(mut c: Checker, n: Type, i: u64) -> u32 {
+    for k in 0..c.size(n.a) {
+        let how = c.item(n.b, k)
+        if how >= SPREAD {
+            let rest: Vec<u32> = []
+            for j in k..c.size(n.a) { rest.push(c.item(n.a, j)) }
+            return c.union(rest)
+        }
+        if k == i { let e = c.item(n.a, k); return if how == OPTIONAL { c.union_of(e, UNDEFINED) } else { e } }
+    }
+    MISSING
+}
+
+fn Checker.union_property(mut c: Checker, p: project.Program, n: Type, name: u64) -> u32 {
+    let parts: Vec<u32> = []
+    let unsure = false
+    let many = c.size(n.a) > 16
+    let listed = Memo.new(if many { 64 } else { 1 })
+    for i in 0..c.size(n.a) {
+        let option = c.item(n.a, i)
+        if option is UNDEFINED | NULL | VOID { continue }
+        let q = c.property_on(p, option, name, option)
+        if q == UNSURE_PROP { unsure = true; continue }
+        // A part without it must have been ruled out already, or the program would not compile.
+        if q == ABSENT { continue }
+        if many { if listed.get(q.to_u64() + 1) != MISSING { continue }; listed.put(q.to_u64() + 1, 1) } else if parts.contains(q) { continue }
+        parts.push(q)
+    }
+    if unsure { return UNSURE_PROP }
+    if parts.len() == 0 { return ABSENT }
+    c.group_prop(parts, .OneOf)
+}
+
+/// A class or interface as seen from inside itself, its parameters standing for themselves.
+pub fn Checker.own_instance(mut c: Checker, p: project.Program, unit: u32, symbol: u32) -> u32 {
+    let r = project.Ref { unit, symbol }
+    let params = type_params(p, unit, heading(p, r))
+    let args: Vec<u32> = []
+    for i in 0..params.len() { args.push(c.param(unit, param_symbol(p, unit, params[i]))) }
+    let list = c.list(args)
+    c.named(p.home(r), list)
+}
+
+fn Checker.enum_members(mut c: Checker, p: project.Program, r: project.Ref) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let at = symbol_of(p, r).first
+    while at != 0 {
+        let d = decl_of(p, r.unit, at)
+        if node_of(p, r.unit, d.node).kind is .Enum {
+            let s = p.unit(r.unit).bound.tables[d.members.to_u64()].first
+            while s != 0 { out.push(c.make(.EnumMember, false, r.unit, s, 0)); s = p.unit(r.unit).bound.symbols[s.to_u64()].sibling }
+        }
+        at = d.next
+    }
+    out
+}
+fn Checker.enum_is_text(c: Checker, p: project.Program, unit: u32, symbol: u32) -> bool {
+    let d = decl_of(p, unit, symbol_of(p, project.Ref { unit, symbol }).first)
+    let init = kid(p, unit, d.node, .Init)
+    init != 0 && node_of(p, unit, init).kind is .Str | .TemplateFull | .Template
+}
+/// Text of a string enum member's value, or MISSING.
+fn Checker.enum_text(mut c: Checker, p: project.Program, unit: u32, symbol: u32) -> u32 {
+    let d = decl_of(p, unit, symbol_of(p, project.Ref { unit, symbol }).first)
+    let init = kid(p, unit, d.node, .Init)
+    if init != 0 && node_of(p, unit, init).kind is .Str | .TemplateFull | .Num { c.key_text(p, unit, init) } else { MISSING }
+}
+
+/// What a type parameter, or a type waiting for one, is known to be at least.
+pub fn Checker.bound(mut c: Checker, p: project.Program, t: u32) -> u32 {
+    let n = c.at(t)
+    match n.is_ {
+        .Param => {
+            let d = decl_of(p, n.a, symbol_of(p, project.Ref { unit: n.a, symbol: n.b }).first)
+            let id = kid(p, n.a, d.node, .Constraint)
+            if id == 0 { return UNKNOWN }
+            let key = mix(pair(n.a, n.b), 991)
+            if c.busy.get(key) == 1 { c.cut += 1; return UNSURE }
+            c.busy.put(key, 1)
+            let b = c.written(p, n.a, id, 0)
+            let f = c.force(p, b)
+            c.busy.put(key, 0)
+            if node_of(p, n.a, up(p, n.a, d.node)).kind is .MappedType { return if c.at(f).is_ is .Union | .Text { f } else { UNSURE } }
+            f
+        }
+        .Self_ => c.own_instance(p, n.a, n.b),
+        .KeyOf => c.union([STRING, NUMBER, ES_SYMBOL]),
+        .At => {
+            let a = if c.at(n.a).is_ is .Param | .At | .Cond | .Self_ { c.bound(p, n.a) } else { n.a }
+            let b = if c.at(n.b).is_ is .Param | .At | .Cond | .KeyOf { c.bound(p, n.b) } else { n.b }
+            if a == UNSURE || b == UNSURE || (a == n.a && b == n.b) { return UNSURE }
+            c.indexed(p, a, b)
+        }
+        .Cond => {
+            // Either way the condition goes.
+            let then = c.written(p, n.a, kid(p, n.a, n.b, .Then), n.c)
+            let other = c.written(p, n.a, kid(p, n.a, n.b, .Else), n.c)
+            if then == t || other == t { return UNSURE }
+            c.union_of(then, other)
+        }
+        _ => t,
+    }
+}
+
+// Classes and interfaces
+
+/// Every declaration of a class or interface, also those other files add.
+fn Checker.each_place(c: Checker, p: project.Program, unit: u32, symbol: u32) -> Vec<project.Ref> { p.places(project.Ref { unit, symbol }) }
+
+fn Checker.mapper_for(mut c: Checker, p: project.Program, unit: u32, symbol: u32, id: u32, args: u32, receiver: u32) -> u32 {
+    let m = c.bind(p, unit, id, args)
+    c.with(m, unit, symbol, receiver)
+}
+
+fn Checker.named_property(mut c: Checker, p: project.Program, n: Type, name: u64, receiver: u32) -> u32 {
+    let parts: Vec<u32> = []
+    let places = c.each_place(p, n.a, n.b)
+    for r in places {
+        let b = p.unit(r.unit).bound
+        let at = symbol_of(p, r).first
+        while at != 0 {
+            let d = b.decls[at.to_u64()]
+            let k = p.unit(r.unit).tree.nodes[d.node.to_u64()].kind
+            if k is .Enum { let g = if c.enum_all_text(p, r) { c.known.string } else { c.known.number }; return c.property_of_global(p, g, name) }
+            if k is .Class | .ClassExpression | .Interface && d.members != 0 {
+                let s = b.find(d.members, name, false)
+                if s != 0 {
+                    let m = c.mapper_for(p, r.unit, r.symbol, d.node, n.c, receiver)
+                    parts.push(c.member_prop(p, r.unit, s, m, receiver))
+                }
+            }
+            at = d.next
+        }
+    }
+    if parts.len() != 0 { return c.group_prop(parts, .AllOf) }
+    let bases = c.bases(p, n.a, n.b, n.c, receiver)
+    let unsure = false
+    for i in 0..bases.len() {
+        let q = c.property_on(p, bases[i], name, receiver)
+        if q == UNSURE_PROP { unsure = true } else if q != ABSENT { return q }
+    }
+    if unsure { return UNSURE_PROP }
+    // Strings and numbers index what is left.
+    let t = c.named(project.Ref { unit: n.a, symbol: n.b }, n.c)
+    if name != ITERATOR && name != ASYNC_ITERATOR {
+        let v = c.index_type(p, t, STRING)
+        if v != MISSING { return c.known_prop(v) }
+        if c.is_array(n) || c.index_type(p, t, NUMBER) != MISSING {
+            let known = c.text_ids.get(name)
+            if known != MISSING { let digits = c.letters_of(known); if digits.len() != 0 && digits[0] >= '0' && digits[0] <= '9' { let e = c.index_type(p, t, NUMBER); return c.known_prop(e) } }
+        }
+    }
+    if n.a == c.known.object.unit && n.b == c.known.object.symbol { return ABSENT }
+    c.object_fallback(p, name)
+}
+
+/// `toString` and the others every object has.
+fn Checker.object_fallback(mut c: Checker, p: project.Program, name: u64) -> u32 {
+    let r = c.known.object
+    if r == NOWHERE { return ABSENT }
+    for place in p.places(r) {
+        let at = symbol_of(p, place).first
+        while at != 0 {
+            let d = decl_of(p, place.unit, at)
+            if d.members != 0 && node_of(p, place.unit, d.node).kind is .Interface {
+                let s = p.unit(place.unit).bound.find(d.members, name, false)
+                if s != 0 { return c.member_prop(p, place.unit, s, 0, UNSURE) }
+            }
+            at = d.next
+        }
+    }
+    ABSENT
+}
+
+fn Checker.enum_all_text(mut c: Checker, p: project.Program, r: project.Ref) -> bool {
+    let members = c.enum_members(p, r)
+    for i in 0..members.len() { let e = c.at(members[i]); if !c.enum_is_text(p, e.a, e.b) { return false } }
+    members.len() != 0
+}
+
+/// What a class or interface builds on, as seen by `receiver`.
+fn Checker.bases(mut c: Checker, p: project.Program, unit: u32, symbol: u32, args: u32, receiver: u32) -> Vec<u32> {
+    let key = mix(mix(pair(unit, symbol), args.to_u64() + 1), mix(receiver.to_u64(), 31))
+    let known = c.name_lists.get(key)
+    if known != MISSING { return c.taken(known) }
+    let out: Vec<u32> = []
+    // A class whose base mentions the class itself.
+    if c.busy.get(key) == 1 { c.cut += 1; return out }
+    c.busy.put(key, 1)
+    let before = c.cut
+    for r in c.each_place(p, unit, symbol) {
+        let at = symbol_of(p, r).first
+        while at != 0 {
+            let d = decl_of(p, r.unit, at)
+            let k = node_of(p, r.unit, d.node).kind
+            if k is .Class | .ClassExpression | .Interface {
+                let m = c.mapper_for(p, r.unit, r.symbol, d.node, args, receiver)
+                for h in kids(p, r.unit, d.node, .Heritage) {
+                    if (node_of(p, r.unit, h).flags & ts.GLOBAL) != 0 { continue }
+                    let e = node_of(p, r.unit, h).first
+                    while e != 0 {
+                        let b = if k is .Interface { c.written(p, r.unit, e, m) } else { c.base_instance(p, r.unit, e, m) }
+                        out.push(c.force(p, b))
+                        e = node_of(p, r.unit, e).next
+                    }
+                }
+            }
+            at = d.next
+        }
+    }
+    c.busy.put(key, 0)
+    if c.cut == before { let list = c.list(out); c.name_lists.put(key, list) }
+    out
+}
+
+/// Instances of the class an `extends` clause names.
+fn Checker.base_instance(mut c: Checker, p: project.Program, unit: u32, id: u32, m: u32) -> u32 {
+    let args = c.arguments(p, unit, id, m)
+    let e = kid(p, unit, id, .Expr)
+    if p.path(unit, e, 0) is .Some(r) {
+        if r.symbol != 0 && (symbol_of(p, r).flags & ts.TYPE) != 0 {
+            let at = symbol_of(p, r).first
+            while at != 0 { let d = decl_of(p, r.unit, at); if node_of(p, r.unit, d.node).kind is .Class | .ClassExpression { return c.refer(p, r, args, m) }; at = d.next }
+        }
+    }
+    let maker = c.type_of(p, unit, e)
+    let sigs = c.signatures(p, maker, true)
+    if sigs.len() == 0 { return UNSURE }
+    for i in 0..sigs.len() {
+        let s = c.at(sigs[i])
+        let params = type_params(p, s.a, s.b)
+        if params.len() != args.len() { continue }
+        let list = c.list(args)
+        let inner = c.bind(p, s.a, s.b, list)
+        let t = c.returned(p, sigs[i])
+        return c.swap(p, t, inner)
+    }
+    c.returned(p, sigs[0])
+}
+
+// Shapes
+
+fn Checker.shape_property(mut c: Checker, p: project.Program, t: u32, n: Type, name: u64, receiver: u32) -> u32 {
+    let u = p.unit(n.a)
+    let node = u.tree.nodes[n.b.to_u64()]
+    match node.kind {
+        .TypeLiteral => {
+            let s = u.bound.find(u.bound.of[n.b.to_u64()], name, false)
+            if s != 0 { return c.member_prop(p, n.a, s, n.c, receiver) }
+            let v = c.index_type(p, t, STRING)
+            if v != MISSING { return c.known_prop(v) }
+            let e = c.index_type(p, t, NUMBER)
+            if e != MISSING { let known = c.text_ids.get(name); if known != MISSING { let digits = c.letters_of(known); if digits.len() != 0 && digits[0] >= '0' && digits[0] <= '9' { return c.known_prop(e) } } }
+            let calls = kid(p, n.a, n.b, .Member)
+            if calls != 0 && c.signatures(p, t, false).len() + c.signatures(p, t, true).len() != 0 { let r = c.known.function; return c.property_of_global(p, r, name) }
+            c.object_fallback(p, name)
+        }
+        .MappedType => { let q = c.mapped_property(p, t, n, name); if q == ABSENT { c.object_fallback(p, name) } else { q } }
+        .Object => c.object_property(p, n, name, receiver),
+        _ => { let r = c.known.function; c.property_of_global(p, r, name) }
+    }
+}
+
+/// Whether every property of an object literal is written out by name.
+fn Checker.is_plain_object(mut c: Checker, p: project.Program, unit: u32, id: u32) -> bool {
+    let key = mix(pair(unit, id), 0x0B7EC7)
+    let known = c.node_types.get(key)
+    if known != MISSING { return known == 1 }
+    let nodes = p.unit(unit).tree.nodes
+    let plain = true
+    for k in kids(p, unit, id, .Member) {
+        let label = ts.child(nodes, k, .Name)
+        if nodes[k.to_u64()].kind is .SpreadAssignment || (label != 0 && nodes[label.to_u64()].kind is .ComputedName) { plain = false; break }
+    }
+    c.node_types.put(key, if plain { 1 } else { 0 })
+    plain
+}
+
+/// A property of an object literal: the last piece that sets it wins.
+fn Checker.object_property(mut c: Checker, p: project.Program, n: Type, name: u64, receiver: u32) -> u32 {
+    let u = p.unit(n.a)
+    let table = u.bound.of[n.b.to_u64()]
+    let own = u.bound.find(table, name, false)
+    if c.is_plain_object(p, n.a, n.b) { return if own != 0 { c.member_prop(p, n.a, own, n.c, receiver) } else { c.object_fallback(p, name) } }
+    let own_node = if own != 0 { decl_of(p, n.a, u.bound.symbols[own.to_u64()].last).node } else { 0 }
+    let parts: Vec<u32> = []
+    let pieces = kids(p, n.a, n.b, .Member)
+    let i = pieces.len()
+    while i > 0 {
+        i -= 1
+        let id = pieces[i]
+        let k = u.tree.nodes[id.to_u64()]
+        if id == own_node { parts.push(c.member_prop(p, n.a, own, n.c, receiver)); break }
+        if k.kind is .SpreadAssignment {
+            let raw = c.type_of(p, n.a, k.first)
+            let from0 = c.swap(p, raw, n.c)
+            let from1 = c.force(p, from0)
+            // `...(on && { a })` spreads nothing when it is off.
+            let whole = !(from1 is TRUE | FALSE) && c.at(from1).is_ is .Union
+            let from = c.spreadable(from1)
+            let q = c.property(p, from, name)
+            if q == UNSURE_PROP { return UNSURE_PROP }
+            if q == ABSENT { continue }
+            if c.props[q.to_u64()].refs == 0 && c.props[q.to_u64()].how is .Known && q != ANY_PROP { if c.is_object_member(p, name) { continue } }
+            if c.from_object(q) { continue }
+            parts.push(q)
+            if !c.props[q.to_u64()].optional && !whole { break }
+            continue
+        }
+        // `[key]: value`
+        let label = ts.child(u.tree.nodes, id, .Name)
+        if label != 0 && u.tree.nodes[label.to_u64()].kind is .ComputedName && ts.key_name(u.source(), label) == 0 {
+            let k0 = c.type_of(p, n.a, u.tree.nodes[label.to_u64()].first)
+            let key = c.at(k0)
+            if key.is_ is .Text | .Digits { if c.hash(key.a) == name { let s = decl_of(p, n.a, u.bound.of[id.to_u64()]).symbol; parts.push(c.member_prop(p, n.a, s, n.c, receiver)); break } }
+        }
+    }
+    if parts.len() == 0 { return c.object_fallback(p, name) }
+    c.group_prop(parts, .OneOf)
+}
+
+fn Checker.is_object_member(mut c: Checker, p: project.Program, name: u64) -> bool { c.object_fallback(p, name) != ABSENT }
+fn Checker.from_object(c: Checker, prop: u32) -> bool {
+    let q = c.props[prop.to_u64()]
+    q.how is .Member && q.d == UNSURE
+}
+
+/// What a spread takes properties from: nothing from the falsy parts.
+fn Checker.spreadable(mut c: Checker, t: u32) -> u32 {
+    let options = c.options(t)
+    let out: Vec<u32> = []
+    for i in 0..options.len() {
+        let k = c.at(options[i]).is_
+        if !(k is .Undefined | .Null | .False | .True | .Boolean | .Text | .String | .Digits | .Number | .Void) { out.push(options[i]) }
+    }
+    c.union(out)
+}
+
+/// Members of a value itself: exports, statics, enum members.
+fn Checker.value_property(mut c: Checker, p: project.Program, n: Type, name: u64) -> u32 {
+    let r = project.Ref { unit: n.a, symbol: n.b }
+    if p.static_member(r, name, 0) is .Some(found) {
+        if found.symbol == 0 { let v = c.value_of(p, found); let q = c.known_prop(v); return q }
+        return c.member_prop(p, found.unit, found.symbol, n.c, MISSING)
+    }
+    if r.symbol == 0 {
+        // `import x from 'commonjs'` seen as a whole.
+        if p.exported(project.Module { unit: n.a, table: 0 }, ts.EQUALS, 0) is .Some(value) { let v = c.value_of(p, value); return c.property(p, v, name) }
+        return ABSENT
+    }
+    let at = symbol_of(p, r).first
+    let callable = false
+    while at != 0 {
+        let d = decl_of(p, n.a, at)
+        let k = node_of(p, n.a, d.node).kind
+        if k is .Class | .ClassExpression {
+            callable = true
+            if name == PROTOTYPE { let t = c.own_instance(p, n.a, n.b); return c.known_prop(t) }
+            for h in kids(p, n.a, d.node, .Heritage) {
+                if (node_of(p, n.a, h).flags & ts.GLOBAL) != 0 { continue }
+                let base = c.type_of(p, n.a, kid(p, n.a, node_of(p, n.a, h).first, .Expr))
+                let q = c.property(p, base, name)
+                if q != ABSENT { return q }
+            }
+        }
+        if k is .Function | .Method | .MethodSignature { callable = true }
+        at = d.next
+    }
+    if callable { let f = c.known.function; return c.property_of_global(p, f, name) }
+    ABSENT
+}
+pub const PROTOTYPE: u64 = ts.hash_name(b"prototype")
+
+/// `{ [K in keyof T]: Box<T[K]> }` read backwards: a property of T, given the boxes.
+fn Checker.reversed_property(mut c: Checker, p: project.Program, n: Type, name: u64) -> u32 {
+    let from = c.property(p, n.a, name)
+    if from == ABSENT || from == UNSURE_PROP { return from }
+    let q = c.props[from.to_u64()]
+    q.how = .Reversed
+    q.a = from
+    q.b = n.b
+    q.value = MISSING
+    c.props.push(q)
+    c.props.len().to_u32() - 1
+}
+
+// Index signatures
+
+/// What `t[string]` or `t[number]` gives, or MISSING.
+pub fn Checker.index_type(mut c: Checker, p: project.Program, t0: u32, by: u32) -> u32 {
+    let t = c.force(p, t0)
+    let key = mix(t.to_u64() + 1, by.to_u64() + 0x1D00)
+    let known = c.symbol_types.get(key)
+    if known != MISSING { return if known == NONE { MISSING } else { known } }
+    if c.busy.get(key) == 1 || !c.enter() { c.cut += 1; return MISSING }
+    c.busy.put(key, 1)
+    let before = c.cut
+    let v = c.find_index_type(p, t, by)
+    c.busy.put(key, 0)
+    c.leave()
+    if c.cut == before { c.symbol_types.put(key, if v == MISSING { NONE } else { v }) }
+    v
+}
+/// Remembers that there is no index signature.
+const NONE: u32 = 0xFFFFFFFD
+
+fn Checker.find_index_type(mut c: Checker, p: project.Program, t: u32, by: u32) -> u32 {
+    let n = c.at(t)
+    match n.is_ {
+        .Any => return ANY,
+        .Unsure => return UNSURE,
+        .Tuple => { if by == NUMBER { let all = c.taken(n.a); return c.union(all) }; return MISSING }
+        .Text | .String => return if by == NUMBER { STRING } else { MISSING },
+        .Param | .At | .Cond => { let b = c.bound(p, t); return if b is UNKNOWN | UNSURE { MISSING } else { c.index_type(p, b, by) } }
+        .Union => {
+            let options = c.taken(n.a)
+            let out: Vec<u32> = []
+            for i in 0..options.len() { if options[i] is UNDEFINED | NULL { continue }; let v = c.index_type(p, options[i], by); if v == MISSING { return MISSING }; out.push(v) }
+            return c.union(out)
+        }
+        .Both => {
+            let options = c.taken(n.a)
+            for i in 0..options.len() { let v = c.index_type(p, options[i], by); if v != MISSING { return v } }
+            return MISSING
+        }
+        .Named => {
+            if c.is_array(n) && by == NUMBER { return c.item(n.c, 0) }
+            for r in c.each_place(p, n.a, n.b) {
+                let at = symbol_of(p, r).first
+                while at != 0 {
+                    let d = decl_of(p, r.unit, at)
+                    if d.members != 0 && node_of(p, r.unit, d.node).kind is .Interface | .Class | .ClassExpression {
+                        let v = c.index_member(p, r.unit, d.node, by)
+                        if v != 0 { let m = c.mapper_for(p, r.unit, r.symbol, d.node, n.c, t); return c.written(p, r.unit, v, m) }
+                    }
+                    at = d.next
+                }
+            }
+            let bases = c.bases(p, n.a, n.b, n.c, t)
+            for i in 0..bases.len() { if c.at(bases[i]).is_ is .Unsure | .Any { continue }; let v = c.index_type(p, bases[i], by); if v != MISSING { return v } }
+            return MISSING
+        }
+        .Shape => {
+            match node_of(p, n.a, n.b).kind {
+                .TypeLiteral => { let v = c.index_member(p, n.a, n.b, by); return if v != 0 { c.written(p, n.a, v, n.c) } else { MISSING } }
+                .MappedType => {
+                    let raw = c.written(p, n.a, kid(p, n.a, kid(p, n.a, n.b, .TypeParam), .Constraint), n.c)
+                    let k = c.force(p, raw)
+                    let options = c.options(k)
+                    for i in 0..options.len() {
+                        if options[i] == by || options[i] == STRING || options[i] == ANY || c.at(options[i]).is_ is .Pattern { return c.mapped_value(p, n.a, n.b, n.c, by) }
+                    }
+                    return MISSING
+                }
+                .Object => {
+                    // `{ [key]: value }` with a key known only as a string.
+                    let out: Vec<u32> = []
+                    let wide = false
+                    for id in kids(p, n.a, n.b, .Member) {
+                        let k = node_of(p, n.a, id)
+                        if k.kind is .SpreadAssignment {
+                            let raw = c.type_of(p, n.a, k.first)
+                            let from0 = c.force(p, raw)
+                            let from = c.spreadable(from0)
+                            let v = c.index_type(p, from, by)
+                            if v != MISSING { wide = true; out.push(v) }
+                            continue
+                        }
+                        let label = kid(p, n.a, id, .Name)
+                        if label != 0 && node_of(p, n.a, label).kind is .ComputedName && ts.key_name(p.unit(n.a).source(), label) == 0 {
+                            let key = c.type_of(p, n.a, node_of(p, n.a, label).first)
+                            if c.at(key).is_ is .Text | .Digits | .Unique | .EnumMember { continue }
+                            wide = true
+                            let v = c.type_of(p, n.a, kid(p, n.a, id, .Init))
+                            let w = c.widen(v)
+                            out.push(c.swap(p, w, n.c))
+                        }
+                    }
+                    return if wide { c.union(out) } else { MISSING }
+                }
+                _ => return MISSING,
+            }
+        }
+        _ => return MISSING,
+    }
+}
+
+/// Type node of the matching index signature among a node's members, or 0. `string` keys cover numbers too.
+fn Checker.index_member(mut c: Checker, p: project.Program, unit: u32, id: u32, by: u32) -> u32 {
+    let found: u32 = 0
+    for k in kids(p, unit, id, .Member) {
+        if !(node_of(p, unit, k).kind is .IndexSignature) { continue }
+        let key = c.written(p, unit, kid(p, unit, kid(p, unit, k, .Param), .Type), 0)
+        if key == by || (key == STRING && found == 0) || c.at(key).is_ is .Pattern { found = kid(p, unit, k, .Type) }
+    }
+    found
+}
+
+// Names
+
+/// Texts of every named member, as a list id, or MISSING when some are unknown.
+pub fn Checker.names_of(mut c: Checker, p: project.Program, t0: u32) -> u32 {
+    let t = c.force(p, t0)
+    let key = mix(t.to_u64() + 1, 0x51)
+    let known = c.name_lists.get(key)
+    if known != MISSING { return known }
+    if !c.enter() { return MISSING }
+    let before = c.cut
+    let out: Vec<u32> = []
+    let sure = c.gather_names(p, t, mut out)
+    c.leave()
+    if !sure { return MISSING }
+    let list = c.list(out)
+    if c.cut == before { c.name_lists.put(key, list) }
+    list
+}
+
+fn add(mut out: Vec<u32>, id: u32) { if !out.contains(id) { out.push(id) } }
+
+fn Checker.table_names(mut c: Checker, p: project.Program, unit: u32, table: u32, mut out: Vec<u32>) {
+    let s = p.unit(unit).bound.tables[table.to_u64()].first
+    while s != 0 {
+        let q = p.unit(unit).bound.symbols[s.to_u64()]
+        if q.name > 0xFF && (q.flags & ts.ON_CLASS) == 0 {
+            let d = decl_of(p, unit, q.first)
+            if d.name != 0 && !(node_of(p, unit, d.name).kind is .PrivateIdent) { let id = c.key_text(p, unit, d.name); if id != MISSING { add(mut out, id) } }
+        }
+        s = q.sibling
+    }
+}
+
+fn Checker.gather_names(mut c: Checker, p: project.Program, t: u32, mut out: Vec<u32>) -> bool {
+    let n = c.at(t)
+    match n.is_ {
+        .Unsure | .Any | .Param | .Self_ | .At | .Cond | .KeyOf => return false,
+        .Named => {
+            for r in c.each_place(p, n.a, n.b) {
+                let at = symbol_of(p, r).first
+                while at != 0 {
+                    let d = decl_of(p, r.unit, at)
+                    if d.members != 0 && node_of(p, r.unit, d.node).kind is .Class | .ClassExpression | .Interface { c.table_names(p, r.unit, d.members, mut out) }
+                    at = d.next
+                }
+            }
+            let bases = c.bases(p, n.a, n.b, n.c, t)
+            for i in 0..bases.len() {
+                let list = c.names_of(p, bases[i])
+                if list == MISSING { return false }
+                for k in 0..c.size(list) { add(mut out, c.item(list, k)) }
+            }
+        }
+        .Both => {
+            let options = c.taken(n.a)
+            for i in 0..options.len() {
+                let list = c.names_of(p, options[i])
+                if list == MISSING { return false }
+                for k in 0..c.size(list) { add(mut out, c.item(list, k)) }
+            }
+        }
+        .Union => {
+            let options = c.taken(n.a)
+            let first = true
+            for i in 0..options.len() {
+                let list = c.names_of(p, options[i])
+                if list == MISSING { return false }
+                if first { for k in 0..c.size(list) { add(mut out, c.item(list, k)) }; first = false; continue }
+                let kept: Vec<u32> = []
+                for k in 0..c.size(list) { if out.contains(c.item(list, k)) { kept.push(c.item(list, k)) } }
+                out = move kept
+            }
+        }
+        .Reversed => { let list = c.names_of(p, n.a); if list == MISSING { return false }; for k in 0..c.size(list) { out.push(c.item(list, k)) } }
+        .Shape => {
+            match node_of(p, n.a, n.b).kind {
+                .TypeLiteral => c.table_names(p, n.a, p.unit(n.a).bound.of[n.b.to_u64()], mut out),
+                .MappedType => {
+                    let list = c.mapped_keys(p, n)
+                    if list == MISSING { return false }
+                    let renamed = kid(p, n.a, n.b, .Name)
+                    let param = param_symbol(p, n.a, kid(p, n.a, n.b, .TypeParam))
+                    for i in 0..c.size(list) {
+                        let k = c.item(list, i)
+                        let shown = k
+                        if renamed != 0 { let inner = c.with(n.c, n.a, param, k); shown = c.written(p, n.a, renamed, inner) }
+                        let options = c.options(shown)
+                        for j in 0..options.len() { let o = c.at(options[j]); if o.is_ is .Text | .Digits { add(mut out, o.a) } else if o.is_ is .Unsure { return false } }
+                    }
+                }
+                .Object => {
+                    c.table_names(p, n.a, p.unit(n.a).bound.of[n.b.to_u64()], mut out)
+                    for id in kids(p, n.a, n.b, .Member) {
+                        let k = node_of(p, n.a, id)
+                        if k.kind is .SpreadAssignment {
+                            let raw = c.type_of(p, n.a, k.first)
+                            let from0 = c.swap(p, raw, n.c)
+                            let from1 = c.force(p, from0)
+                            let from2 = c.spreadable(from1)
+                            for o in c.options(from2) {
+                                let list = c.names_of(p, o)
+                                if list == MISSING { return false }
+                                for j in 0..c.size(list) { add(mut out, c.item(list, j)) }
+                            }
+                            continue
+                        }
+                        let label = kid(p, n.a, id, .Name)
+                        if label != 0 && node_of(p, n.a, label).kind is .ComputedName && ts.key_name(p.unit(n.a).source(), label) == 0 {
+                            let key = c.type_of(p, n.a, node_of(p, n.a, label).first)
+                            if c.at(key).is_ is .Text | .Digits { add(mut out, c.at(key).a) }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        .Value => {
+            let r = project.Ref { unit: n.a, symbol: n.b }
+            if r.symbol == 0 {
+                let found: Vec<(u32, u32)> = []
+                p.exported_names(project.Module { unit: n.a, table: 0 }, 0, mut found)
+                for f in found { let id = c.key_text(p, f.0, f.1); if id != MISSING { out.push(id) } }
+                return true
+            }
+            let at = symbol_of(p, r).first
+            while at != 0 {
+                let d = decl_of(p, n.a, at)
+                if d.members != 0 && node_of(p, n.a, d.node).kind is .Enum {
+                    let s = p.unit(n.a).bound.tables[d.members.to_u64()].first
+                    while s != 0 {
+                        let q = p.unit(n.a).bound.symbols[s.to_u64()]
+                        let id = c.key_text(p, n.a, decl_of(p, n.a, q.first).name)
+                        if id != MISSING { add(mut out, id) }
+                        s = q.sibling
+                    }
+                }
+                at = d.next
+            }
+        }
+        _ => {}
+    }
+    true
+}
+
+// Types of properties
+
+pub fn Checker.type_of_prop(mut c: Checker, p: project.Program, id: u32) -> u32 {
+    if id == UNSURE_PROP || id == ABSENT { return UNSURE }
+    if id == ANY_PROP { return ANY }
+    let q = c.props[id.to_u64()]
+    if q.value == WORKING { c.cut += 1; return UNSURE }
+    if q.value != MISSING { return q.value }
+    if !c.enter() { return UNSURE }
+    let before = c.cut
+    c.props[id.to_u64()].value = WORKING
+    let t = c.prop_type(p, q)
+    if q.optional && !(q.how is .Mapped && q.c == 1) && t != UNSURE { t = c.union_of(t, UNDEFINED) }
+    c.leave()
+    c.props[id.to_u64()].value = if c.cut == before { t } else { MISSING }
+    t
+}
+/// A property whose type is being worked out right now.
+const WORKING: u32 = 0xFFFFFFFE
+
+fn Checker.prop_type(mut c: Checker, p: project.Program, q: Prop) -> u32 {
+    match q.how {
+        .Known => q.a,
+        .Member => c.member_type(p, q.a, q.b, q.c),
+        .Mapped => {
+            let n = c.at(q.a)
+            let t = c.mapped_value(p, n.a, n.b, n.c, q.b)
+            if q.c == 1 { let f = c.force(p, t); c.without_undefined(f) } else { t }
+        }
+        .OneOf | .AllOf => {
+            let parts = c.taken(q.a)
+            let out: Vec<u32> = []
+            for i in 0..parts.len() { out.push(c.type_of_prop(p, parts[i])) }
+            if q.how is .OneOf { c.union(out) } else {
+                // A part nobody can work out does not spoil the others.
+                let sure: Vec<u32> = []
+                for i in 0..out.len() { if out[i] != UNSURE { sure.push(out[i]) } }
+                if sure.len() == 0 { UNSURE } else { c.both(sure) }
+            }
+        }
+        .Reversed => {
+            let value = c.type_of_prop(p, q.a)
+            c.unmapped(p, value, q.b)
+        }
+    }
+}
+
+fn Checker.without_undefined(mut c: Checker, t: u32) -> u32 {
+    let options = c.options(t)
+    let out: Vec<u32> = []
+    for i in 0..options.len() { if options[i] != UNDEFINED { out.push(options[i]) } }
+    if out.len() == options.len() { t } else { c.union(out) }
+}
