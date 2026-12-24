@@ -50,7 +50,7 @@ pub fn Checker.resolve(mut c: Checker, p: project.Program, unit: u32, id: u32) -
     let known = c.call_ids.get(pair(unit, id))
     if known != MISSING { return known }
     let asking = c.asking
-    c.asking = Asking { at: 0, by_all: false }
+    c.asking = NO_PLACE
     let call = c.resolve_now(p, unit, id)
     c.asking = asking
     call
@@ -1104,13 +1104,15 @@ fn Checker.expected_argument(mut c: Checker, p: project.Program, unit: u32, call
     for a in kids(p, unit, call_node, .Arg) { if a == id { break }; if node_of(p, unit, a).kind is .Spread { return MISSING }; i += 1 }
     let t = c.param_at(p, sig, i)
     if t == MISSING || !c.at(t).open { return t }
-    if c.asking.at != 0 && !c.asking.by_all { let m = c.asked_mapper(p, call, unit, c.asking.at); return c.swap(p, t, m) }
+    // The type of something else may lead here, also from another file.
+    let inside = c.asking.at != 0 && c.asking.unit == unit && node_of(p, unit, call_node).lo <= node_of(p, unit, c.asking.at).lo && node_of(p, unit, c.asking.at).hi <= node_of(p, unit, call_node).hi
+    if inside && !c.asking.by_all { let m = c.asked_mapper(p, call, unit, c.asking.at); return c.swap(p, t, m) }
     if open {
         // Literals settle before the call has learned anything from them.
         let given = c.calls[call.to_u64()].mapper
         let m = if given != 0 { given } else { c.hint_of(p, call) }
         let hinted = if m == 0 { t } else { c.swap(p, t, m) }
-        return if c.asking.at == 0 { hinted } else { c.with_learned(p, call, unit, c.asking.at, hinted) }
+        return if !inside { hinted } else { c.with_learned(p, call, unit, c.asking.at, hinted) }
     }
     let done = c.calls[call.to_u64()].done
     let m = c.expected_mapper(p, call, done)
@@ -1160,7 +1162,7 @@ fn Checker.has_learned_from(c: Checker, p: project.Program, call: u32, unit: u32
 /// What a place asks for, no matter what is written there: a call around it goes by its other arguments alone.
 pub fn Checker.asked(mut c: Checker, p: project.Program, unit: u32, id: u32) -> u32 {
     let asking = c.asking
-    c.asking = Asking { at: id, by_all: false }
+    c.asking = Asking { unit, at: id, by_all: false }
     let t = c.expected(p, unit, id, true)
     c.asking = asking
     t
@@ -1237,7 +1239,7 @@ fn Checker.hint_of(mut c: Checker, p: project.Program, call: u32) -> u32 {
     if known != MISSING { return known }
     c.calls[at].hint = 0
     let asking = c.asking
-    c.asking = Asking { at: c.calls[at].node, by_all: true }
+    c.asking = Asking { unit: c.calls[at].unit, at: c.calls[at].node, by_all: true }
     let wanted = c.expected(p, c.calls[at].unit, c.calls[at].node, true)
     c.asking = asking
     if wanted is MISSING | UNSURE | ANY | UNKNOWN { return 0 }

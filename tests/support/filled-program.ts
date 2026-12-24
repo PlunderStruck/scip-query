@@ -89,6 +89,25 @@ export declare class Store {
   stub<T>(like: T, some: Partial<NoInfer<T>>): T;
   stub<T, V>(like: T, name: string, value: V): V;
 }
+/** Describes a type with values, which is then the only place where its properties are written. */
+export declare abstract class Schema<out O = unknown> {
+  readonly made: O;
+  absent(): Absent<this>;
+}
+export declare class Absent<S extends Schema> extends Schema<S['made'] | undefined> {}
+export declare class Listed<S extends Schema> extends Schema<Array<S['made']>> {
+  readonly element: S;
+}
+export declare class Filled<F extends Record<string, Schema>> extends Schema<{ [K in keyof F]: F[K]['made'] }> {
+  readonly fields: F;
+  with<M extends Record<string, Schema>>(more: M): Filled<Omit<F, keyof M> & M>;
+}
+export declare const schema: {
+  text(options?: { value?: number; name?: string }): Schema<string>;
+  list<S extends Schema>(of: S, options?: { value?: number }): Listed<S>;
+  object<F extends Record<string, Schema>>(fields: F, options?: { name?: string }): Filled<F>;
+};
+export type Made<S extends Schema> = S['made'];
 `;
 const KIT_NAMES = [
   ...KIT.matchAll(/^export (?:declare )?(?:async )?(?:const|function|enum|interface|class|type) (\w+)/gm),
@@ -115,6 +134,8 @@ class Writer {
   #names = 0;
   readonly #shapes: Shape[] = [];
   readonly #variants: Choice[] = [];
+  /** What `described.ts` declares, by name. */
+  readonly #descriptions = new Map<string, string>();
 
   constructor(choices: readonly number[]) {
     this.#choices = choices;
@@ -155,7 +176,8 @@ class Writer {
       'src/types.ts': importing([...this.#shapes.map(shapeText), ...this.#variants.map(choiceText)].join('\n'), {
         './kit': KIT_NAMES,
       }),
-      'src/uses.ts': importing(uses, this.#modules()),
+      'src/described.ts': importing([...this.#descriptions.values()].join('\n'), { './kit': KIT_NAMES }),
+      'src/uses.ts': importing(uses, { ...this.#modules(), './described': [...this.#descriptions.keys()] }),
       'src/views.tsx': importing(views, this.#modules()),
     };
   }
@@ -322,7 +344,48 @@ class Writer {
       () => this.#takenApart(name),
       () => this.#choiceUse(name),
       () => this.#changed(name),
+      () => this.#described(name),
     ])();
+  }
+
+  /**
+   * A type described by nested calls, names that can only be followed through all of them, and a value for it. The
+   * description may be in a file of its own, much shorter than this one.
+   */
+  #described(name: string): string {
+    const description = this.#name('description');
+    const reads: string[] = [];
+    // Each gives the text of the description and of a value for it.
+    const object = (depth: number, from: string, schema: string): [string, string] => {
+      const names = FIELDS.filter(() => this.#choose(3) < 2);
+      const fields = (names.length > 0 ? names : FIELDS.slice(0, 1)).map((field) => {
+        const [read, part] = [`${from}.${field}`, `${schema}.fields.${field}`];
+        reads.push(read, part);
+        return [field, ...(field === 'items' ? list(depth, read, part) : plain(depth, read, part))] as const;
+      });
+      const options = this.#choose(4) === 3 ? ", { name: 'some' }" : '';
+      return [
+        `schema.object({ ${fields.map(([field, text]) => `${field}: ${text}`).join(', ')} }${options})`,
+        `{ ${fields.map(([field, , value]) => `${field}: ${value}`).join(', ')} }`,
+      ];
+    };
+    const plain = (depth: number, from: string, schema: string): [string, string] =>
+      depth > 0 && this.#choose(3) === 1
+        ? object(depth - 1, from, schema)
+        : [this.#one(['schema.text()', 'schema.text({ value: 1 })', 'schema.text().absent()']), "'some'"];
+    const list = (depth: number, from: string, schema: string): [string, string] => {
+      const [text, value] = plain(depth, `${from}[0]!`, `${schema}.element`);
+      return [`schema.list(${text}${this.#choose(4) === 3 ? ', { value: 1 }' : ''})`, `[${value}]`];
+    };
+    const [text, value] = object(3, 'from', description);
+    const whole = `export const ${description} = ${text};`;
+    const isElsewhere = this.#choose(2) === 1;
+    if (isElsewhere) this.#descriptions.set(description, whole);
+    return [
+      ...(isElsewhere ? [] : [whole]),
+      `export const ${name} = (from: Made<typeof ${description}>) => [${reads.join(', ')}];`,
+      `export const ${this.#name('made')}: Made<typeof ${description}> = ${value};`,
+    ].join('\n');
   }
 
   /** Puts the properties of a value into variables that are there already. */

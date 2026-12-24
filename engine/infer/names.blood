@@ -33,22 +33,24 @@ pub fn Checker.members(mut c: Checker, p: project.Program, id: u32) -> Told {
     let started = std.perf.now_ns()
     c.depth = 0
     let told = Told { unit: id, mentions: [], keys: [], kept: [], taken: [], unsure: [], loose: [], overrides: [], steps: 0, spent: false, took: 0, worst: 0, worst_steps: 0 }
-    c.members_in(p, mut told, id, p.unit(id).tree.root)
+    c.members_in(p, mut told, id, p.unit(id).tree.root, false)
+    c.members_in(p, mut told, id, p.unit(id).tree.root, true)
     told.took = std.perf.now_ns() - started
     told
 }
 
-/// Outer nodes come first: a call has to settle before anything inside its arguments is asked for.
-fn Checker.members_in(mut c: Checker, p: project.Program, mut told: Told, id: u32, node: u32) {
+/// Outer nodes come first: a call has to settle before anything inside its arguments is asked for. Keys of values come last,
+/// because what a key is asks calls about themselves, and nothing else may depend on what they had learned until then.
+fn Checker.members_in(mut c: Checker, p: project.Program, mut told: Told, id: u32, node: u32, keys: bool) {
     let allowed = std.num.min(FUEL, FILE_FUEL - told.steps)
     c.fuel = allowed
-    c.member_at(p, mut told, id, node)
+    if keys { c.keys_at(p, mut told, id, node) } else { c.member_at(p, mut told, id, node) }
     let used = allowed - c.fuel
     told.steps += used
     if c.fuel == 0 { told.spent = true }
     if used > told.worst_steps { told.worst_steps = used; told.worst = node }
     let at = node_of(p, id, node).first
-    while at != 0 { c.members_in(p, mut told, id, at); at = node_of(p, id, at).next }
+    while at != 0 { c.members_in(p, mut told, id, at, keys); at = node_of(p, id, at).next }
 }
 
 fn Checker.member_at(mut c: Checker, p: project.Program, mut told: Told, id: u32, node: u32) {
@@ -77,7 +79,6 @@ fn Checker.member_at(mut c: Checker, p: project.Program, mut told: Told, id: u32
                     c.tell(p, mut told, t, key.first)
                 }
             }
-            .Object => c.tell_keys(p, mut told, node),
             .Class | .ClassExpression | .Interface => c.tell_overrides(p, mut told, node),
             .ObjectPattern => {
                 let t = c.pattern_type(p, id, node)
@@ -92,17 +93,7 @@ fn Checker.member_at(mut c: Checker, p: project.Program, mut told: Told, id: u32
                     at = e.next
                 }
             }
-            .JsxClosing => c.tell_element(p, mut told, node),
-            .JsxOpening | .JsxSelfClosing => {
-                c.tell_element(p, mut told, node)
-                let list = kid(p, id, node, .Attributes)
-                if list == 0 || node_of(p, id, list).first == 0 { return }
-                let props = c.props_of_tag(p, id, node)
-                let made = c.shapes_left(p, id, list, props)
-                for a in kids(p, id, list, .Member) {
-                    if node_of(p, id, a).kind is .JsxAttribute { let _ = c.tell_key(p, mut told, made, kid(p, id, a, .Name)) }
-                }
-            }
+            .JsxClosing | .JsxOpening | .JsxSelfClosing => c.tell_element(p, mut told, node),
             // `'name' in value`, where it is no news when nothing declares it.
             .Binary => {
                 let key = kid(p, id, node, .Left)
@@ -113,6 +104,19 @@ fn Checker.member_at(mut c: Checker, p: project.Program, mut told: Told, id: u32
             }
             _ => {}
         }
+}
+
+fn Checker.keys_at(mut c: Checker, p: project.Program, mut told: Told, id: u32, node: u32) {
+    let n = node_of(p, id, node)
+    if n.kind is .Object { c.tell_keys(p, mut told, node) }
+    if !(n.kind is .JsxOpening | .JsxSelfClosing) { return }
+    let list = kid(p, id, node, .Attributes)
+    if list == 0 || node_of(p, id, list).first == 0 { return }
+    let props = c.props_of_tag(p, id, node)
+    let made = c.shapes_left(p, id, list, props)
+    for a in kids(p, id, list, .Member) {
+        if node_of(p, id, a).kind is .JsxAttribute { let _ = c.tell_key(p, mut told, made, kid(p, id, a, .Name)) }
+    }
 }
 
 /// `<box>`, where the project itself says which elements there are.

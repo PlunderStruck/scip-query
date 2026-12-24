@@ -572,7 +572,7 @@ pub fn Checker.type_of(mut c: Checker, p: project.Program, unit: u32, id: u32) -
     c.busy.put(guard, 1)
     let before = c.cut
     let asking = c.asking
-    c.asking = Asking { at: 0, by_all: false }
+    c.asking = NO_PLACE
     let t = c.expression_type(p, unit, id, n)
     c.asking = asking
     c.busy.put(guard, 0)
