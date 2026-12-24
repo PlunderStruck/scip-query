@@ -1,4 +1,5 @@
 import type { ScipDatabase } from '../../storage/db.js';
+import { pathScope } from '../../storage/scip-documents.js';
 import { projectImports, type FileImport } from '../../storage/file-imports.js';
 import { classifyFile } from '../../source/file-kind.js';
 import { stronglyConnectedComponents } from '../../analysis/strongly-connected-components.js';
@@ -33,8 +34,8 @@ type FileGraph = ReadonlyMap<string, ReadonlySet<string>>;
  * `scope` names them.
  */
 export function cycles(db: ScipDatabase, { scope }: { scope?: string } = {}): DependencyCycle[] {
-  const counts = (file: string): boolean =>
-    sourceRole(file) !== 'generated' || (scope !== undefined && file.includes(scope));
+  const inScope = pathScope(db, scope);
+  const counts = (file: string): boolean => sourceRole(file) !== 'generated' || (scope !== undefined && inScope(file));
   const imports = projectImports(db).filter(({ file, target }) => target && counts(file) && counts(target));
   const load = loadCycles(imports);
   const found = new Set(load.flatMap(({ files }) => files));
@@ -46,7 +47,7 @@ export function cycles(db: ScipDatabase, { scope }: { scope?: string } = {}): De
       const steps = shortestLoop(graph, files, lines);
       return { kind: steps.every(({ line }) => line !== undefined) ? 'deferred' : 'use', files, steps };
     });
-  return [...load, ...others.sort(bySize)].filter(({ files }) => !scope || files.some((file) => file.includes(scope)));
+  return [...load, ...others.sort(bySize)].filter(({ files }) => files.some(inScope));
 }
 
 const EAGER: ReadonlySet<FileImport['form']> = new Set(['import', 'reexport', 'reexport-all', 'require']);

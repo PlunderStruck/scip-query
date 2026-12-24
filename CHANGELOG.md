@@ -57,6 +57,8 @@ Times of whole commands in a project with 17,000 files, before and after: `dead`
 
 **JSON.** The wrapper has `schemaVersion` 2, with the fields `kind`, `schemaVersion`, `producer`, `command`, `args`, `options` and `result`. Lines count from one everywhere. Several results have a new shape. [JSON output](docs/CLI_JSON_OUTPUT.md) describes them.
 
+**Scopes.** `--scope`, and the folder that `dead` and `cleanup-plan` take, mean the same everywhere: the files at a path or below it. It used to be any text in the path for some commands. A scope without files is an error now, where it used to look like a clean result.
+
 **Exit codes.** A command that cannot find its target exits with 1.
 
 **Configuration.** `watch`, `semantic`, `locality`, `coverageContracts` and `docs` do nothing anymore. `config-validate` names them. `SCIP_QUERY_PROFILE` and `SCIP_QUERY_SESSION` are gone. The baseline file and the couplings of `architecture` are gone: `declaredCouplings` belongs to `co-change`.

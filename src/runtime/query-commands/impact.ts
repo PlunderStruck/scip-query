@@ -123,7 +123,7 @@ export const impactCommandDescriptors: CommandDescriptor[] = [
     options: withJsonOptions([
       option('--max-depth <n>', 'How many steps to follow (default 5)', parseNonNegativeInteger),
       option('--full', 'Follow every step, and print every file'),
-      option('-s, --scope <path>', 'Only files whose path contains this'),
+      option('-s, --scope <path>', 'Only files at or below this path'),
     ]),
     examples: ['scip-query affected parseConfig', 'scip-query affected parseConfig --scope src/api'],
     handler: handleAffected,

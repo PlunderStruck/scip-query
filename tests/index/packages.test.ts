@@ -49,7 +49,8 @@ test('imports of installed packages lead where the TypeScript compiler finds the
       withProject(
         files,
         (db, { root }) => {
-          const real = realpathSync(root);
+          // As the compiler writes it. The other one keeps short names such as RUNNER~1.
+          const real = realpathSync.native(root);
           const program = onDisk(real);
           const pathIn = (file: ts.SourceFile): string => relative(real, file.fileName).replaceAll('\\', '/');
           const right = new Set(

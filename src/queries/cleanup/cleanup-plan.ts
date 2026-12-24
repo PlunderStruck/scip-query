@@ -4,6 +4,7 @@
  * stays, so two functions that only call each other go together.
  */
 import type { ScipDatabase } from '../../storage/db.js';
+import { pathScope } from '../../storage/scip-documents.js';
 import { unusedByReference } from './unused-by-reference.js';
 import { ProjectUse, type SourceRange, type UnusedDeclaration } from './unused.js';
 import { type Piece, UseGraph } from './use-graph.js';
@@ -27,7 +28,7 @@ export interface CleanupPlan {
 }
 
 /** `scope` limits what the plan starts from. What only that needed goes with it, wherever it is. */
-export function cleanupPlan(db: ScipDatabase, { scope = '' }: { scope?: string } = {}): CleanupPlan {
+export function cleanupPlan(db: ScipDatabase, { scope }: { scope?: string } = {}): CleanupPlan {
   const project = new ProjectUse(db);
   const pieces: Piece[] = [
     ...project.unusedFiles.map((file) => ({ file })),
@@ -44,14 +45,13 @@ export function cleanupPlan(db: ScipDatabase, { scope = '' }: { scope?: string }
   const live = graph.neededFromOutside();
   keepIntended(project, graph, live);
 
-  const folder = scope.replace(/^\.\/|\/$/g, '');
-  if (folder !== '') {
+  if (scope !== undefined) {
     // Whatever else is unused stays, and with it what that needs.
-    const inScope = ({ file }: Piece): boolean => `/${file}`.includes(`/${folder}`);
+    const inScope = pathScope(db, scope);
     const going = new Set<Piece>();
     graph.spread(
       going,
-      pieces.filter((piece) => !live.has(piece) && inScope(piece)),
+      pieces.filter((piece) => !live.has(piece) && inScope(piece.file)),
     );
     graph.spread(
       live,

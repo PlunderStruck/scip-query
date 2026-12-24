@@ -102,12 +102,12 @@ scip-query rdeps src/api.ts
 
 What to know before changing a symbol, file or folder: its source, who uses it and what it uses.
 
-| Option               | What it does                                          |
-| -------------------- | ----------------------------------------------------- |
-| `--impact-depth <n>` | How many steps of indirect users to follow            |
-| `-s, --scope <path>` | Only indirect users in files whose path contains this |
-| `-n, --limit <n>`    | Rows per section (default 20)                         |
-| `--full`             | Print every row                                       |
+| Option               | What it does                                       |
+| -------------------- | -------------------------------------------------- |
+| `--impact-depth <n>` | How many steps of indirect users to follow         |
+| `-s, --scope <path>` | Only indirect users in files at or below this path |
+| `-n, --limit <n>`    | Rows per section (default 20)                      |
+| `--full`             | Print every row                                    |
 
 ```bash
 scip-query context parseSymbol
@@ -123,7 +123,7 @@ Everything that could notice a change to a symbol: its users, their users, and s
 | -------------------- | --------------------------------------- |
 | `--max-depth <n>`    | How many steps to follow (default 5)    |
 | `--full`             | Follow every step, and print every file |
-| `-s, --scope <path>` | Only files whose path contains this     |
+| `-s, --scope <path>` | Only files at or below this path        |
 
 ```bash
 scip-query affected parseConfig
@@ -254,7 +254,7 @@ Files that import each other in a circle, with the shortest way around and its i
 
 | Option               | What it does                                                            |
 | -------------------- | ----------------------------------------------------------------------- |
-| `-s, --scope <path>` | Only circles with a file whose path contains this                       |
+| `-s, --scope <path>` | Only circles with a file at or below this path                          |
 | `--full`             | Also circles that do nothing while modules load, and every file of each |
 
 ```bash
@@ -267,7 +267,7 @@ Whether the project keeps the boundaries and dependency rules in its .scipquery.
 
 | Option               | What it does                                             |
 | -------------------- | -------------------------------------------------------- |
-| `-s, --scope <path>` | Only files whose path contains this                      |
+| `-s, --scope <path>` | Only files at or below this path                         |
 | `--full`             | Print every row, and every dependency between boundaries |
 
 ```bash

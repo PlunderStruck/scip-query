@@ -21,7 +21,7 @@ function expectSane(argv: readonly string[], { code, signal, out, err }: Outcome
   expect([0, 1], said).toContain(code);
   expect(err, said).not.toMatch(/^\s+at .+[:(]\d+|(?:Type|Reference|Syntax|Range)Error|SQLITE_|is not a function/m);
   if (code === 1) expect(`${out}${err}`.trim(), said).not.toBe('');
-  if (!PRINT_SOURCE.has(argv[0]!) && !argv.includes('undefined'))
+  if (!PRINT_SOURCE.has(argv[0]!) && !argv.some((word) => word.endsWith('undefined')))
     expect(out, said).not.toMatch(/\bundefined\b|\[object Object\]|\bNaN\b/);
 }
 

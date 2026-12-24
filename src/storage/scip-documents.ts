@@ -3,14 +3,32 @@ import { createPerDbCache } from './per-db-cache.js';
 
 const DOCUMENT_PATHS = createPerDbCache<'all', readonly string[]>();
 
-/** Every indexed file, sorted, or those whose path contains `scope`. */
-export function indexedDocumentPaths(db: ScipDatabase, { scope }: { scope?: string } = {}): readonly string[] {
-  const paths = DOCUMENT_PATHS.get(db, 'all', () =>
+/** Every indexed file, sorted. */
+export function indexedDocumentPaths(db: ScipDatabase): readonly string[] {
+  return DOCUMENT_PATHS.get(db, 'all', () =>
     db
       .all<{ path: string }>('SELECT relative_path AS path FROM documents ORDER BY relative_path')
       .map(({ path }) => path),
   );
-  return scope ? paths.filter((path) => path.includes(scope)) : paths;
+}
+
+/**
+ * What a command is limited to: files at a path or below it. The path can leave
+ * out the folders above it when it means nothing else. `others` are files that
+ * count too although the index does not have them.
+ */
+export function pathScope(
+  db: ScipDatabase,
+  text: string | undefined,
+  others: readonly string[] = [],
+): (file: string) => boolean {
+  const path = text === undefined ? '' : projectPath(db, text);
+  if (path === '') return () => true;
+  const below = (file: string): boolean => file === path || file.startsWith(`${path}/`);
+  const anywhere = (file: string): boolean => `/${file}/`.includes(`/${path}/`);
+  for (const covers of [below, anywhere])
+    if (indexedDocumentPaths(db).some(covers) || others.some(covers)) return covers;
+  throw new Error(`No indexed file is at '${text}' or below it.`);
 }
 
 /** Indexed files at a path, below it, or whose path ends with it. More than one when it says too little. */

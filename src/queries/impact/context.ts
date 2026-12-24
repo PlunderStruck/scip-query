@@ -16,7 +16,7 @@ import type { IndexedDefinition, SymbolMatch } from '../../domain/types.js';
 export interface ContextOptions {
   /** How many steps of indirect callers to follow. */
   impactDepth?: number;
-  /** Keep only indirect callers in files whose path contains this text. */
+  /** Only indirect callers in files at or below this path. */
   scope?: string;
 }
 

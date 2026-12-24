@@ -17,7 +17,7 @@ export interface SimilarOptions extends SourceSelection {
 
 /** Near-copies anywhere in the project, those that repeat most code first. */
 export function nearCopies(db: ScipDatabase, { least = NEAR_COPY, ...selection }: SimilarOptions = {}): CopyGroup[] {
-  const scope = new SourceScope(selection, db.config.architecture);
+  const scope = new SourceScope(db, selection);
   return copyGroups(db, (file) => scope.covers(file), least).filter(({ first, copies }) =>
     [first, ...copies.map(({ row }) => row)].some(({ file }) => scope.has(file)),
   );
@@ -53,7 +53,7 @@ export function similarTo(
     'files' in meant
       ? functionsIn(db, meant.files).filter((row) => row.tokens >= LEAST_IN_FILE && !isUnnamed(row))
       : functionsOf(db, meant.symbol);
-  const scope = new SourceScope(selection, db.config.architecture);
+  const scope = new SourceScope(db, selection);
   const inScope = (path: string): boolean => scope.has(path);
   const copies = closestCopies(db, rows, inScope, least);
   const found = rows.map((row, at): Resemblance => {

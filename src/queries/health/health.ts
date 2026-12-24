@@ -41,7 +41,7 @@ export interface HealthReport {
 
 /** What is wrong, risky or hard to follow in the TypeScript and JavaScript of a project. */
 export function health(db: ScipDatabase, { coverage, ...selection }: HealthOptions = {}): HealthReport {
-  const scope = new SourceScope(selection, db.config.architecture);
+  const scope = new SourceScope(db, selection);
   const documents = engineDocuments(db);
   const files = documents.filter(({ path }) => scope.has(path));
   const everyImport = projectImports(db);

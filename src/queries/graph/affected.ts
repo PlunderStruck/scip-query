@@ -1,5 +1,6 @@
 import { count } from '../../domain/wording.js';
 import type { ScipDatabase } from '../../storage/db.js';
+import { pathScope } from '../../storage/scip-documents.js';
 import { findFirstSymbolMatch } from '../../symbols/symbol-lookup.js';
 import { dispatchDeclarations } from '../../symbols/dispatch-declarations.js';
 import { symbolReferences } from '../../symbols/symbol-references.js';
@@ -88,7 +89,7 @@ function impactClosure(
     reached.push(...next);
     frontier = next;
   }
-  const inScope = (file: string): boolean => !scope || file.includes(scope);
+  const inScope = pathScope(db, scope);
   const rows: AffectedResult[] = [
     ...reached.slice(1).map((symbol) => ({
       symbol: symbol.symbol,

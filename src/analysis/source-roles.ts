@@ -1,9 +1,11 @@
 import type { ArchitectureConfig } from '../domain/config-types.js';
 import { matchesPathGlob } from '../domain/path-glob.js';
 import { classifyFile } from '../source/file-kind.js';
+import type { ScipDatabase } from '../storage/db.js';
+import { pathScope } from '../storage/scip-documents.js';
 
 export interface SourceSelection {
-  /** Only files at or below this path. A folder that is left out by default counts when named here. */
+  /** Only files at or below this path, which must exist. A folder that is left out by default counts when named here. */
   scope?: string;
   includeTests?: boolean;
   /** Also generated files, and copies of other projects. */
@@ -40,36 +42,35 @@ export function sourceRole(file: string, architecture?: ArchitectureConfig): Lef
 export class SourceScope {
   readonly leftOut: Record<LeftOut, number> = { test: 0, generated: 0 };
   readonly #selected = new Map<string, boolean>();
-  readonly #folder: string;
+  readonly #architecture: ArchitectureConfig | undefined;
+  readonly #isBelow: (file: string) => boolean;
 
+  /** `others` are files that count although the index does not have them. */
   constructor(
+    db: ScipDatabase,
     private readonly selection: SourceSelection,
-    private readonly architecture?: ArchitectureConfig,
+    others?: readonly string[],
   ) {
-    const scope = (selection.scope ?? '').replaceAll('\\', '/').replace(/^\.\/|\/$/g, '');
-    this.#folder = scope === '.' ? '' : scope;
+    this.#architecture = db.config.architecture;
+    this.#isBelow = pathScope(db, selection.scope, others);
   }
 
   /** Whether findings about the file are wanted. */
   has(file: string): boolean {
-    return this.covers(file) && this.isBelowScope(file);
+    return this.covers(file) && this.#isBelow(file);
   }
 
   /** The same for the whole project, for rules that compare files with each other. */
   covers(file: string): boolean {
     const known = this.#selected.get(file);
     if (known !== undefined) return known;
-    const role = sourceRole(file, this.architecture);
+    const role = sourceRole(file, this.#architecture);
     const selected =
       role === null ||
       (role === 'test' ? this.selection.includeTests : this.selection.includeGenerated) === true ||
-      (this.#folder !== '' && this.isBelowScope(file) && sourceRole(this.#folder + '/', this.architecture) === role);
+      (this.#isBelow(file) && sourceRole(`${this.selection.scope}/`, this.#architecture) === role);
     if (!selected) this.leftOut[role!]++;
     this.#selected.set(file, selected);
     return selected;
-  }
-
-  private isBelowScope(file: string): boolean {
-    return this.#folder === '' || file === this.#folder || file.startsWith(`${this.#folder}/`);
   }
 }

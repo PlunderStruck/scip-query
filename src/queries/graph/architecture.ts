@@ -3,7 +3,7 @@ import { stronglyConnectedComponents } from '../../analysis/strongly-connected-c
 import type { ArchitectureConfig } from '../../domain/config-types.js';
 import { matchesPathGlob } from '../../domain/path-glob.js';
 import type { ScipDatabase } from '../../storage/db.js';
-import { indexedDocumentPaths } from '../../storage/scip-documents.js';
+import { indexedDocumentPaths, pathScope } from '../../storage/scip-documents.js';
 import { getDefinitionsForFile } from '../../symbols/definition-catalog.js';
 import { testBoundaryViolations, type TestBoundaryViolation } from './test-boundary-policy.js';
 import { fileGraph } from '../../symbols/file-dep-graph.js';
@@ -61,7 +61,7 @@ export interface ArchitectureCycle {
 }
 
 export interface ArchitectureCoverage {
-  /** Only files whose path contains this were looked at, so circles and unused allowances were not. */
+  /** Only files at or below this path were looked at, so circles and unused allowances were not. */
   scope?: string;
   /** Imports that lead to no file. The policy says nothing about unused allowances of the boundaries they are in. */
   brokenImports?: { file: string; line: number; specifier: string }[];
@@ -350,7 +350,7 @@ function reciprocalArchitecturePairs(
 /** Build and analyze the current project's import dependency graph. */
 export function architecture(db: ScipDatabase, opts: { scope?: string } = {}): ArchitectureReport {
   const indexedFiles = indexedDocumentPaths(db);
-  const inScope = (file: string): boolean => !opts.scope || file.includes(opts.scope);
+  const inScope = pathScope(db, opts.scope);
   const files = indexedFiles.filter(inScope);
   const graph = new Map([...fileGraph(db)].filter(([file]) => inScope(file)));
   const report = analyzeArchitectureGraph(graph, files, db.config.architecture, {

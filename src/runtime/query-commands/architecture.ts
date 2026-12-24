@@ -27,7 +27,7 @@ const handleArchitecture = reportCommand({
     console.log(
       `${count(coverage.totalFiles, 'file')}, ${coverage.mappedFiles} of them in ${count(boundaries.length, 'boundary', 'boundaries')}` +
         (coverage.scope
-          ? `. Only files whose path contains ${coverage.scope}, so circles and unused permissions were not judged.`
+          ? `. Only files at or below ${coverage.scope}, so circles and unused permissions were not judged.`
           : ''),
     );
     const found = sections(report, full).filter(({ rows }) => rows.length > 0);
@@ -162,7 +162,7 @@ export const architectureCommandDescriptor: CommandDescriptor = {
   group: 'Clean up',
   description: 'Whether the project keeps the boundaries and dependency rules in its .scipquery.json',
   options: withJsonOptions([
-    option('-s, --scope <path>', 'Only files whose path contains this'),
+    option('-s, --scope <path>', 'Only files at or below this path'),
     option('--full', 'Print every row, and every dependency between boundaries'),
   ]),
   examples: ['scip-query architecture'],

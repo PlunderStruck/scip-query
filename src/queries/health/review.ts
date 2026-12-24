@@ -76,9 +76,9 @@ export interface ReviewReport {
 /** What a change did to the functions, imports and declared architecture of a project. */
 export function review(db: ScipDatabase, { base = 'HEAD', coverage, ...selection }: ReviewOptions = {}): ReviewReport {
   const { projectRoot, architecture } = db.config;
-  const scope = new SourceScope(selection, architecture);
   const commit = resolveGitCommit(projectRoot, base);
   const changes = changesSince(projectRoot, commit);
+  const scope = new SourceScope(db, selection, changes.all);
   const everyImport = projectImports(db);
   const before = factsAt(projectRoot, changes, everyImport);
   const present = engineDocuments(db).map(({ path }) => path);

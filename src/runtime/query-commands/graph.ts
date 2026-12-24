@@ -82,7 +82,7 @@ export const cyclesCommandDescriptor: CommandDescriptor = {
   group: 'Clean up',
   description: 'Files that import each other in a circle, with the shortest way around and its import lines',
   options: withJsonOptions([
-    option('-s, --scope <path>', 'Only circles with a file whose path contains this'),
+    option('-s, --scope <path>', 'Only circles with a file at or below this path'),
     option('--full', 'Also circles that do nothing while modules load, and every file of each'),
   ]),
   examples: ['scip-query cycles'],

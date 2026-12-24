@@ -113,7 +113,7 @@ export const contextCommandDescriptor = sectionedQueryCommand<ReturnType<typeof 
     description: 'What to know before changing a symbol, file or folder: its source, who uses it and what it uses',
     options: [
       option('--impact-depth <n>', 'How many steps of indirect users to follow', parsePositiveInteger, 3),
-      option('-s, --scope <path>', 'Only indirect users in files whose path contains this'),
+      option('-s, --scope <path>', 'Only indirect users in files at or below this path'),
       option('-n, --limit <n>', 'Rows per section (default 20)', parsePositiveInteger),
       option('--full', 'Print every row'),
     ],
