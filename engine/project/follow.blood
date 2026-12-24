@@ -322,7 +322,11 @@ fn Program.module_of_block(p: Program, unit: u32, block: u32) -> Option<Module> 
 /// A member that needs no type to find: of a module, a namespace, an enum, or a class itself.
 fn Trail.static_member(mut t: Trail, p: Program, owner: Ref, name: u64) -> Option<Ref> {
     if name == 0 { return .None }
-    if owner.symbol == 0 { return t.exported(p, Module { unit: owner.unit, table: 0 }, name) }
+    if owner.symbol == 0 {
+        let whole = Module { unit: owner.unit, table: 0 }
+        if t.exported(p, whole, name) is .Some(found) { return .Some(found) }
+        return if t.exported(p, whole, ts.EQUALS) is .Some(value) && value.symbol != 0 { t.static_member(p, value, name) } else { .None }
+    }
     if (p.unit(owner.unit).bound.symbols[owner.symbol.to_u64()].flags & ts.SHARED) == 0 {
         if t.member_here(p, owner, name) is .Some(found) { return .Some(found) }
         if !p.unit(owner.unit).bound.common { return .None }

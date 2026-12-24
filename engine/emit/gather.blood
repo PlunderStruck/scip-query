@@ -28,7 +28,12 @@ pub struct Doc {
     face: u64
     /// Members it uses that nothing leads to, by name, and the lines where it does: ` name:3,14 other:5 `.
     loose: Vec<u8>
+    overrides: Vec<Override>
 }
+
+/// A member next to what it stands for in a base class or an interface.
+@derive(Copy, Eq, Ord)
+pub struct Override { line: u32, unit: u32, decl: u32, base_unit: u32, base_decl: u32 }
 
 @derive(Copy, Eq, Ord)
 pub struct Body { lo: u32, hi: u32, decl: u32, exported: u32 }
@@ -52,12 +57,13 @@ pub fn gather(p: project.Program, files: FileNames, told: infer.Told) -> Doc nee
     spots.push(Spot { lo: 0, hi: 0, use_: DECLARES, unit: id, decl: 0 })
     // Keys that follow something declared elsewhere declare nothing themselves.
     let follows: Vec<u32> = []
-    for m in told.mentions {
+    for m in told.mentions { if !p.about(m.target.unit).library { mention(p, mut spots, id, m, use_of(u, m.node)) } }
+    for m in told.keys {
         if nodes[m.node.to_u64()].role is .Name && nodes[b.parent[b.parent[m.node.to_u64()].to_u64()].to_u64()].kind is .Object && !told.kept.contains(m.node) { follows.push(m.node) }
-        if !p.about(m.target.unit).library { mention(p, mut spots, id, m) }
+        if !p.about(m.target.unit).library { mention(p, mut spots, id, m, NAMES_KEY) }
     }
     follows.sort()
-    for m in plain { mention(p, mut spots, id, m) }
+    for m in plain { mention(p, mut spots, id, m, use_of(u, m.node)) }
     // Data files declare only themselves: their keys number in the thousands and nobody asks for one.
     let count: u64 = if u.path.ends_with(".json") { 1 } else { b.decls.len() }
     for i in 1..count {
@@ -70,7 +76,7 @@ pub fn gather(p: project.Program, files: FileNames, told: infer.Told) -> Doc nee
     }
     spots.sort_unstable()
     spots.dedup()
-    let doc = Doc { unit: id, lines: project.Lines.of(u.src), spots: move spots, chunks: [], bodies: [], used: [], functions: [], imports: imports(p, id), face: ts.face(u.source(), u.tree, b, ts.Language.of(u.path).types), loose: [] }
+    let doc = Doc { unit: id, lines: project.Lines.of(u.src), spots: move spots, chunks: [], bodies: [], used: [], functions: [], imports: imports(p, id), face: ts.face(u.source(), u.tree, b, ts.Language.of(u.path).types), loose: [], overrides: overrides(p, id, told.overrides) }
     doc.loose = loose_names(u, doc.lines, told.loose)
     if !u.path.ends_with(".json") { for i in move named_files(p, files, id) { doc.imports.push(move i) } }
     let own = p.own_exports(id)
@@ -88,9 +94,44 @@ pub fn gather(p: project.Program, files: FileNames, told: infer.Told) -> Doc nee
     }
     doc.bodies.sort_unstable()
     for i in doc.imports { if i.target != NO_UNIT { doc.used.push(i.target.to_u64() << 32) } }
+    for o in doc.overrides {
+        if o.decl != 0 { doc.used.push(o.unit.to_u64() << 32 | o.decl.to_u64()) }
+        doc.used.push(o.base_unit.to_u64() << 32 | o.base_decl.to_u64())
+    }
     doc.used.sort_u64()
     doc.used.dedup()
     doc
+}
+
+/// Declaration by declaration. A member of a class inside a function has no name in the index, which leaves its line.
+fn overrides(p: project.Program, id: u32, told: Vec<infer.Override>) -> Vec<Override> {
+    let u = p.unit(id)
+    let lines = project.Lines.of(u.src)
+    let out: Vec<Override> = []
+    for o in told {
+        let line = lines.at(u.src, u.tree.nodes[o.name.to_u64()].lo).line
+        for base in named_decls(p, o.base) {
+            let members = named_decls(p, o.member)
+            if members.len() == 0 { out.push(Override { line, unit: 0, decl: 0, base_unit: o.base.unit, base_decl: base }) }
+            for decl in members { out.push(Override { line, unit: o.member.unit, decl, base_unit: o.base.unit, base_decl: base }) }
+        }
+    }
+    out.sort_unstable()
+    out.dedup()
+    out
+}
+
+/// Declarations of a symbol that other files can name.
+fn named_decls(p: project.Program, r: project.Ref) -> Vec<u32> {
+    let b = p.unit(r.unit).bound
+    let out: Vec<u32> = []
+    let decl = b.symbols[r.symbol.to_u64()].first
+    while decl != 0 {
+        let d = b.decls[decl.to_u64()]
+        if d.text.exists() { out.push(decl) }
+        decl = d.next
+    }
+    out
 }
 
 fn loose_names(u: project.Unit, l: project.Lines, names: Vec<u32>) -> Vec<u8> {
@@ -173,9 +214,8 @@ fn find(src: [u8], lo: u32, hi: u32, word: [u8]) -> u32 {
 }
 
 /// Note every declaration a name stands for. One is enough for a library's.
-fn mention(p: project.Program, mut spots: Vec<Spot>, id: u32, m: project.Mention) {
+fn mention(p: project.Program, mut spots: Vec<Spot>, id: u32, m: project.Mention, use_: u32) {
     let n = p.unit(id).tree.nodes[m.node.to_u64()]
-    let use_ = use_of(p.unit(id), m.node)
     let target = m.target
     // Loading a module is not worth a mention of its own.
     if p.unit(id).bound.common && n.kind is .Ident && target.unit != id && std.slice.eq(ts.text(p.unit(id).src, n), b"require") { return }

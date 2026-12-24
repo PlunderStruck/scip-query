@@ -44,6 +44,10 @@ pub fn Program.mentions(p: Program, id: u32) -> Vec<Mention> {
             .NamespaceExport => {
                 if b.of[i] != 0 { if p.imported(id, b.of[i]) is .Some(target) { out.push(Mention { node: ts.child(nodes, node, .Name), target }) } }
             }
+            .NamespaceExportDeclaration => {
+                let own = Module { unit: id, table: 0 }
+                out.push(Mention { node: ts.child(nodes, node, .Name), target: if p.exported(own, ts.EQUALS) is .Some(whole) { whole } else { p.module_symbol(own) } })
+            }
             .QualifiedName | .Access => {
                 // The `f` that `exports.f = …` declares names nothing else, and neither does `module.exports`.
                 if n.role is .Left && nodes[b.parent[i].to_u64()].kind is .Assignment && b.of[b.parent[i].to_u64()] != 0 { continue }

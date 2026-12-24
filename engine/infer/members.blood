@@ -320,19 +320,26 @@ fn Checker.key_of(mut c: Checker, p: project.Program, t: u32) -> u64 {
     match k.is_ {
         .Text | .Digits => c.hash(k.a),
         .EnumMember => { let v = c.enum_text(p, k.a, k.b); if v != MISSING { c.hash(v) } else { mix(pair(k.a, k.b), 0xE5) } }
-        .Unique => {
-            let d = decl_of(p, k.a, symbol_of(p, project.Ref { unit: k.a, symbol: k.b }).first)
-            let holder = up(p, k.a, d.node)
-            if node_of(p, k.a, holder).kind is .Interface && says(p, k.a, kid(p, k.a, holder, .Name), b"SymbolConstructor") {
-                let named: Vec<u8> = [SYMBOL_MARK]
-                named.push_bytes(b"Symbol.")
-                named.push_bytes(words(p, k.a, d.name))
-                return ts.hash_name(named)
-            }
-            mix(pair(k.a, k.b), 0xE5)
-        }
+        .Unique => { let id = c.symbol_text(p, k); c.hash(id) }
         _ => 0,
     }
+}
+
+/// What a unique symbol is called among the names of members: `Symbol.iterator`, or where it is declared.
+fn Checker.symbol_text(mut c: Checker, p: project.Program, k: Type) -> u32 {
+    let d = decl_of(p, k.a, symbol_of(p, project.Ref { unit: k.a, symbol: k.b }).first)
+    let holder = up(p, k.a, d.node)
+    let named: Vec<u8> = [SYMBOL_MARK]
+    if node_of(p, k.a, holder).kind is .Interface && says(p, k.a, kid(p, k.a, holder, .Name), b"SymbolConstructor") {
+        named.push_bytes(b"Symbol.")
+        named.push_bytes(words(p, k.a, d.name))
+    } else {
+        named.push_bytes(b"unique ")
+        named.push_u64(k.a.to_u64())
+        named.push(':')
+        named.push_u64(k.b.to_u64())
+    }
+    c.text(named)
 }
 
 /// Members of a type or class whose names are computed from a value, `[Kind.One]: …`.
@@ -871,13 +878,13 @@ fn Checker.table_names(mut c: Checker, p: project.Program, unit: u32, table: u32
     }
 }
 
-/// Names of the computed members that come out as texts.
+/// Names of the computed members that come out as one text or symbol.
 fn Checker.computed_names(mut c: Checker, p: project.Program, unit: u32, id: u32, mut out: Vec<u32>) {
     let list = c.computed_members(p, unit, id)
     for i in 0..c.size(list) {
         let t = c.type_of(p, unit, node_of(p, unit, kid(p, unit, c.item(list, i), .Name)).first)
         let k = c.at(t)
-        let text = if k.is_ is .Text | .Digits { k.a } else if k.is_ is .EnumMember { c.enum_text(p, k.a, k.b) } else { MISSING }
+        let text = if k.is_ is .Text | .Digits { k.a } else if k.is_ is .EnumMember { c.enum_text(p, k.a, k.b) } else if k.is_ is .Unique { c.symbol_text(p, k) } else { MISSING }
         if text != MISSING { add(mut out, text) }
     }
 }

@@ -1,5 +1,5 @@
 {
-  "digest": "a663bed35ed2a2a90d84a289e38dc26e647fcb63a75989424f9b46200fa77663",
+  "digest": "15d8f90248faba3b99cc4aacaae77ddad8a8a68e96cba2c5085c65da0e83ff44",
   "kind": "scip-query-api-manifest",
   "schemaVersion": 1,
   "surface": {
@@ -416,7 +416,7 @@
           {
             "kind": "type",
             "name": "RelatedMember",
-            "signature": "interface RelatedMember {\n    symbol: string;\n    shortName: string;\n    file: string;\n    line: number;\n    place: 'above' | 'below';\n    uses: number;\n}"
+            "signature": "interface RelatedMember {\n    symbol: string | null;\n    shortName: string;\n    file: string;\n    line: number;\n    place: 'above' | 'below';\n    uses: number;\n}"
           },
           {
             "kind": "function",
@@ -1324,7 +1324,7 @@
           {
             "kind": "type",
             "name": "RelatedMember",
-            "signature": "interface RelatedMember {\n    symbol: string;\n    shortName: string;\n    file: string;\n    line: number;\n    place: 'above' | 'below';\n    uses: number;\n}"
+            "signature": "interface RelatedMember {\n    symbol: string | null;\n    shortName: string;\n    file: string;\n    line: number;\n    place: 'above' | 'below';\n    uses: number;\n}"
           },
           {
             "kind": "function",
@@ -1441,7 +1441,7 @@
         "types": "dist/queries/outline.d.ts"
       },
       "./queries/refs": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ntype UseForm = 'call' | 'construct' | 'render' | 'import' | 'export' | 'qualifier' | 'reference';\n\ninterface SymbolReference {\n    file: string;\n    line: number;\n    form: UseForm;\n    owner: SymbolMatch | null;\n}\n\ninterface RefResult {\n    relativePath: string;\n    line: number;\n    evidence?: 'indexed-occurrence' | 'indexed-definition';\n    use?: SymbolReference['form'];\n    enclosing?: string;\n}\n\ndeclare function refs(db: ScipDatabase, symbolPattern: string): RefResult[];\n\ndeclare function possibleRefs(db: ScipDatabase, symbolPattern: string): {\n    relativePath: string;\n    line: number;\n}[];\n\ninterface RelatedMember {\n    symbol: string;\n    shortName: string;\n    file: string;\n    line: number;\n    place: 'above' | 'below';\n    uses: number;\n}\n\ndeclare function relatedMembers(db: ScipDatabase, symbolPattern: string): RelatedMember[];\n\nexport { possibleRefs, type RefResult, refs, type RelatedMember, relatedMembers };\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ntype UseForm = 'call' | 'construct' | 'render' | 'import' | 'export' | 'qualifier' | 'key' | 'reference';\n\ninterface SymbolReference {\n    file: string;\n    line: number;\n    form: UseForm;\n    owner: SymbolMatch | null;\n}\n\ninterface RefResult {\n    relativePath: string;\n    line: number;\n    evidence?: 'indexed-occurrence' | 'indexed-definition';\n    use?: SymbolReference['form'];\n    enclosing?: string;\n}\n\ndeclare function refs(db: ScipDatabase, symbolPattern: string): RefResult[];\n\ndeclare function possibleRefs(db: ScipDatabase, symbolPattern: string): {\n    relativePath: string;\n    line: number;\n}[];\n\ninterface RelatedMember {\n    symbol: string | null;\n    shortName: string;\n    file: string;\n    line: number;\n    place: 'above' | 'below';\n    uses: number;\n}\n\ndeclare function relatedMembers(db: ScipDatabase, symbolPattern: string): RelatedMember[];\n\nexport { possibleRefs, type RefResult, refs, type RelatedMember, relatedMembers };\n",
         "exports": [
           {
             "kind": "function",
@@ -1461,7 +1461,7 @@
           {
             "kind": "type",
             "name": "RelatedMember",
-            "signature": "interface RelatedMember {\n    symbol: string;\n    shortName: string;\n    file: string;\n    line: number;\n    place: 'above' | 'below';\n    uses: number;\n}"
+            "signature": "interface RelatedMember {\n    symbol: string | null;\n    shortName: string;\n    file: string;\n    line: number;\n    place: 'above' | 'below';\n    uses: number;\n}"
           },
           {
             "kind": "function",

@@ -133,6 +133,8 @@ const IMPORTS: u32 = 5
 const EXPORTS: u32 = 6
 /// `ns` in `ns.member`, which is about the member.
 const QUALIFIES: u32 = 7
+/// `name` in `{ name: … }` or `<Tag name={…}>`, for a property that a type declares.
+const NAMES_KEY: u32 = 8
 
 /// How the name or path of a module is used. As a plain mention its whole content goes somewhere.
 fn module_use(u: project.Unit, node: u32, use_: u32) -> u32 {

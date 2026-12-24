@@ -47,9 +47,17 @@ fn Checker.call_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n: 
 
 /// Work out which signature a call uses and what its type parameters stand for.
 pub fn Checker.resolve(mut c: Checker, p: project.Program, unit: u32, id: u32) -> u32 {
-    let key = pair(unit, id)
-    let known = c.call_ids.get(key)
+    let known = c.call_ids.get(pair(unit, id))
     if known != MISSING { return known }
+    let asking = c.asking
+    c.asking = Asking { at: 0, by_all: false }
+    let call = c.resolve_now(p, unit, id)
+    c.asking = asking
+    call
+}
+
+fn Checker.resolve_now(mut c: Checker, p: project.Program, unit: u32, id: u32) -> u32 {
+    let key = pair(unit, id)
     if c.outer_first(p, unit, id) {
         let settled = c.call_ids.get(key)
         if settled != MISSING { return settled }
@@ -132,7 +140,12 @@ fn outermost(p: project.Program, unit: u32, id: u32) -> u32 {
             .Paren | .Array | .Object | .PropertyAssignment | .Spread | .SpreadAssignment | .Await | .NonNull | .Satisfies => {}
             .Conditional => { if role is .Cond { return best } }
             .Binary => { if !(n.flags is ts.OP_OR | ts.OP_NULLISH | ts.OP_AND) { return best } }
-            .Call | .New => { if !(role is .Arg) || run_here(p, unit, at) != 0 { return best }; best = at }
+            .Call | .New => {
+                // What a function that runs on the spot returns is wanted by whatever wants the call.
+                let here = run_here(p, unit, at) != 0
+                if role is .Arg == here { return best }
+                if !here { best = at }
+            }
             .Arrow | .FunctionExpression => { if !(role is .Body) || kid(p, unit, at, .Type) != 0 { return best } }
             .Return => {
                 let f = up(p, unit, at)
@@ -211,7 +224,10 @@ fn Checker.call_arguments(c: Checker, p: project.Program, unit: u32, id: u32, n:
     out
 }
 
-fn takes(p: project.Program, sig: Type, count: u64) -> bool {
+/// Whether a function can be called with that many arguments. One that may be `void` can be left out at the end.
+fn Checker.takes(mut c: Checker, p: project.Program, id: u32, count: u64) -> bool {
+    let maker = c.written_maker(p, id)
+    let sig = c.at(maker)
     let params = sig_params(p, sig.a, sig.b)
     let least: u64 = 0
     for q in params {
@@ -220,7 +236,14 @@ fn takes(p: project.Program, sig: Type, count: u64) -> bool {
         if !n.has(ts.OPTIONAL) && kid(p, sig.a, q, .Init) == 0 { least += 1 }
     }
     if params.len() == 0 && node_of(p, sig.a, sig.b).kind is .Class | .ClassExpression { return true }
-    count <= params.len() && count >= least
+    while least > count {
+        let t = c.param_at(p, id, least - 1)
+        if t == MISSING { return false }
+        let last = c.force(p, t)
+        if !c.options(last).contains(VOID) { return false }
+        least -= 1
+    }
+    count <= params.len()
 }
 
 /// Type parameters a signature leaves for the call to fill in.
@@ -250,7 +273,7 @@ fn Checker.choose(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts.
     let fitting: Vec<u32> = []
     for s in sigs {
         let q = c.at(s)
-        if !spread && !takes(p, q, args.len()) { continue }
+        if !spread && !c.takes(p, s, args.len()) { continue }
         if given.len() != 0 && sig_type_params(p, q).len() < given.len() { continue }
         fitting.push(s)
     }
@@ -379,7 +402,10 @@ fn Checker.attempt(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts
         open.clear()
     }
     c.calls[call.to_u64()].guess = Guess.new(s.a, open.clone())
+    c.calls[call.to_u64()].hint = MISSING
     if open.len() != 0 {
+        // Asked for later, the call around would already have learned from this one.
+        if node_of(p, unit, id).role is .Arg { let _ = c.hint_of(p, call) }
         // What the surroundings expect is a hint used only when the arguments say nothing.
         c.learn_receiver(p, unit, call, s, n)
         for i in 0..args.len() {
@@ -399,7 +425,7 @@ fn Checker.attempt(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts
             // JavaScript is rarely checked, least of all for what may be missing.
             if p.unit(unit).bound.script { let f = c.force(p, have); let q = c.present(f); have = if q == NEVER { ANY } else { q } }
             v = worse(v, c.fits(p, have, want))
-            if v is .No { return .No }
+            if v is .No || c.says_too_much(p, unit, args[i].node, want) { return .No }
         }
         // Nothing is settled about the functions among the arguments yet.
         if exact && v is .Loose { return .Loose }
@@ -413,6 +439,34 @@ fn Checker.attempt(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts
         if check && !c.guards_enough(p, unit, sig, args[i].node, i) { return .No }
     }
     v
+}
+
+/// Whether an object literal has a key that `wanted` knows nothing of. A variable may have more, a literal may not.
+fn Checker.says_too_much(mut c: Checker, p: project.Program, unit: u32, id: u32, wanted: u32) -> bool {
+    let n = node_of(p, unit, id)
+    if n.kind is .Paren { return c.says_too_much(p, unit, n.first, wanted) }
+    if !(n.kind is .Object) { return false }
+    let f = c.force(p, wanted)
+    let t = c.present(f)
+    if c.at(t).open || !(c.at(t).is_ is .Shape | .Named | .Both | .Union) { return false }
+    let members = kids(p, unit, id, .Member)
+    for m in members { if node_of(p, unit, m).kind is .SpreadAssignment { return false } }
+    let options = c.shapes_left(p, unit, id, t)
+    for option in options {
+        let names = c.names_of(p, option)
+        if names == MISSING || c.size(names) == 0 || c.index_type(p, option, STRING) != MISSING || c.index_type(p, option, NUMBER) != MISSING { return false }
+    }
+    let left = c.union(options)
+    for m in members {
+        let name = ts.key_name(p.unit(unit).source(), kid(p, unit, m, .Name))
+        if name == 0 { continue }
+        let prop = c.property(p, left, name)
+        if prop == ABSENT { return true }
+        if prop <= ANY_PROP || !(node_of(p, unit, m).kind is .PropertyAssignment) { continue }
+        let of = c.type_of_prop(p, prop)
+        if c.says_too_much(p, unit, kid(p, unit, m, .Init), of) { return true }
+    }
+    false
 }
 
 /// A signature that asks for `x is T` does not take a function that proves nothing.
@@ -741,16 +795,16 @@ pub fn Checker.expected_member(mut c: Checker, p: project.Program, unit: u32, me
     let label = kid(p, unit, member, .Name)
     let name = ts.key_name(p.unit(unit).source(), label)
     let t = c.narrowed_by_literal(p, unit, object, wanted)
-    if name == 0 {
-        let v = c.index_type(p, t, STRING)
-        return v
+    if name == 0 && node_of(p, unit, label).kind is .ComputedName {
+        let k = c.type_of(p, unit, node_of(p, unit, label).first)
+        name = c.key_of(p, k)
     }
-    let prop = c.property(p, t, name)
-    if prop == ABSENT { return MISSING }
+    let prop = if name == 0 { ABSENT } else { c.property(p, t, name) }
+    if name == 0 || prop == ABSENT { return c.index_type(p, t, STRING) }
     c.type_of_prop(p, prop)
 }
 
-/// Of a union, the members an object literal's own literal properties leave.
+/// Of a union, the members that an object literal leaves by the properties that tell them apart.
 pub fn Checker.narrowed_by_literal(mut c: Checker, p: project.Program, unit: u32, object: u32, wanted: u32) -> u32 {
     let f = c.force(p, wanted)
     let t = c.present(f)
@@ -758,23 +812,48 @@ pub fn Checker.narrowed_by_literal(mut c: Checker, p: project.Program, unit: u32
     let options = c.options(t)
     let left = options.clone()
     for id in kids(p, unit, object, .Member) {
-        let n = node_of(p, unit, id)
-        if !(n.kind is .PropertyAssignment) { continue }
-        let init = kid(p, unit, id, .Init)
-        if !(node_of(p, unit, init).kind is .Str | .TemplateFull | .Num | .Literal | .Unary) { continue }
+        let value = match node_of(p, unit, id).kind { .PropertyAssignment => kid(p, unit, id, .Init), .Shorthand => kid(p, unit, id, .Name), _ => continue }
+        if !tells_apart(p, unit, value) { continue }
         let name = ts.key_name(p.unit(unit).source(), kid(p, unit, id, .Name))
-        if name == 0 { continue }
-        let v = c.type_of(p, unit, init)
+        if name == 0 || !c.is_told_by(p, options, name) { continue }
+        let v = c.type_of(p, unit, value)
         let kept: Vec<u32> = []
+        let matched = false
         for i in 0..left.len() {
             let q = c.property(p, left[i], name)
-            if q == ABSENT { continue }
+            if q == ABSENT { kept.push(left[i]); continue }
             let w = c.type_of_prop(p, q)
-            if !(c.fits(p, v, w) is .No) { kept.push(left[i]) }
+            if !(c.fits(p, v, w) is .No) { kept.push(left[i]); matched = true }
         }
-        if kept.len() != 0 { left = move kept }
+        if matched { left = move kept }
     }
     if left.len() == options.len() { t } else { c.union(left) }
+}
+
+/// Whether a value says enough where it stands to tell the members of a union apart.
+fn tells_apart(p: project.Program, unit: u32, id: u32) -> bool {
+    let n = node_of(p, unit, id)
+    match n.kind {
+        .Str | .TemplateFull | .Template | .Num | .Literal | .Unary | .Ident => true,
+        .Access | .Paren => tells_apart(p, unit, n.first),
+        _ => false,
+    }
+}
+
+/// Whether the types of a property differ between the members of a union, and some are literals.
+fn Checker.is_told_by(mut c: Checker, p: project.Program, options: Vec<u32>, name: u64) -> bool {
+    let first = MISSING
+    let differ = false
+    let literal = false
+    for option in options {
+        let q = c.property(p, option, name)
+        if q == ABSENT { continue }
+        let of = c.type_of_prop(p, q)
+        let w = c.force(p, of)
+        if w == BOOLEAN || c.is_unit(w) { literal = true }
+        if first == MISSING { first = w } else if w != first { differ = true }
+    }
+    literal && differ
 }
 
 /// The type expected of the expression at `id`, or MISSING when nothing asks for one.
@@ -816,17 +895,7 @@ fn Checker.expected_now(mut c: Checker, p: project.Program, unit: u32, id: u32, 
             while at != 0 && at != id { i += 1; at = node_of(p, unit, at).next }
             let options = c.options(t)
             let out: Vec<u32> = []
-            for k in 0..options.len() {
-                let q = c.at(options[k])
-                if q.is_ is .Tuple { let e = c.tuple_element(q, i); if e != MISSING { out.push(e) } }
-                else if c.is_array(q) { out.push(c.item(q.c, 0)) }
-                else if q.is_ is .Param {
-                    let b = c.bound(p, options[k])
-                    if !(b is UNSURE | UNKNOWN) { let e = c.element_of(p, b); if e != UNSURE { out.push(e) } }
-                }
-                else if q.is_ is .Named { let e = c.element_of(p, options[k]); if e != UNSURE { out.push(e) } }
-                else if q.is_ is .Shape && node_of(p, q.a, q.b).kind is .MappedType { let e = c.property(p, options[k], c.hash(c.text(number_text(i)))); if e > ANY_PROP { out.push(c.type_of_prop(p, e)) } }
-            }
+            for k in 0..options.len() { let e = c.expected_element(p, options[k], i); if e != MISSING { out.push(e) } }
             if out.len() == 0 { MISSING } else { c.union(out) }
         }
         .Conditional => if mine.role is .Cond { MISSING } else { c.expected(p, unit, holder, open) },
@@ -876,11 +945,36 @@ fn Checker.expected_now(mut c: Checker, p: project.Program, unit: u32, id: u32, 
         }
         .JsxAttribute => c.expected_attribute(p, unit, holder, open),
         .ExportAssignment => { let t = kid(p, unit, holder, .Type); if t != 0 { c.written(p, unit, t, 0) } else { MISSING } }
-        .Yield => MISSING,
+        .Yield => {
+            let maker = function_around(p, unit, holder)
+            let t = c.expected_from(p, unit, maker, open)
+            if t == MISSING { return MISSING }
+            let each = c.element_by(p, t, if node_of(p, unit, maker).has(ts.ASYNC) { ASYNC_ITERATOR } else { ITERATOR })
+            if each == UNSURE { MISSING } else if passes_on(p, unit, holder) { c.array_of(each) } else { each }
+        }
         _ => MISSING,
     }
 }
 pub const CHILDREN: u64 = ts.hash_name(b"children")
+
+/// What a list of type `t` holds at place `i`, or MISSING.
+fn Checker.expected_element(mut c: Checker, p: project.Program, t: u32, i: u64) -> u32 {
+    let q = c.at(t)
+    if q.is_ is .Tuple { return c.tuple_element(q, i) }
+    if c.is_array(q) { return c.item(q.c, 0) }
+    if q.is_ is .Both {
+        for k in 0..c.size(q.a) { let part = c.item(q.a, k); let e = c.expected_element(p, c.present(c.force(p, part)), i); if e != MISSING { return e } }
+        return MISSING
+    }
+    if q.is_ is .Shape && node_of(p, q.a, q.b).kind is .MappedType {
+        let e = c.property(p, t, c.hash(c.text(number_text(i))))
+        return if e > ANY_PROP { c.type_of_prop(p, e) } else { MISSING }
+    }
+    let limit = if q.is_ is .Param { c.bound(p, t) } else if q.is_ is .Named { t } else { UNSURE }
+    if limit is UNSURE | UNKNOWN { return MISSING }
+    let e = c.element_of(p, limit)
+    if e == UNSURE { MISSING } else { e }
+}
 
 /// A place's own type, before anything narrows it.
 fn Checker.declared_type(mut c: Checker, p: project.Program, unit: u32, id: u32) -> u32 {
@@ -921,36 +1015,53 @@ fn Checker.is_made_by_assigning(c: Checker, p: project.Program, unit: u32, id: u
 }
 
 fn Checker.expected_return(mut c: Checker, p: project.Program, unit: u32, id: u32, open: bool) -> u32 {
-    let at = up(p, unit, id)
-    while at != 0 {
-        if node_of(p, unit, at).kind is .Function | .FunctionExpression | .Arrow | .Method | .Getter | .Setter | .Constructor { return c.expected_result(p, unit, at, open) }
-        at = up(p, unit, at)
-    }
-    MISSING
+    let at = function_around(p, unit, id)
+    if at == 0 { MISSING } else { c.expected_result(p, unit, at, open) }
 }
 
-/// What a function written here is expected to return.
+/// For `(() => …)()`, the call that runs the function `id`, or 0.
+fn runs_at_once(p: project.Program, unit: u32, id: u32) -> u32 {
+    let from = id
+    let at = up(p, unit, id)
+    while at != 0 && node_of(p, unit, at).kind is .Paren { from = at; at = up(p, unit, at) }
+    if at != 0 && node_of(p, unit, at).kind is .Call && node_of(p, unit, at).first == from { at } else { 0 }
+}
+
+fn function_around(p: project.Program, unit: u32, id: u32) -> u32 {
+    let at = up(p, unit, id)
+    while at != 0 && !(node_of(p, unit, at).kind is .Function | .FunctionExpression | .Arrow | .Method | .Getter | .Setter | .Constructor) { at = up(p, unit, at) }
+    at
+}
+
+/// What the body of a function written here is expected to return.
 fn Checker.expected_result(mut c: Checker, p: project.Program, unit: u32, id: u32, open: bool) -> u32 {
     let n = node_of(p, unit, id)
-    let written = kid(p, unit, id, .Type)
-    let t = MISSING
-    let said = if written == 0 { c.said_signature(p, unit, id) } else { 0 }
-    if written != 0 { t = c.written(p, unit, written, 0) }
-    else if said != 0 { t = c.returned(p, said) }
-    else if n.kind is .Arrow | .FunctionExpression || (n.kind is .Method && node_of(p, unit, up(p, unit, id)).kind is .Object) {
-        let sig = c.expected_signature(p, unit, id, open)
-        if sig == UNSURE { return MISSING }
-        t = c.returned(p, sig)
-    }
-    if t is MISSING | UNSURE { return MISSING }
     if n.has(ts.STAR) { return MISSING }
-    if !n.has(ts.ASYNC) { return t }
+    let t = c.expected_from(p, unit, id, open)
+    if t == MISSING || !n.has(ts.ASYNC) { return t }
     let f = c.force(p, t)
     // An async function returns what the promise holds, or the promise itself.
     let options = c.options(f)
     let out: Vec<u32> = []
     for i in 0..options.len() { let a = c.awaited(p, options[i]); if a != UNSURE { out.push(a) } }
     if out.len() == 0 { MISSING } else { c.union(out) }
+}
+
+/// What calling a function written here is expected to give.
+fn Checker.expected_from(mut c: Checker, p: project.Program, unit: u32, id: u32, open: bool) -> u32 {
+    let n = node_of(p, unit, id)
+    let written = kid(p, unit, id, .Type)
+    let t = MISSING
+    let said = if written == 0 { c.said_signature(p, unit, id) } else { 0 }
+    if written != 0 { t = c.written(p, unit, written, 0) }
+    else if said != 0 { t = c.returned(p, said) }
+    else if runs_at_once(p, unit, id) != 0 { t = c.expected(p, unit, runs_at_once(p, unit, id), open) }
+    else if n.kind is .Arrow | .FunctionExpression || (n.kind is .Method && node_of(p, unit, up(p, unit, id)).kind is .Object) {
+        let sig = c.expected_signature(p, unit, id, open)
+        if sig == UNSURE { return MISSING }
+        t = c.returned(p, sig)
+    }
+    if t == UNSURE { MISSING } else { t }
 }
 
 fn Checker.expected_argument(mut c: Checker, p: project.Program, unit: u32, call_node: u32, n: ts.Node, id: u32, open: bool) -> u32 {
@@ -969,11 +1080,13 @@ fn Checker.expected_argument(mut c: Checker, p: project.Program, unit: u32, call
     for a in kids(p, unit, call_node, .Arg) { if a == id { break }; if node_of(p, unit, a).kind is .Spread { return MISSING }; i += 1 }
     let t = c.param_at(p, sig, i)
     if t == MISSING || !c.at(t).open { return t }
+    if c.asking.at != 0 && !c.asking.by_all { let m = c.asked_mapper(p, call, unit, c.asking.at); return c.swap(p, t, m) }
     if open {
         // Literals settle before the call has learned anything from them.
         let given = c.calls[call.to_u64()].mapper
         let m = if given != 0 { given } else { c.hint_of(p, call) }
-        return if m == 0 { t } else { c.swap(p, t, m) }
+        let hinted = if m == 0 { t } else { c.swap(p, t, m) }
+        return if c.asking.at == 0 { hinted } else { c.with_learned(p, call, unit, c.asking.at, hinted) }
     }
     let done = c.calls[call.to_u64()].done
     let m = c.expected_mapper(p, call, done)
@@ -1004,23 +1117,80 @@ fn Checker.expected_mapper(mut c: Checker, p: project.Program, call: u32, done: 
 
 /// `min(cursors, by((it) => it.line))`: what the call around already knows from its other arguments.
 /// What it does not know yet becomes a parameter of nobody, as its own may be the very ones the inner call has.
-fn Checker.with_learned(mut c: Checker, p: project.Program, unit: u32, id: u32, t0: u32) -> u32 {
-    let t = t0
-    let at = up(p, unit, id)
-    while at != 0 && c.at(t).open {
-        let k = node_of(p, unit, at).kind
-        if k is .Call | .New {
-            let call = c.call_ids.get(pair(unit, at))
-            if call != MISSING && c.calls[call.to_u64()].mapper == 0 && !c.calls[call.to_u64()].done {
-                let g = c.calls[call.to_u64()].guess.clone_of()
-                let m: u32 = 0
-                for i in 0..g.params.len() { let v = c.settle(p, g, i, true); m = c.with(m, g.unit, g.params[i], if v is MISSING | UNSURE { c.param(0, 0) } else { v }) }
-                if m != 0 { t = c.swap(p, t, m) }
-            }
-        }
-        at = up(p, unit, at)
-    }
+fn Checker.with_learned(mut c: Checker, p: project.Program, call: u32, unit: u32, id: u32, t: u32) -> u32 {
+    if !c.at(t).open || c.calls[call.to_u64()].mapper != 0 { return t }
+    // A call that is through has learned from this place as well.
+    let g = if c.calls[call.to_u64()].done { c.learned_elsewhere(p, call, unit, id) } else { c.calls[call.to_u64()].guess.clone_of() }
+    let m: u32 = 0
+    for i in 0..g.params.len() { let v = c.settle(p, g, i, true); m = c.with(m, g.unit, g.params[i], if v is MISSING | UNSURE { c.param(0, 0) } else { v }) }
+    if m == 0 { t } else { c.swap(p, t, m) }
+}
+
+/// What a place asks for, no matter what is written there: a call around it goes by its other arguments alone.
+pub fn Checker.asked(mut c: Checker, p: project.Program, unit: u32, id: u32) -> u32 {
+    let asking = c.asking
+    c.asking = Asking { at: id, by_all: false }
+    let t = c.expected(p, unit, id, true)
+    c.asking = asking
     t
+}
+
+/// What the type parameters of a call stand for, going by all but the place `id`.
+fn Checker.asked_mapper(mut c: Checker, p: project.Program, call: u32, unit: u32, id: u32) -> u32 {
+    let given = c.calls[call.to_u64()].mapper
+    if given != 0 { return given }
+    let g = c.learned_elsewhere(p, call, unit, id)
+    let s = c.at(c.calls[call.to_u64()].sig)
+    let hint = c.hint_of(p, call)
+    let out: u32 = 0
+    for i in 0..g.params.len() {
+        let limit = kid(p, g.unit, decl_of(p, g.unit, symbol_of(p, project.Ref { unit: g.unit, symbol: g.params[i] }).first).node, .Constraint)
+        let t = c.settle(p, g, i, true)
+        if t == MISSING { t = c.mapped(hint, g.unit, g.params[i]) }
+        if t == MISSING { let inner = c.joined(out, s.c); t = if limit != 0 { c.written(p, g.unit, limit, inner) } else { UNKNOWN } }
+        out = c.with(out, g.unit, g.params[i], t)
+    }
+    out
+}
+
+/// What a call says about its type parameters without the argument that the place `id` is in.
+fn Checker.learned_elsewhere(mut c: Checker, p: project.Program, call: u32, unit: u32, id: u32) -> Guess {
+    let kept = c.calls[call.to_u64()].guess.clone_of()
+    let sig = c.calls[call.to_u64()].sig
+    let node = c.calls[call.to_u64()].node
+    let n = node_of(p, unit, node)
+    let args = c.call_arguments(p, unit, node, n)
+    let place = node_of(p, unit, id)
+    c.calls[call.to_u64()].guess = Guess.new(kept.unit, kept.params.clone())
+    c.learn_receiver(p, unit, call, c.at(sig), n)
+    for i in 0..args.len() {
+        if args[i].node == 0 { continue }
+        let q = node_of(p, unit, args[i].node)
+        if q.lo <= place.lo && place.hi <= q.hi { continue }
+        c.learn_argument(p, unit, call, sig, args, i)
+    }
+    let out = c.calls[call.to_u64()].guess.clone_of()
+    c.calls[call.to_u64()].guess = move kept
+    out
+}
+
+/// Whether a type is that of an object literal or function in the same argument as the place `id`, or has one as an option.
+pub fn Checker.is_made_around(c: Checker, p: project.Program, t: u32, unit: u32, id: u32) -> bool {
+    let at = id
+    while at != 0 && !(node_of(p, unit, at).role is .Arg && node_of(p, unit, up(p, unit, at)).kind is .Call | .New) { at = up(p, unit, at) }
+    at != 0 && c.is_made_in(p, t, unit, node_of(p, unit, at))
+}
+
+fn Checker.is_made_in(c: Checker, p: project.Program, t: u32, unit: u32, place: ts.Node) -> bool {
+    let n = c.at(t)
+    if n.is_ is .Shape {
+        if n.a != unit || !(node_of(p, unit, n.b).kind is .Object | .Arrow | .FunctionExpression | .Method) { return false }
+        let made = node_of(p, unit, n.b)
+        return place.lo <= made.lo && made.hi <= place.hi
+    }
+    let parts = if n.is_ is .Both | .Union | .Tuple { c.taken(n.a) } else if c.is_array(n) { c.taken(n.c) } else { return false }
+    for part in parts { if c.is_made_in(p, part, unit, place) { return true } }
+    false
 }
 
 /// What the place a call is written in suggests its type parameters are.
@@ -1029,8 +1199,10 @@ fn Checker.hint_of(mut c: Checker, p: project.Program, call: u32) -> u32 {
     let known = c.calls[at].hint
     if known != MISSING { return known }
     c.calls[at].hint = 0
-    let raw = c.expected(p, c.calls[at].unit, c.calls[at].node, true)
-    let wanted = if raw != MISSING && c.at(raw).open { c.with_learned(p, c.calls[at].unit, c.calls[at].node, raw) } else { raw }
+    let asking = c.asking
+    c.asking = Asking { at: c.calls[at].node, by_all: true }
+    let wanted = c.expected(p, c.calls[at].unit, c.calls[at].node, true)
+    c.asking = asking
     if wanted is MISSING | UNSURE | ANY | UNKNOWN { return 0 }
     let sig = c.calls[at].sig
     let result = c.returned(p, sig)

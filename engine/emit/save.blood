@@ -81,6 +81,17 @@ const IMPORTS_TABLE: str = "CREATE TABLE imports (
   FOREIGN KEY (document_id) REFERENCES documents(id)
 )"
 
+/// `member_id` is 0 for a member of a class inside a function, which has no name of its own.
+const OVERRIDES: str = "CREATE TABLE overrides (
+  base_id INTEGER NOT NULL,
+  member_id INTEGER NOT NULL,
+  document_id INTEGER NOT NULL,
+  line INTEGER NOT NULL,
+  PRIMARY KEY (base_id, member_id, document_id, line),
+  FOREIGN KEY (base_id) REFERENCES global_symbols(id),
+  FOREIGN KEY (document_id) REFERENCES documents(id)
+) WITHOUT ROWID"
+
 /// Pages and entries made from a run of documents.
 struct Part {
     documents: Vec<(u64, u32)>
@@ -104,7 +115,7 @@ struct Part {
 struct Slice { symbols: Vec<(u64, u32)>, names: store.Branch, called: Vec<Called>, mentions: store.Branch, spare: Vec<u32>, failed: bool }
 
 /// What went into a database.
-pub struct Saved { documents: u64, symbols: u64, names: u64, chunks: u64, mentions: u64, bodies: u64, functions: u64, imports: u64, pages: u64, failed: bool }
+pub struct Saved { documents: u64, symbols: u64, names: u64, chunks: u64, mentions: u64, bodies: u64, functions: u64, imports: u64, overrides: u64, pages: u64, failed: bool }
 
 /// Documents from `from` up to `to`, and the ids their first rows get.
 @derive(Copy)
@@ -125,6 +136,11 @@ pub fn Doc.hash(d: Doc, p: project.Program, names: Names) -> u64 {
         if i.how == NAMES_FILE && i.target != NO_UNIT { h = mix(h, hash_bytes(0, std.bytes.of_str(p.about(i.target).prefix))) }
     }
     h = mix(h, hash_bytes(0, d.loose))
+    for o in d.overrides {
+        let member = names.of(o.unit, o.decl)
+        h = mix(h, if o.decl == 0 { 1 } else { names.hashes[member.to_u64() - 1] })
+        h = mix(h, names.hashes[names.of(o.base_unit, o.base_decl).to_u64() - 1])
+    }
     // Small enough for a JavaScript number.
     h >> 12
 }
@@ -144,7 +160,7 @@ pub fn save(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, 
     let made = std.tasks.par_map(slices) { s => slice(p, names, parts, disk, s, symbols) }
 
     let w = store.Pages.new()
-    let saved = Saved { documents: docs.len(), symbols, names: 0, chunks: 0, mentions: 0, bodies: 0, functions: 0, imports: 0, pages: 0, failed: false }
+    let saved = Saved { documents: docs.len(), symbols, names: 0, chunks: 0, mentions: 0, bodies: 0, functions: 0, imports: 0, overrides: 0, pages: 0, failed: false }
     let documents: Vec<(u64, u32)> = []
     let chunks: Vec<(u64, u32)> = []
     let bodies: Vec<(u64, u32)> = []
@@ -232,6 +248,21 @@ pub fn save(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, 
     schema.push(("index", "idx_imports_target", "imports", pair_index(by_target, mut w, disk), "CREATE INDEX idx_imports_target ON imports(target_id) WHERE target_id IS NOT NULL"))
     schema.push(("index", "idx_imports_probed", "imports", pair_index(probed, mut w, disk), "CREATE INDEX idx_imports_probed ON imports(document_id) WHERE probed IS NOT NULL"))
     schema.push(("index", "idx_documents_symbol", "documents", pair_index(modules, mut w, disk), "CREATE INDEX idx_documents_symbol ON documents(symbol_id)"))
+    let overrides: Vec<(u64, u64, u64, u64)> = []
+    for i in 0..docs.len() {
+        for o in docs[i].overrides {
+            let member = if o.decl == 0 { 0 } else { names.of(o.unit, o.decl).to_u64() }
+            overrides.push((names.of(o.base_unit, o.base_decl).to_u64(), member, i + 1, o.line.to_u64()))
+        }
+    }
+    schema.push(("table", "overrides", "overrides", sorted_index(mut overrides, mut w, disk), OVERRIDES.clone()))
+    saved.overrides = overrides.len()
+    let turned: Vec<(u64, u64, u64, u64)> = []
+    for o in overrides { turned.push((o.1, o.0, o.2, o.3)) }
+    schema.push(("index", "idx_overrides_member", "overrides", sorted_index(mut turned, mut w, disk), "CREATE INDEX idx_overrides_member ON overrides(member_id)"))
+    turned.clear()
+    for o in overrides { turned.push((o.2, o.0, o.1, o.3)) }
+    schema.push(("index", "idx_overrides_document", "overrides", sorted_index(mut turned, mut w, disk), "CREATE INDEX idx_overrides_document ON overrides(document_id)"))
     let stats_root = statistics(saved, mut w, disk)
     schema.push(("table", "sqlite_stat1", "sqlite_stat1", stats_root, "CREATE TABLE sqlite_stat1(tbl,idx,stat)"))
     w.close(disk)
@@ -469,7 +500,7 @@ fn encode(d: Doc, u: project.Unit, names: Names, from: u64, to: u64, mut locals:
         store.push_varint(mut out, (if a.line == line { a.column - column } else { a.column }).to_u64())
         line = a.line
         column = a.column
-        let mark: u64 = (if s.use_ == DECLARES { 1 } else { 0 }) | (if z.line != a.line { 2 } else { 0 }) | s.use_.to_u64() << 2
+        let mark: u64 = (if z.line != a.line { 1 } else { 0 }) | s.use_.to_u64() << 1
         if z.line == a.line { store.push_varint(mut out, (z.column - a.column).to_u64() << 5 | mark) }
         else { store.push_varint(mut out, z.column.to_u64() << 5 | mark); store.push_varint(mut out, (z.line - a.line).to_u64()) }
         let n = names.of(s.unit, s.decl)
@@ -605,6 +636,25 @@ fn pair_index(pairs: Vec<u64>, mut w: store.Pages, disk: store.Disk) -> u32 need
     store.index_root(mut w, disk, [keys.finish(mut w, disk, false)])
 }
 
+/// An index of rows of four numbers, each row once.
+fn sorted_index(mut all: Vec<(u64, u64, u64, u64)>, mut w: store.Pages, disk: store.Disk) -> u32 needs { std.sys.Fs } {
+    all.sort_unstable()
+    all.dedup()
+    let keys = store.Keys.new()
+    let row = store.Record.new()
+    let out: Vec<u8> = []
+    for x in all {
+        row.clear()
+        row.int(x.0)
+        row.int(x.1)
+        row.int(x.2)
+        row.int(x.3)
+        row.into(mut out)
+        keys.add(mut w, disk, out)
+    }
+    store.index_root(mut w, disk, [keys.finish(mut w, disk, false)])
+}
+
 /// Row counts for SQLite's planner, and how many rows share each key.
 fn statistics(s: Saved, mut w: store.Pages, disk: store.Disk) -> u32 needs { std.sys.Fs } {
     let docs = std.num.max(s.documents, 1)
@@ -621,6 +671,9 @@ fn statistics(s: Saved, mut w: store.Pages, disk: store.Disk) -> u32 needs { std
         ("imports", "idx_imports_document", "${s.imports} ${s.imports / docs + 1}"),
         ("imports", "idx_imports_target", "${s.imports} ${s.imports / docs + 1}"),
         ("documents", "idx_documents_symbol", "$docs 1"),
+        ("overrides", "overrides", "${s.overrides} 2 1 1 1"),
+        ("overrides", "idx_overrides_member", "${s.overrides} 2"),
+        ("overrides", "idx_overrides_document", "${s.overrides} ${s.overrides / docs + 1}"),
         ("defn_enclosing_ranges", "idx_defn_enclosing_ranges_symbol_id", "${s.bodies} 1"),
         ("defn_enclosing_ranges", "idx_defn_enclosing_ranges_document", "${s.bodies} ${s.bodies / docs + 1} 2 1"),
     ]

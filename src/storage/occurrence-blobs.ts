@@ -1,5 +1,8 @@
-/** `qualifier`: `ns` in `ns.member`, where the use is of the member. */
-export type UseForm = 'call' | 'construct' | 'render' | 'import' | 'export' | 'qualifier' | 'reference';
+/**
+ * `qualifier`: `ns` in `ns.member`, where the use is of the member.
+ * `key`: a property where a value is made, as `name` in `{ name: 1 }` or `<Tag name="1">`.
+ */
+export type UseForm = 'call' | 'construct' | 'render' | 'import' | 'export' | 'qualifier' | 'key' | 'reference';
 
 export interface OccurrenceSpan {
   startLine: number;
@@ -67,10 +70,10 @@ class ChunkReader {
 }
 
 const LOCAL_SYMBOL = 1;
-const EXTENT_DEFINITION = 1;
-const EXTENT_MULTILINE = 2;
-/** Bits of the extent below the length: definition, multi-line, and three for the form. */
+const EXTENT_MULTILINE = 1;
+/** Bits of the extent below the length: multi-line, and four for the form. */
 const EXTENT_LENGTH = 32;
+/** The first stands for a definition. */
 const FORMS: readonly (UseForm | undefined)[] = [
   undefined,
   'reference',
@@ -80,6 +83,7 @@ const FORMS: readonly (UseForm | undefined)[] = [
   'import',
   'export',
   'qualifier',
+  'key',
 ];
 
 function readChunk(bytes: Uint8Array, wanted?: (symbol: number | string) => boolean): StoredOccurrence[] {
@@ -99,14 +103,15 @@ function readChunk(bytes: Uint8Array, wanted?: (symbol: number | string) => bool
     const reference = reader.next();
     const symbol = reference & LOCAL_SYMBOL ? `local ${reference >>> 1}` : reference >>> 1;
     if (wanted && !wanted(symbol)) continue;
+    const form = FORMS[(extent >>> 1) & 15];
     occurrences.push({
       symbol,
       startLine: line,
       startChar: column,
       endLine,
       endChar: spansLines ? endColumn : column + endColumn,
-      definition: (extent & EXTENT_DEFINITION) !== 0,
-      form: FORMS[(extent >>> 2) & 7],
+      definition: form === undefined,
+      form,
     });
   }
   return occurrences;
@@ -124,7 +129,7 @@ export function encodeOccurrences(occurrences: readonly NumberedOccurrence[]): U
     line = startLine;
     column = startCharacter;
     const spansLines = endLine !== startLine;
-    const flags = (defines ? EXTENT_DEFINITION : FORMS.indexOf(form) << 2) | (spansLines ? EXTENT_MULTILINE : 0);
+    const flags = (defines ? 0 : FORMS.indexOf(form) << 1) | (spansLines ? EXTENT_MULTILINE : 0);
     pushInteger(out, (spansLines ? endCharacter : endCharacter - startCharacter) * EXTENT_LENGTH + flags);
     if (spansLines) pushInteger(out, endLine - startLine);
     pushInteger(out, symbol * 2 + (local ? LOCAL_SYMBOL : 0));

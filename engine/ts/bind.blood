@@ -111,6 +111,8 @@ pub struct Bound {
     owners: Vec<Owner>
     ancestors: Vec<Ancestor>
     given: Vec<Given>
+    /// Names that files get the module by without an import: `export as namespace React`.
+    known_as: Vec<u64>
 }
 
 @derive(Copy)
@@ -275,7 +277,7 @@ pub fn bind(src: [u8], tree: Tree, prefix: [u8], library: bool, script: bool) ->
             of: Vec.filled(count, 0),
             imports: [], specifiers: [], exports: [], free: [],
             is_module: false, common: false, script,
-            owners: [], ancestors: [], given: [],
+            owners: [], ancestors: [], given: [], known_as: [],
         },
         mentions: Vec.with_capacity(count / 4 + 8),
         places: [],

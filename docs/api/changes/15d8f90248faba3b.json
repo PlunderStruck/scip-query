@@ -1,0 +1,31 @@
+{
+  "acceptedAt": "2026-12-24T16:21:42.392Z",
+  "automaticClassification": "breaking",
+  "baselineDigest": "15d8f90248faba3b99cc4aacaae77ddad8a8a68e96cba2c5085c65da0e83ff44",
+  "changes": [
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "RelatedMember changed from interface RelatedMember { symbol: string; shortName: string; file: string; line: number; place: 'above' | 'below'; uses: number; } to interface RelatedMember { symbol: string | null; shortName: string; file: string; line: number; place: 'above' | 'below'; uses: number; }.",
+      "target": "./queries:RelatedMember"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "RelatedMember changed from interface RelatedMember { symbol: string; shortName: string; file: string; line: number; place: 'above' | 'below'; uses: number; } to interface RelatedMember { symbol: string | null; shortName: string; file: string; line: number; place: 'above' | 'below'; uses: number; }.",
+      "target": "./queries/index:RelatedMember"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "RelatedMember changed from interface RelatedMember { symbol: string; shortName: string; file: string; line: number; place: 'above' | 'below'; uses: number; } to interface RelatedMember { symbol: string | null; shortName: string; file: string; line: number; place: 'above' | 'below'; uses: number; }.",
+      "target": "./queries/refs:RelatedMember"
+    }
+  ],
+  "classification": "compatible-correction",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "a663bed35ed2a2a90d84a289e38dc26e647fcb63a75989424f9b46200fa77663",
+  "reason": "A related member in a class inside a function has no symbol of its own, and refs reports keys that fill a property.",
+  "schemaVersion": 1
+}

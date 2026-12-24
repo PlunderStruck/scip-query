@@ -23,10 +23,16 @@ const EXCLUDE_BEGIN = '# scip-query:local-agent-hooks:begin';
 const EXCLUDE_END = '# scip-query:local-agent-hooks:end';
 const OWNED_COMMAND = 'hook-architecture-stop';
 
+/** Something that setup left alone, and why. */
+interface SkippedTarget {
+  target: string;
+  reason: string;
+}
+
 export interface SetupAgentResult {
   written: string[];
   unchanged: string[];
-  skipped: Array<{ target: string; reason: string }>;
+  skipped: SkippedTarget[];
 }
 
 type SetupAgentVerdict = 'ready' | 'partial' | 'blocked';
@@ -48,7 +54,7 @@ export function evaluateSetupAgentResult(result: SetupAgentResult): {
 export interface RemoveAgentSetupResult {
   removed: string[];
   unchanged: string[];
-  skipped: Array<{ target: string; reason: string }>;
+  skipped: SkippedTarget[];
 }
 
 export async function setupAgent(

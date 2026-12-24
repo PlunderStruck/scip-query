@@ -31,6 +31,7 @@ This version replaces most of the tool. It has 28 commands instead of 81, a new 
 - `dead` follows what a package publishes: `exports` with its patterns, `main`, `files`, and compiled paths back to their source. A `"./*"` in `exports` no longer hides everything. Where a published package has no `exports`, `dead` and `cleanup-plan` say that others may load its files by path.
 - `refs` names the lines that call a method of the same name on a value of unknown type, and `dead` does not report such a method.
 - For a member of a class or interface, `refs` and `context` name the base and derived types that declare it as well, each with the number of its own uses.
+- A key of an object literal and an attribute of JSX count as uses of the property they fill, also inside generic calls, and so does `'name' in value`. `refs` calls them `key`.
 - `context` shows who uses a type or a constant, not only who calls a function, and which files re-export a symbol.
 - Files that a path put together leads to count as used: ``import(`./pages/${name}.js`)``, `require('./' + name)`, `import.meta.glob` and `require.context`.
 - `outline` nests declarations as the file does.

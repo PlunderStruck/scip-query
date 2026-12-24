@@ -4,12 +4,15 @@ namespace infer
 pub struct Told {
     unit: u32
     mentions: Vec<project.Mention>
+    /// The same for names given to a value where it is made: keys of object literals and attributes of JSX.
+    keys: Vec<project.Mention>
     /// Keys of object literals that follow a type and still have a life of their own.
     kept: Vec<u32>
     /// Names whose owner's type is not known for certain.
     unsure: Vec<u32>
     /// Names of members that lead nowhere, mostly because nothing says what their owner is.
     loose: Vec<u32>
+    overrides: Vec<Override>
     /// How many steps it took, and whether it ran out of them.
     steps: u64
     spent: bool
@@ -19,11 +22,15 @@ pub struct Told {
     worst_steps: u64
 }
 
+/// A member that stands for one of a base class or an interface, and the name that says so in the file.
+@derive(Copy)
+pub struct Override { name: u32, member: project.Ref, base: project.Ref }
+
 /// Work out every name of a unit that depends on types.
 pub fn Checker.members(mut c: Checker, p: project.Program, id: u32) -> Told {
     let started = std.perf.now_ns()
     c.depth = 0
-    let told = Told { unit: id, mentions: [], kept: [], unsure: [], loose: [], steps: 0, spent: false, took: 0, worst: 0, worst_steps: 0 }
+    let told = Told { unit: id, mentions: [], keys: [], kept: [], unsure: [], loose: [], overrides: [], steps: 0, spent: false, took: 0, worst: 0, worst_steps: 0 }
     c.members_in(p, mut told, id, p.unit(id).tree.root)
     told.took = std.perf.now_ns() - started
     told
@@ -69,6 +76,7 @@ fn Checker.member_at(mut c: Checker, p: project.Program, mut told: Told, id: u32
                 }
             }
             .Object => c.tell_keys(p, mut told, node),
+            .Class | .ClassExpression | .Interface => c.tell_overrides(p, mut told, node),
             .ObjectPattern => {
                 let t = c.pattern_type(p, id, node)
                 let at = n.first
@@ -82,19 +90,38 @@ fn Checker.member_at(mut c: Checker, p: project.Program, mut told: Told, id: u32
                     at = e.next
                 }
             }
+            .JsxClosing => c.tell_element(p, mut told, node),
             .JsxOpening | .JsxSelfClosing => {
+                c.tell_element(p, mut told, node)
                 let list = kid(p, id, node, .Attributes)
                 if list == 0 || node_of(p, id, list).first == 0 { return }
                 let props = c.props_of_tag(p, id, node)
-                let at = node_of(p, id, list).first
-                while at != 0 {
-                    let a = node_of(p, id, at)
-                    if a.kind is .JsxAttribute { c.tell(p, mut told, props, kid(p, id, at, .Name)) }
-                    at = a.next
+                let made = c.shapes_left(p, id, list, props)
+                for a in kids(p, id, list, .Member) {
+                    if node_of(p, id, a).kind is .JsxAttribute { let _ = c.tell_key(p, mut told, made, kid(p, id, a, .Name)) }
                 }
+            }
+            // `'name' in value`, where it is no news when nothing declares it.
+            .Binary => {
+                let key = kid(p, id, node, .Left)
+                if n.flags != ts.OP_IN || !(node_of(p, id, key).kind is .Str | .TemplateFull) { return }
+                let t = c.type_of(p, id, kid(p, id, node, .Right))
+                let prop = c.property(p, t, ts.key_name(p.unit(id).source(), key))
+                if prop > ANY_PROP { c.note(p, mut told.mentions, prop, key, false) }
             }
             _ => {}
         }
+}
+
+/// `<box>`, where the project itself says which elements there are.
+fn Checker.tell_element(mut c: Checker, p: project.Program, mut told: Told, tag: u32) {
+    let name = kid(p, told.unit, tag, .Name)
+    if name == 0 || !ts.is_intrinsic(words(p, told.unit, name)) { return }
+    if c.jsx_type(p, ts.hash_name(b"IntrinsicElements")) is .Some(r) {
+        let all = c.named(r, 0)
+        let prop = c.declared_property(p, all, ts.hash_name(words(p, told.unit, name)))
+        if prop > ANY_PROP { c.note(p, mut told.mentions, prop, name, false) }
+    }
 }
 
 fn in_type_query(p: project.Program, unit: u32, id: u32) -> bool {
@@ -112,15 +139,102 @@ fn Checker.tell(mut c: Checker, p: project.Program, mut told: Told, t: u32, name
     let prop = c.property(p, t, key)
     if prop == UNSURE_PROP { told.unsure.push(name) }
     if prop is ABSENT | ANY_PROP | UNSURE_PROP { told.loose.push(name); return }
-    c.note(p, mut told, prop, name, false)
+    c.note(p, mut told.mentions, prop, name, false)
 }
 
-fn Checker.note(c: Checker, p: project.Program, mut told: Told, prop: u32, name: u32, contract: bool) {
+/// Which members of a class or interface its bases declare as well.
+fn Checker.tell_overrides(mut c: Checker, p: project.Program, mut told: Told, id: u32) {
+    let unit = told.unit
+    let builds: Vec<u32> = []
+    let fulfils: Vec<u32> = []
+    let whole = node_of(p, unit, id).kind is .Interface
+    for h in kids(p, unit, id, .Heritage) {
+        let promised = (node_of(p, unit, h).flags & ts.GLOBAL) != 0
+        let e = node_of(p, unit, h).first
+        while e != 0 {
+            let t = if whole || promised { c.written(p, unit, e, 0) } else { c.base_instance(p, unit, e, 0) }
+            if promised { fulfils.push(c.force(p, t)) } else { builds.push(c.force(p, t)) }
+            e = node_of(p, unit, e).next
+        }
+    }
+    if builds.len() + fulfils.len() == 0 { return }
+    let own = decl_of(p, unit, p.unit(unit).bound.of[id.to_u64()])
+    let at = p.unit(unit).bound.tables[own.members.to_u64()].first
+    while own.members != 0 && at != 0 {
+        let s = p.unit(unit).bound.symbols[at.to_u64()]
+        let name = decl_of(p, unit, s.first).name
+        if name != 0 && s.name > 0xFF && (s.flags & (ts.MEMBER | ts.ON_CLASS)) == ts.MEMBER {
+            for i in 0..builds.len() { c.tell_override(p, mut told, name, project.Ref { unit, symbol: at }, builds[i], s.name) }
+            for i in 0..fulfils.len() { c.tell_override(p, mut told, name, project.Ref { unit, symbol: at }, fulfils[i], s.name) }
+        }
+        at = s.sibling
+    }
+    // What a class promises, one it builds on may have already.
+    if own.name == 0 { return }
+    for i in 0..fulfils.len() {
+        let names = if builds.len() == 0 { MISSING } else { c.names_of(p, fulfils[i]) }
+        if names == MISSING { continue }
+        for k in 0..c.size(names) {
+            let key = c.hash(c.item(names, k))
+            if own.members != 0 && p.unit(unit).bound.find(own.members, key, false) != 0 { continue }
+            for j in 0..builds.len() {
+                let prop = c.declared_property(p, builds[j], key)
+                if prop is ABSENT | ANY_PROP | UNSURE_PROP { continue }
+                let refs = c.props[prop.to_u64()].refs
+                let r: u64 = 0
+                while r < c.size(refs) {
+                    let member = project.Ref { unit: c.item(refs, r), symbol: c.item(refs, r + 1) }
+                    if !p.about(member.unit).library { c.tell_override(p, mut told, own.name, member, fulfils[i], key) }
+                    r += 2
+                }
+            }
+        }
+    }
+}
+
+/// Looks through all bases at once, where using the member would settle for the first that has it.
+fn Checker.tell_override(mut c: Checker, p: project.Program, mut told: Told, name: u32, member: project.Ref, t: u32, key: u64) {
+    let n = c.at(t)
+    if n.is_ is .Both { for i in 0..c.size(n.a) { c.tell_override(p, mut told, name, member, c.item(n.a, i), key) }; return }
+    if n.is_ is .Named && !declares(p, project.Ref { unit: n.a, symbol: n.b }, key) {
+        let bases = c.bases(p, n.a, n.b, n.c, t)
+        if bases.len() > 1 {
+            if !c.enter() { return }
+            for i in 0..bases.len() { c.tell_override(p, mut told, name, member, bases[i], key) }
+            c.leave()
+            return
+        }
+    }
+    let prop = c.declared_property(p, t, key)
+    if prop is ABSENT | ANY_PROP | UNSURE_PROP { return }
+    let refs = c.props[prop.to_u64()].refs
+    let k: u64 = 0
+    while k < c.size(refs) {
+        let base = project.Ref { unit: c.item(refs, k), symbol: c.item(refs, k + 1) }
+        if !p.about(base.unit).library && base != member { told.overrides.push(Override { name, member, base }) }
+        k += 2
+    }
+}
+
+/// Whether a class or interface has a member itself, rather than from what it builds on.
+fn declares(p: project.Program, r: project.Ref, key: u64) -> bool {
+    for place in p.places(r) {
+        let at = symbol_of(p, place).first
+        while at != 0 {
+            let d = decl_of(p, place.unit, at)
+            if d.members != 0 && p.unit(place.unit).bound.find(d.members, key, false) != 0 { return true }
+            at = d.next
+        }
+    }
+    false
+}
+
+fn Checker.note(c: Checker, p: project.Program, mut out: Vec<project.Mention>, prop: u32, name: u32, contract: bool) {
     let refs = c.props[prop.to_u64()].refs
     let k: u64 = 0
     while k < c.size(refs) {
         let target = project.Ref { unit: c.item(refs, k), symbol: c.item(refs, k + 1) }
-        if (contract || !p.about(target.unit).library) && !(contract && in_literal(p, target)) { told.mentions.push(project.Mention { node: name, target }) }
+        if (contract || !p.about(target.unit).library) && !(contract && in_literal(p, target)) { out.push(project.Mention { node: name, target }) }
         k += 2
     }
 }
@@ -165,22 +279,98 @@ fn Checker.keeps_its_type(mut c: Checker, p: project.Program, unit: u32, object:
 fn Checker.tell_keys(mut c: Checker, p: project.Program, mut told: Told, id: u32) {
     let unit = told.unit
     if node_of(p, unit, id).first == 0 { return }
-    let wanted = c.expected(p, unit, id, false)
-    if wanted == MISSING { return }
-    let t = c.narrowed_by_literal(p, unit, id, wanted)
+    let made = c.shapes_asked_for(p, unit, id)
+    if made.len() == 0 { return }
     let kept = c.keeps_its_type(p, unit, id)
     let at = node_of(p, unit, id).first
     while at != 0 {
         let k = node_of(p, unit, at)
-        let name = kid(p, unit, at, .Name)
-        let shown = name
-        if node_of(p, unit, name).kind is .ComputedName { shown = node_of(p, unit, name).first; if !(node_of(p, unit, shown).kind is .Str | .TemplateFull) { shown = 0 } }
-        // `{ name }` is about the value; only when that is nobody's in particular is it about the contract.
-        if k.kind is .Shorthand { if p.path(unit, name) is .Some(r) { if !p.about(r.unit).library { shown = 0 } } }
-        if shown != 0 && k.kind is .PropertyAssignment | .Method | .Getter | .Setter | .Shorthand {
-            let prop = c.property(p, t, ts.key_name(p.unit(unit).source(), shown))
-            if prop == UNSURE_PROP { told.unsure.push(shown) } else if prop > ANY_PROP { c.note(p, mut told, prop, shown, true); if kept { told.kept.push(shown) } }
+        if k.kind is .PropertyAssignment | .Method | .Getter | .Setter | .Shorthand {
+            let shown = kid(p, unit, at, .Name)
+            if node_of(p, unit, shown).kind is .ComputedName { shown = node_of(p, unit, shown).first; if !(node_of(p, unit, shown).kind is .Str | .TemplateFull) { shown = 0 } }
+            if shown != 0 && c.tell_key(p, mut told, made, shown) && kept { told.kept.push(shown) }
         }
         at = k.next
+    }
+}
+
+/// Note which properties a key fills in the types a value may be made for.
+fn Checker.tell_key(mut c: Checker, p: project.Program, mut told: Told, made: Vec<u32>, name: u32) -> bool {
+    let key = ts.key_name(p.unit(told.unit).source(), name)
+    let found = false
+    for t in made {
+        let prop = c.property(p, t, key)
+        if prop == UNSURE_PROP { told.unsure.push(name) }
+        if prop > ANY_PROP { c.note(p, mut told.keys, prop, name, true); found = true }
+    }
+    found
+}
+
+/// What an object literal has to look like where it is written.
+/// `send<T extends Event>(event: T)` asks for no more than `Event`: that `T` turns out to be the literal says nothing.
+fn Checker.shapes_asked_for(mut c: Checker, p: project.Program, unit: u32, id: u32) -> Vec<u32> {
+    let none: Vec<u32> = []
+    let wanted = c.expected(p, unit, id, false)
+    let made = if wanted == MISSING { none } else { c.shapes_left(p, unit, id, wanted) }
+    if wanted != MISSING && !c.any_made_around(p, made, unit, id) { return made }
+    // One branch of a condition may have been dropped from what the call learned, with all that is only in it.
+    let limit = c.asked(p, unit, id)
+    if limit is MISSING | UNSURE { return made }
+    let asked = c.shapes_left(p, unit, id, limit)
+    if c.any_made_around(p, asked, unit, id) { made } else { asked }
+}
+
+fn Checker.any_made_around(c: Checker, p: project.Program, types: Vec<u32>, unit: u32, id: u32) -> bool {
+    for t in types { if c.is_made_around(p, t, unit, id) { return true } }
+    false
+}
+
+/// Whether a type is a list of single values, as `'a' | 'b'`, `boolean` or `true | undefined`.
+fn Checker.is_units(mut c: Checker, t: u32) -> bool {
+    for option in c.options(t) { if !(option is BOOLEAN | UNDEFINED | NULL) && !c.is_unit(option) { return false } }
+    true
+}
+
+/// Of the types a value may be made for, those that its own properties leave.
+/// One that wants another literal is out, and so is one that lacks a key while others have them all.
+fn Checker.shapes_left(mut c: Checker, p: project.Program, unit: u32, holder: u32, wanted: u32) -> Vec<u32> {
+    let f = c.force(p, wanted)
+    let f1 = if c.at(f).is_ is .Param { c.bound(p, f) } else { f }
+    let t = c.present(if f1 is UNSURE | UNKNOWN { f } else { f1 })
+    let options = c.options(t)
+    if options.len() < 2 { return options }
+    let members = kids(p, unit, holder, .Member)
+    let left: Vec<u32> = []
+    let whole: Vec<u32> = []
+    for option in options {
+        let fits = true
+        let has_all = true
+        for m in members {
+            let name = ts.key_name(p.unit(unit).source(), kid(p, unit, m, .Name))
+            if name == 0 { continue }
+            let prop = c.property(p, option, name)
+            if prop == ABSENT { has_all = false }
+            if prop is ABSENT | ANY_PROP | UNSURE_PROP || c.props[prop.to_u64()].indexed { continue }
+            let of = c.type_of_prop(p, prop)
+            let want = c.force(p, of)
+            if !c.is_units(want) { continue }
+            let value = value_of_key(p, unit, m)
+            let v = if value != 0 { c.type_of(p, unit, value) } else if node_of(p, unit, m).kind is .JsxAttribute { TRUE } else { NON_PRIMITIVE }
+            if c.fits(p, v, want) is .No { fits = false; break }
+        }
+        if !fits { continue }
+        left.push(option)
+        if has_all { whole.push(option) }
+    }
+    if whole.len() != 0 { whole } else if left.len() != 0 { left } else { options }
+}
+
+/// The expression that gives a property its value, or 0 for a method and an attribute that is only named.
+fn value_of_key(p: project.Program, unit: u32, id: u32) -> u32 {
+    match node_of(p, unit, id).kind {
+        .PropertyAssignment => kid(p, unit, id, .Init),
+        .Shorthand => kid(p, unit, id, .Name),
+        .JsxAttribute => attribute_value(p, unit, id),
+        _ => 0,
     }
 }

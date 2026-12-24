@@ -428,7 +428,7 @@ fn Checker.is_literal(c: Checker, t: u32) -> bool {
 fn Checker.settled(mut c: Checker, p: project.Program, unit: u32, id: u32, t: u32) -> u32 {
     if !c.is_literal(t) { return t }
     if node_of(p, unit, id).kind is .As | .Satisfies | .TypeAssertion { return t }
-    if in_const(p, unit, id) { return t }
+    if c.in_const(p, unit, id) { return t }
     // Only a literal written here is still free to widen.
     let k = node_of(p, unit, id).kind
     if k is .Call | .Access | .ElementAccess | .Await { return t }
@@ -452,12 +452,15 @@ fn Checker.settled(mut c: Checker, p: project.Program, unit: u32, id: u32, t: u3
     out
 }
 
-fn in_const(p: project.Program, unit: u32, id: u32) -> bool {
+/// Whether a literal stays as it is written: `… as const`, or an argument for a `const T`.
+fn Checker.in_const(mut c: Checker, p: project.Program, unit: u32, id: u32) -> bool {
+    let from = id
     let at = up(p, unit, id)
     loop {
         let n = node_of(p, unit, at)
         match n.kind {
-            .Paren | .Object | .Array | .PropertyAssignment | .Shorthand | .Spread | .Conditional | .Satisfies => at = up(p, unit, at),
+            .Paren | .Object | .Array | .PropertyAssignment | .Shorthand | .Spread | .Conditional | .Satisfies => { from = at; at = up(p, unit, at) }
+            .Call | .New => return node_of(p, unit, from).role is .Arg && c.keeps_argument(p, unit, at, from),
             .As | .TypeAssertion => {
                 let t = kid(p, unit, at, .Type)
                 return node_of(p, unit, t).kind is .TypeReference && says(p, unit, t, b"const")
@@ -465,6 +468,21 @@ fn in_const(p: project.Program, unit: u32, id: u32) -> bool {
             _ => return false,
         }
     }
+}
+
+/// Whether a call takes an argument for a `const` type parameter.
+fn Checker.keeps_argument(mut c: Checker, p: project.Program, unit: u32, call: u32, arg: u32) -> bool {
+    let found = c.resolve(p, unit, call)
+    if found == MISSING || c.calls[found.to_u64()].guess.params.len() == 0 { return false }
+    let i: u64 = 0
+    for a in kids(p, unit, call, .Arg) { if a == arg { break }; i += 1 }
+    let wanted = c.param_at(p, c.calls[found.to_u64()].sig, i)
+    if wanted == MISSING || !c.at(wanted).open { return false }
+    for t in c.options(wanted) {
+        let q = c.at(t)
+        if q.is_ is .Param && node_of(p, q.a, decl_of(p, q.a, symbol_of(p, project.Ref { unit: q.a, symbol: q.b }).first).node).has(ts.CONST) { return true }
+    }
+    false
 }
 
 /// Whether a wanted type tells literals apart.
@@ -522,7 +540,10 @@ pub fn Checker.type_of(mut c: Checker, p: project.Program, unit: u32, id: u32) -
     if !c.enter() { return UNSURE }
     c.busy.put(guard, 1)
     let before = c.cut
+    let asking = c.asking
+    c.asking = Asking { at: 0, by_all: false }
     let t = c.expression_type(p, unit, id, n)
+    c.asking = asking
     c.busy.put(guard, 0)
     c.leave()
     if c.cut == before { c.expression_types.put(key, t) }
@@ -654,7 +675,7 @@ pub fn Checker.jsx_type(c: Checker, p: project.Program, name: u64) -> Option<pro
 fn Checker.array_type(mut c: Checker, p: project.Program, unit: u32, id: u32) -> u32 {
     let parts = kids(p, unit, id, .Arg)
     if parts.len() == 0 { return c.array_of(NEVER) }
-    let fixed = in_const(p, unit, id)
+    let fixed = c.in_const(p, unit, id)
     let as_tuple = fixed
     if !fixed {
         let wanted = c.expected(p, unit, id, true)
@@ -1037,15 +1058,24 @@ fn Checker.base_maker(mut c: Checker, p: project.Program, sig: u32) -> u32 {
     0
 }
 
+/// The signature that has the parameters written down: for a class without a constructor, one further up.
+fn Checker.written_maker(mut c: Checker, p: project.Program, sig: u32) -> u32 {
+    let at = sig
+    for step in 0..64 {
+        let base = c.base_maker(p, at)
+        if base == 0 { break }
+        at = base
+    }
+    at
+}
+
 /// Type a caller must pass as argument `i`, or MISSING when there is no such parameter.
 pub fn Checker.param_at(mut c: Checker, p: project.Program, sig: u32, i: u64) -> u32 {
-    let s = c.at(sig)
-    if !(s.is_ is .Shape) { return UNSURE }
+    if !(c.at(sig).is_ is .Shape) { return UNSURE }
+    let maker = c.written_maker(p, sig)
+    let s = c.at(maker)
     let params = sig_params(p, s.a, s.b)
-    if params.len() == 0 {
-        let base = c.base_maker(p, sig)
-        return if base != 0 { c.param_at(p, base, i) } else { MISSING }
-    }
+    if params.len() == 0 { return MISSING }
     let k = if i < params.len() { i } else { params.len() - 1 }
     let n = node_of(p, s.a, params[k])
     if n.has(ts.REST) {
@@ -1070,7 +1100,8 @@ fn Checker.param_written(mut c: Checker, p: project.Program, s: Type, param: u32
 
 /// All arguments from `i` on, as a rest parameter collects them.
 fn Checker.rest_param(mut c: Checker, p: project.Program, sig: u32, i: u64) -> u32 {
-    let s = c.at(sig)
+    let maker = c.written_maker(p, sig)
+    let s = c.at(maker)
     let params = sig_params(p, s.a, s.b)
     if params.len() != 0 && node_of(p, s.a, params[params.len() - 1]).has(ts.REST) {
         let raw = c.param_written(p, s, params[params.len() - 1])

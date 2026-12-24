@@ -18,7 +18,7 @@ pub fn Checker.fits(mut c: Checker, p: project.Program, s0: u32, t0: u32) -> Fit
     let t = c.force(p, t0)
     if s == t || t is ANY | UNKNOWN || s == NEVER { return if t == NEVER && s != NEVER { .No } else { .Yes } }
     if s == ANY { return if t == NEVER { .No } else { .Loose } }
-    if s is UNSURE | GLOBALS || t is UNSURE | GLOBALS { return .Maybe }
+    if s == UNSURE || t is UNSURE | GLOBALS { return .Maybe }
     if t == NEVER { return if c.at(s).open { .Maybe } else { .No } }
     let key = mix(pair(s, t), 0x77)
     let known = c.related.get(key)
@@ -280,7 +280,8 @@ fn Checker.fits_by_members(mut c: Checker, p: project.Program, s: u32, t: u32, a
 
 /// Whether function `s` can stand in for function `t`.
 fn Checker.fits_call(mut c: Checker, p: project.Program, s: u32, t: u32) -> Fits {
-    let a = c.at(s)
+    let maker = c.written_maker(p, s)
+    let a = c.at(maker)
     let b = c.at(t)
     let x = sig_params(p, a.a, a.b)
     let y = sig_params(p, b.a, b.b)
@@ -449,7 +450,7 @@ fn Checker.learn_now(mut c: Checker, p: project.Program, mut g: Guess, s0: u32, 
         if c.is_array(b) {
             if a.is_ is .Tuple || c.is_array(a) { let e = c.element_of(p, s); c.learn(p, mut g, e, c.item(b.c, 0), into); return }
         }
-        if a.is_ is .Named {
+        if a.is_ is .Named | .Both {
             let from = c.base_named(p, s, b.a, b.b, 0)
             if from != 0 { c.learn_lists(p, mut g, c.at(from).c, b.c, into); return }
             // Anything that can be gone through says what a list made from it holds.
@@ -537,15 +538,21 @@ fn Checker.alike(mut c: Checker, p: project.Program, s0: u32, t0: u32) -> bool {
     if s is UNSURE | ANY { return true }
     if b.is_ is .Named {
         if c.is_array(b) { return a.is_ is .Tuple || c.is_array(a) }
-        if a.is_ is .Named { return (a.a == b.a && a.b == b.b) || c.base_named(p, s, b.a, b.b, 0) != 0 || (!p.is_class(b.a, b.b) && c.signatures(p, t, false).len() != 0 && c.signatures(p, s, false).len() != 0) || c.shares_names(p, s, t) }
-        return a.is_ is .Shape | .Both && c.shares_names(p, s, t)
+        if a.is_ is .Named && ((a.a == b.a && a.b == b.b) || c.base_named(p, s, b.a, b.b, 0) != 0) { return true }
+        // `ComponentType<P>`: an interface for something to call, or to make with `new`.
+        for made in [false, true] {
+            if p.is_class(b.a, b.b) || c.signatures(p, t, made).len() == 0 { continue }
+            if c.signatures(p, s, made).len() != 0 { return true }
+            if !(a.is_ is .Named) { return false }
+        }
+        return a.is_ is .Shape | .Both | .Named | .Value && c.shares_names(p, s, t)
     }
     if b.is_ is .Tuple { return a.is_ is .Tuple || c.is_array(a) }
     if b.is_ is .Shape {
         let calls = c.signatures(p, t, false).len() != 0
         if calls { return c.signatures(p, s, false).len() != 0 }
         if node_of(p, b.a, b.b).kind is .MappedType { return a.is_ is .Shape | .Named | .Both && c.signatures(p, s, false).len() == 0 }
-        return a.is_ is .Shape | .Named | .Both && c.shares_names(p, s, t)
+        return a.is_ is .Shape | .Named | .Both | .Value && c.shares_names(p, s, t)
     }
     if b.is_ is .Pattern { return a.is_ is .Text | .String }
     true
@@ -833,8 +840,8 @@ fn Checker.conditional_now(mut c: Checker, p: project.Program, unit: u32, id: u3
     let verdict = c.fits(p, check, want)
     if c.tracing { c.trace.push("cond ${c.show(p, check, 3)} against ${c.show(p, want, 3)} open ${c.at(want0).open} infers ${infers.len()}: $verdict inner ${c.show_mapper(p, inner, 3)}\n") }
     match verdict {
-        .Yes | .Loose => c.written(p, unit, kid(p, unit, id, .Then), inner),
-        .No => c.written(p, unit, kid(p, unit, id, .Else), m),
+        .Yes | .Loose => c.branch(p, unit, kid(p, unit, id, .Then), inner),
+        .No => c.branch(p, unit, kid(p, unit, id, .Else), m),
         .Maybe => {
             if c.at(check).open || c.at(want).open { return c.make(.Cond, true, unit, id, m) }
             let a = c.written(p, unit, kid(p, unit, id, .Then), inner)
@@ -843,6 +850,23 @@ fn Checker.conditional_now(mut c: Checker, p: project.Program, unit: u32, id: u3
             if a == b { a } else if b == NEVER { a } else { UNSURE }
         }
     }
+}
+
+/// How many times a type may take the next step of `type Rest<T> = T extends … ? Rest<…> : T`.
+const LONGEST: u64 = 100
+
+/// The way a test on a type goes. A type that walks through a long list this way does not get deeper with every step.
+fn Checker.branch(mut c: Checker, p: project.Program, unit: u32, id: u32, m: u32) -> u32 {
+    if c.walked >= LONGEST { return c.written(p, unit, id, m) }
+    let depth = c.depth
+    let from = c.walks_from
+    if c.walked == 0 { c.walks_from = depth } else if from < depth { c.depth = from }
+    c.walked += 1
+    let t = c.written(p, unit, id, m)
+    c.walked -= 1
+    c.walks_from = from
+    c.depth = depth
+    t
 }
 
 /// Whether the outcome of a test on `t` can still change once its parameters are known.
@@ -859,10 +883,21 @@ fn Checker.waits(c: Checker, t: u32, depth: u64) -> bool {
 
 /// The type parameter `i` of a guess stands for, or MISSING when nothing was seen.
 pub fn Checker.settle(mut c: Checker, p: project.Program, g: Guess, i: u64, widen: bool) -> u32 {
-    let from = if g.seen[i].len() != 0 { g.seen[i].clone() } else { g.taken[i].clone() }
-    if from.len() == 0 { return MISSING }
+    if g.seen[i].len() == 0 { return c.settle_taken(g, i) }
+    let t = c.settle_seen(p, g, i, widen)
+    if t == UNSURE { return t }
+    // `on(handler, value)`: a value that the handler does not take was only meant to become one.
+    for k in 0..g.taken[i].len() { if !(c.fits(p, t, g.taken[i][k]) is .No) { return t } }
+    if g.taken[i].len() == 0 { t } else { c.settle_taken(g, i) }
+}
+
+fn Checker.settle_taken(mut c: Checker, g: Guess, i: u64) -> u32 {
+    if g.taken[i].len() == 0 { MISSING } else if g.taken[i].contains(UNSURE) { UNSURE } else if g.taken[i].len() == 1 { g.taken[i][0] } else { c.both(g.taken[i].clone()) }
+}
+
+fn Checker.settle_seen(mut c: Checker, p: project.Program, g: Guess, i: u64, widen: bool) -> u32 {
+    let from = g.seen[i].clone()
     if from.contains(UNSURE) { return UNSURE }
-    if g.seen[i].len() == 0 && from.len() > 1 { return c.both(from) }
     let all: Vec<u32> = []
     for k in 0..from.len() { let t = if widen { c.widen(from[k]) } else { from[k] }; if !all.contains(t) { all.push(t) } }
     if all.len() == 1 { return all[0] }

@@ -1,6 +1,11 @@
 import type { ScipDatabase } from '../../storage/db.js';
+import type { SymbolMatch } from '../../domain/types.js';
 import { looseUses } from '../../storage/loose-names.js';
-import { dispatchDeclarations, dispatchImplementations } from '../../symbols/dispatch-declarations.js';
+import {
+  dispatchDeclarations,
+  dispatchImplementations,
+  unnamedImplementations,
+} from '../../symbols/dispatch-declarations.js';
 import { findFirstSymbolMatch, librarySymbols } from '../../symbols/symbol-lookup.js';
 import { symbolReferences, type NamedSymbol, type SymbolReference } from '../../symbols/symbol-references.js';
 import { isCallableSymbol, isFunctionLikeSymbol, lookupName, nameInFile } from '../../symbols/symbol-parser.js';
@@ -20,6 +25,7 @@ const USE_PRIORITY: Readonly<Record<SymbolReference['form'], number>> = {
   call: 0,
   construct: 0,
   render: 0,
+  key: 1,
   reference: 1,
   qualifier: 1,
   export: 2,
@@ -63,7 +69,8 @@ export function possibleRefs(db: ScipDatabase, symbolPattern: string): { relativ
 }
 
 export interface RelatedMember {
-  symbol: string;
+  /** `null` in a class inside a function. */
+  symbol: string | null;
   shortName: string;
   file: string;
   line: number;
@@ -77,28 +84,26 @@ export interface RelatedMember {
 export function relatedMembers(db: ScipDatabase, symbolPattern: string): RelatedMember[] {
   const match = findFirstSymbolMatch(db, symbolPattern);
   if (!match) return [];
-  const members = [
-    ...dispatchDeclarations(db, [match])
-      .get(match.symbolId)!
-      .map((member) => ({ member, place: 'above' as const })),
-    ...dispatchImplementations(db, [match])
-      .get(match.symbolId)!
-      .map((member) => ({ member, place: 'below' as const })),
-  ];
-  const uses = symbolReferences(
-    db,
-    members.map(({ member }) => member),
-  );
-  return members
-    .map(({ member, place }) => ({
+  const [above, below] = [dispatchDeclarations, dispatchImplementations].map(
+    (related) => related(db, [match]).get(match.symbolId)!,
+  ) as [readonly SymbolMatch[], readonly SymbolMatch[]];
+  const uses = symbolReferences(db, [...above, ...below]);
+  const describe =
+    (place: RelatedMember['place']) =>
+    (member: SymbolMatch): RelatedMember => ({
       symbol: member.symbol,
       shortName: nameInFile(member.symbol),
       file: member.relativePath,
       line: member.startLine,
       place,
       uses: new Set(uses.get(member.symbolId)!.map(({ file, line }) => `${file}:${line}`)).size,
-    }))
-    .sort((left, right) => right.uses - left.uses);
+    });
+  const unnamed = unnamedImplementations(db, [match, ...below]).map(({ file, line }): RelatedMember => {
+    return { symbol: null, shortName: lookupName(match.symbol) ?? '', file, line, place: 'below', uses: 0 };
+  });
+  return [...above.map(describe('above')), ...below.map(describe('below')), ...unnamed].sort(
+    (left, right) => right.uses - left.uses,
+  );
 }
 
 function referenceRows(db: ScipDatabase, target: NamedSymbol): RefResult[] {

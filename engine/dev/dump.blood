@@ -77,6 +77,7 @@ fn dump_mentions(p: project.Program, id: u32, told: Vec<infer.Told>) -> std.byte
     let found = p.mentions(id)
     if id.to_u64() < told.len() {
         for m in told[id.to_u64()].mentions { if !p.about(m.target.unit).library { found.push(m) } }
+        for m in told[id.to_u64()].keys { if !p.about(m.target.unit).library { found.push(m) } }
         for node in told[id.to_u64()].unsure {
             let n = u.tree.nodes[node.to_u64()]
             out.push_str("U ")

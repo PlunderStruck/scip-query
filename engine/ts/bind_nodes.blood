@@ -251,7 +251,7 @@ fn Binder.visit(mut b: Binder, s: Source, id: u32, given: At) {
         .ImportEquals => b.import_equals(s, id, n, c),
         .Export => b.export_statement(s, id, n, c),
         .ExportAssignment => b.export_value(s, id, n, c),
-        .NamespaceExportDeclaration => {}
+        .NamespaceExportDeclaration => b.b.known_as.push(key_name(s, child(s.nodes, id, .Name))),
         _ => b.children(s, id, c.inside(n.kind)),
     }
 }

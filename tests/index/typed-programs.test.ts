@@ -1,7 +1,10 @@
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { compile, complaints } from '../support/compiler.js';
+import { compareKeys } from '../support/keys.js';
+import { compareOverrides } from '../support/overrides.js';
 import { withProject } from '../support/project.js';
+import { filledPrograms } from '../support/filled-program.js';
 import { javascriptPrograms } from '../support/javascript.js';
 import { compareResolution, type Disagreement } from '../support/resolution.js';
 import { typedPrograms } from '../support/typed-program.js';
@@ -11,6 +14,7 @@ const FOR_JAVASCRIPT = { checkJs: true, strictPropertyInitialization: false, noI
 
 test.each([
   ['TypeScript', typedPrograms],
+  ['TypeScript with values written out', filledPrograms],
   ['JavaScript', javascriptPrograms],
 ])('in %s, every name stands for what the TypeScript compiler says it does', async (language, programs) => {
   const options = language === 'JavaScript' ? FOR_JAVASCRIPT : {};
@@ -19,13 +23,16 @@ test.each([
   await fc.assert(
     fc.asyncProperty(programs, ({ files }) =>
       withProject(files, (db) => {
-        const { compared, disagreements } = compareResolution(db, compile(files));
+        const program = compile(files);
+        const { compared, disagreements } = compareResolution(db, program);
         expect(compared).toBeGreaterThan(0);
         // A few programs do not compile, and TypeScript stops resolving names at the mistake.
         if (disagreements.length !== 0 && complaints(files, options).length !== 0) return;
         names += compared;
         missed.push(...disagreements.filter(({ kind }) => kind === 'missed'));
         expect(disagreements.filter(({ kind }) => kind !== 'missed')).toEqual([]);
+        expect(compareKeys(db, program)).toMatchObject({ missed: [], wrong: [] });
+        expect(compareOverrides(db, program)).toMatchObject({ missed: [], invented: [] });
       }),
     ),
     // Every shrinking step starts the compiler over, which takes minutes and rarely ends smaller.

@@ -214,10 +214,11 @@ pub fn Program.spoken(p: Program) -> Vec<Speaker> {
 /// Note what units from `first` on offer to files that do not import them.
 fn Program.collect_globals(mut p: Program, first: u64) {
     let globals: Vec<(u64, Ref)> = []
+    let known_as: Vec<(u64, Ref)> = []
     let modules: Vec<(u64, str, Module)> = []
     for i in first..p.units.len() {
         let u = p.units[i]
-        let before = globals.len() + modules.len() + p.adding.len()
+        let before = globals.len() + known_as.len() + modules.len() + p.adding.len()
         let c = p.configs[u.config.to_u64()]
         if !u.library && !c.selects(u.path) { continue }
         let b = u.bound
@@ -241,9 +242,11 @@ fn Program.collect_globals(mut p: Program, first: u64) {
             else if !is_module { globals.push((s.name, Ref { unit: i.to_u32(), symbol: at })) }
             at = s.sibling
         }
-        if globals.len() + modules.len() + p.adding.len() != before { p.speakers.push(i.to_u32()) }
+        for name in b.known_as { known_as.push((name, Ref { unit: i.to_u32(), symbol: 0 })) }
+        if globals.len() + known_as.len() + modules.len() + p.adding.len() != before { p.speakers.push(i.to_u32()) }
     }
     for g in globals { p.globals.push_entry(g.0, g.1) }
+    for k in known_as { if !(p.globals.get_view(k.0) is .Some(_)) { p.globals.push_entry(k.0, k.1) } }
     for m in modules {
         if (try m.1.find("*")).ok() is .Some(at) {
             let before: view str = m.1[0..at]

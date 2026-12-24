@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import ts from 'typescript';
 import { pathPerLine, runEngineCommand } from '../../src/platform/engine.js';
 import type { ScipDatabase } from '../../src/storage/db.js';
-import { fileOccurrences } from '../../src/storage/scip-occurrences.js';
+import { fileOccurrences, type ScipOccurrence } from '../../src/storage/scip-occurrences.js';
 import { pathIn as pathInMemory } from './compiler.js';
 
 /** One name about which the engine and the compiler do not agree. */
@@ -32,19 +32,12 @@ export function compareResolution(
   chosen: (path: string) => boolean = () => true,
 ): Resolution {
   const checker = program.getTypeChecker();
-  const files = program
-    .getSourceFiles()
-    .filter((file) => !program.isSourceFileDefaultLibrary(file) && !file.fileName.includes('/node_modules/'));
+  const files = program.getSourceFiles().filter((file) => isOwnFile(program, file));
   const engine = enginePlaces(
     db,
     files.map((file) => pathIn(file)),
   );
   const own = new Set<ts.SourceFile>(files);
-  const placeOf = (node: ts.Node): string => {
-    const file = node.getSourceFile();
-    const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
-    return `${pathIn(file)}:${line}:${character}`;
-  };
   const declaredAt = (symbol: ts.Symbol | undefined): string[] =>
     (symbol?.declarations ?? []).flatMap((declaration) => {
       if (!own.has(declaration.getSourceFile())) return [];
@@ -63,10 +56,10 @@ export function compareResolution(
       )
         return [
           pathIn(declaration.getSourceFile()),
-          placeOf(declaration.left.name),
-          ...(isNamedExpression(declaration.right) ? [placeOf(declaration.right.name)] : []),
+          placeOf(declaration.left.name, pathIn),
+          ...(isNamedExpression(declaration.right) ? [placeOf(declaration.right.name, pathIn)] : []),
         ];
-      return [placeOf(ts.getNameOfDeclaration(declaration) ?? declaration)];
+      return [placeOf(ts.getNameOfDeclaration(declaration) ?? declaration, pathIn)];
     });
 
   const result: Resolution = { compared: 0, disagreements: [] };
@@ -78,9 +71,9 @@ export function compareResolution(
     if (isWordOfTag(node) || isWordOfCommonJs(node)) return;
     const symbols = symbolsAt(checker, node);
     const compiler = [...new Set(symbols.flatMap(declaredAt))];
-    const place = placeOf(node);
+    const place = placeOf(node, pathIn);
     if (compiler.includes(place)) return;
-    const found = engine(place);
+    const found = engine(place).flat();
     if (compiler.length > 0) result.compared += 1;
     if (compiler.length === 0 && (found.length === 0 || isKnownByType(checker, node))) return;
     if (compiler.some((one) => found.includes(one))) return;
@@ -94,6 +87,15 @@ export function compareResolution(
     visit(file);
   }
   return result;
+}
+
+export const isOwnFile = (program: ts.Program, file: ts.SourceFile): boolean =>
+  !program.isSourceFileDefaultLibrary(file) && !file.fileName.includes('/node_modules/');
+
+export function placeOf(node: ts.Node, pathIn: (file: ts.SourceFile) => string): string {
+  const file = node.getSourceFile();
+  const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
+  return `${pathIn(file)}:${line}:${character}`;
 }
 
 /** How the engine came to the answers in question, for a failure on a machine that nobody can look into. */
@@ -196,21 +198,26 @@ function handedValue(checker: ts.TypeChecker, declaration: ts.Declaration): ts.S
   return ts.isIdentifier(value) ? checker.getSymbolAtLocation(value) : undefined;
 }
 
-/** For a place in the source, where the engine says the names there are declared. */
-function enginePlaces(db: ScipDatabase, files: readonly string[]): (place: string) => string[] {
+/** For a place in the source, where each symbol is declared that the engine found there. */
+export function enginePlaces(
+  db: ScipDatabase,
+  files: readonly string[],
+  chosen: (use: ScipOccurrence) => boolean = () => true,
+): (place: string) => string[][] {
   const declared = new Map<string, string[]>();
   const used = new Map<string, string[]>();
   const add = (map: Map<string, string[]>, key: string, value: string): void => {
     map.set(key, [...(map.get(key) ?? []), value]);
   };
   for (const file of files)
-    for (const { symbol, startLine, startChar, definition } of fileOccurrences(db, file) ?? []) {
+    for (const occurrence of fileOccurrences(db, file) ?? []) {
+      const { symbol, startLine, startChar, definition } = occurrence;
       const name = symbol.startsWith('local ') ? `${file} ${symbol}` : symbol;
       const place = `${file}:${startLine}:${startChar}`;
       if (definition) add(declared, name, symbol.endsWith('/') && startLine + startChar === 0 ? file : place);
-      else add(used, place, name);
+      else if (chosen(occurrence)) add(used, place, name);
     }
   // `new Store()` names the constructor for the engine and the class for the compiler.
   const placesOf = (name: string): string[] => declared.get(name.replace(/`<constructor>`\(\)\.$/, '')) ?? [];
-  return (place) => [...new Set((used.get(place) ?? []).flatMap(placesOf))];
+  return (place) => [...new Set(used.get(place) ?? [])].map(placesOf);
 }

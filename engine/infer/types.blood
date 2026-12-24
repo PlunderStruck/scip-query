@@ -121,6 +121,10 @@ pub fn pair(a: u32, b: u32) -> u64 { ((a.to_u64() + 1) << 32) | b.to_u64() }
 @derive(Copy)
 struct Run { at: u32, len: u32 }
 
+/// The place somebody wants to know about: what is asked for there, with calls around it that are still learning.
+/// They go by what they learned so far (`by_all`), or by all but what is written at that place.
+pub struct Asking { at: u32, by_all: bool }
+
 /// Works out types for one worker. Everything it learns is kept, so a type is worked out once.
 pub struct Checker {
     types: Vec<Type>
@@ -157,6 +161,10 @@ pub struct Checker {
     nested: Vec<u64>
     /// Where the ones that belong to the call being worked out start: a call inside a call is not a type going deeper.
     nested_from: u64
+    /// Steps a type has taken from one test to the next, and how deep the first of them was.
+    walked: u64
+    walks_from: u64
+    asking: Asking
     learned: Memo
     guesses: u32
     facts: Vec<Facts>
@@ -188,7 +196,7 @@ pub fn Checker.new(p: project.Program) -> Checker {
         props: [], prop_ids: Memo.new(8192),
         node_types: Memo.new(8192), symbol_types: Memo.new(4096), expression_types: Memo.new(8192), name_lists: Memo.new(1024),
         given: Memo.new(1024), calls: [], call_ids: Memo.new(1024), busy: Memo.new(256),
-        cut: 0, depth: 0, fuel: 0, named_tests: 0, related: Memo.new(4096), nested: [], nested_from: 0, learned: Memo.new(4096), guesses: 0, facts: [], fact_ids: Memo.new(64), tracing: false, trace: "",
+        cut: 0, depth: 0, fuel: 0, named_tests: 0, related: Memo.new(4096), nested: [], nested_from: 0, walked: 0, walks_from: 0, asking: Asking { at: 0, by_all: false }, learned: Memo.new(4096), guesses: 0, facts: [], fact_ids: Memo.new(64), tracing: false, trace: "",
         known: Known {
             array: global(p, b"Array"), readonly_array: global(p, b"ReadonlyArray"), promise: global(p, b"Promise"), promise_like: global(p, b"PromiseLike"),
             string: global(p, b"String"), number: global(p, b"Number"), boolean: global(p, b"Boolean"), bigint: global(p, b"BigInt"), symbol: global(p, b"Symbol"),
@@ -304,9 +312,14 @@ fn Checker.any_open(c: Checker, list: u32) -> bool {
 pub fn Checker.text(mut c: Checker, bytes: [u8]) -> u32 {
     let hash = ts.hash_name(bytes)
     let known = c.text_ids.get(hash)
-    if known != MISSING { return known }
+    let run = Run { at: c.letters.len().to_u32(), len: bytes.len().to_u32() }
+    if known != MISSING {
+        // One that was only known by its hash gets its letters.
+        if c.texts[known.to_u64()].len == 0 && bytes.len() != 0 { c.texts[known.to_u64()] = run; for i in 0..bytes.len() { c.letters.push(bytes[i]) } }
+        return known
+    }
     let id = c.texts.len().to_u32()
-    c.texts.push(Run { at: c.letters.len().to_u32(), len: bytes.len().to_u32() })
+    c.texts.push(run)
     for i in 0..bytes.len() { c.letters.push(bytes[i]) }
     c.hashes.push(hash)
     c.text_ids.put(hash, id)
@@ -440,7 +453,7 @@ pub fn Checker.both(mut c: Checker, ids: Vec<u32>) -> u32 {
     if solid {
         let kept: Vec<u32> = []
         for i in 0..out.len() { if c.node_types.get(mix(out[i].to_u64() + 1, EMPTY)) == MISSING { kept.push(out[i]) } }
-        if kept.len() == 1 && c.types[kept[0].to_u64()].is_ is .Named | .Shape | .Tuple | .NonPrimitive { return kept[0] }
+        if kept.len() == 1 && c.types[kept[0].to_u64()].is_ is .Named | .Shape | .Tuple | .NonPrimitive | .Text | .Digits | .True | .False | .Boolean | .EnumMember | .Unique { return kept[0] }
     }
     // Two primitives that cannot meet.
     let base: Is = .Unsure

@@ -40,14 +40,13 @@ export function findExactSymbolMatch(db: ScipDatabase, symbol: string): SymbolMa
   return declarationsOf(db, 'symbol', [symbol])[0] ?? null;
 }
 
-/** The first declaration of each symbol that the index has. */
-export function findExactSymbolMatches(db: ScipDatabase, symbols: readonly string[]): Map<string, SymbolMatch> {
-  return new Map(
-    declarationsOf(db, 'symbol', symbols)
+/** The first declaration of each symbol. */
+export const symbolsById = (db: ScipDatabase, ids: readonly number[]): Map<number, SymbolMatch> =>
+  new Map(
+    declarationsOf(db, 'id', ids)
       .reverse()
-      .map((match) => [match.symbol, match]),
+      .map((match) => [match.symbolId, match]),
   );
-}
 
 function resolutionOf(matches: readonly SymbolMatch[], total = matches.length): SymbolResolution {
   const [match = null, ...others] = matches;

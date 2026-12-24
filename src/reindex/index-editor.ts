@@ -114,7 +114,7 @@ export class IndexEditor {
   private adoptDocument(row: DocumentRow, read: Reads, ids: Map<number, number>): void {
     this.take(row.path);
     this.indexed.add(row.path);
-    const { documentRow, body, chunk, mention, declare, functionRow, importRow } = this.statements;
+    const { documentRow, body, chunk, mention, declare, functionRow, importRow, override } = this.statements;
     const idOf = (id: number): number => {
       let known = ids.get(id);
       if (known === undefined) {
@@ -133,6 +133,8 @@ export class IndexEditor {
       functionRow.run(documentId, symbol === null ? null : idOf(symbol), ...rest);
     for (const [target, ...rest] of read.imports.all(row.id) as [number | null, ...unknown[]][])
       importRow.run(documentId, target === null ? null : idOf(target), ...rest);
+    for (const [base, member, line] of read.overrides.all(row.id) as [number, number, number][])
+      override.run(idOf(base), member && idOf(member), documentId, line);
     for (const stored of read.chunks.all(row.id) as ChunkRow[]) {
       const chunkId = this.nextChunk++;
       const occurrences = renumberChunk(stored.occurrences, idOf);
@@ -214,7 +216,7 @@ export class IndexEditor {
     for (const symbol of mentions.all(id) as number[]) this.touched.add(symbol);
     this.db.prepare('DELETE FROM mentions WHERE chunk_id IN (SELECT id FROM chunks WHERE document_id = ?)').run(id);
     this.db.prepare('DELETE FROM chunks WHERE document_id = ?').run(id);
-    for (const table of ['defn_enclosing_ranges', 'functions', 'imports'])
+    for (const table of ['defn_enclosing_ranges', 'functions', 'imports', 'overrides'])
       this.db.prepare(`DELETE FROM ${table} WHERE document_id = ?`).run(id);
     this.db.prepare('DELETE FROM documents WHERE id = ?').run(id);
     return true;
@@ -281,6 +283,7 @@ const prepareStatements = (db: Database.Database) => ({
   importRow: db.prepare(
     `INSERT INTO imports (document_id, target_id, ${IMPORT_COLUMNS}) VALUES (?, ?, ${places(IMPORT_COLUMNS)})`,
   ),
+  override: db.prepare('INSERT INTO overrides (base_id, member_id, document_id, line) VALUES (?, ?, ?, ?)'),
   findSymbol: db.prepare('SELECT id FROM global_symbols WHERE symbol = ?').pluck(),
   insertSymbol: db.prepare(
     `INSERT INTO global_symbols (id, symbol, display_name, documentation, kind, enclosing_symbol)
@@ -308,6 +311,7 @@ const prepareReads = (db: Database.Database) => ({
     .raw(),
   functions: db.prepare(`SELECT symbol_id, ${FUNCTION_COLUMNS} FROM functions WHERE document_id = ? ORDER BY id`).raw(),
   imports: db.prepare(`SELECT target_id, ${IMPORT_COLUMNS} FROM imports WHERE document_id = ? ORDER BY id`).raw(),
+  overrides: db.prepare('SELECT base_id, member_id, line FROM overrides WHERE document_id = ?').raw(),
   chunks: db.prepare(
     `SELECT id, chunk_index AS position, start_line AS startLine, end_line AS endLine, occurrences FROM chunks
      WHERE document_id = ? ORDER BY chunk_index`,
