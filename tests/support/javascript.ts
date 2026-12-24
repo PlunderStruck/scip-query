@@ -183,6 +183,12 @@ export class Chain {
   /**
    * @template U
    * @overload
+   * @this {Chain<U[]>}
+   * @returns {U}
+   */
+  /**
+   * @template U
+   * @overload
    * @this {Chain<readonly U[]>}
    * @returns {U}
    */

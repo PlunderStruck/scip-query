@@ -530,18 +530,74 @@ priv fn literal_name(s: Source, n: Node) -> u64 {
     hash_name(inner)
 }
 
-/// The simple escapes; names rarely hold others.
+/// What a string or template says once its escapes are read.
 pub fn plain_text(text: [u8]) -> Vec<u8> {
     let out: Vec<u8> = []
     let i: u64 = 0
     while i < text.len() {
-        let c = text[i]
-        if c == '\\' && i + 1 < text.len() {
-            i += 1
-            c = match text[i] { 'n' => '\n', 't' => '\t', 'r' => '\r', _ => text[i] }
+        if text[i] != '\\' || i + 1 >= text.len() { out.push(text[i]); i += 1; continue }
+        let c = text[i + 1]
+        i += 2
+        match c {
+            'n' => out.push('\n'),
+            't' => out.push('\t'),
+            'r' => out.push('\r'),
+            'b' => out.push(8),
+            'v' => out.push(11),
+            'f' => out.push(12),
+            '0' => out.push(0),
+            // The line goes on below.
+            '\n' => {}
+            '\r' => { if i < text.len() && text[i] == '\n' { i += 1 } }
+            'x' | 'u' => {
+                let (code, end) = escaped(text, i, c == 'x')
+                if end == i { out.push(c); continue }
+                i = end
+                if code >= 0xD800 && code < 0xDC00 && i + 1 < text.len() && text[i] == '\\' && text[i + 1] == 'u' {
+                    let (low, after) = escaped(text, i + 2, false)
+                    if low >= 0xDC00 && low < 0xE000 { code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00); i = after }
+                }
+                push_character(mut out, if code >= 0xD800 && code < 0xE000 { 0xFFFD } else { code })
+            }
+            _ => out.push(c),
         }
-        out.push(c)
-        i += 1
     }
     out
+}
+
+/// The character that `41`, `0041` or `{41}` after `\x` or `\u` stands for, and where it ends: at `from` when it is none.
+fn escaped(text: [u8], from: u64, short: bool) -> (u32, u64) {
+    let braced = !short && from < text.len() && text[from] == '{'
+    let at = if braced { from + 1 } else { from }
+    let most: u64 = if short { 2 } else if braced { 6 } else { 4 }
+    let code: u32 = 0
+    let digits: u64 = 0
+    while digits < most && at < text.len() {
+        let c = text[at]
+        let value = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { break }
+        code = code * 16 + value.to_u32()
+        digits += 1
+        at += 1
+    }
+    if braced { if digits == 0 || code > 0x10FFFF || at >= text.len() || text[at] != '}' { return (0, from) }; return (code, at + 1) }
+    if digits < most { (0, from) } else { (code, at) }
+}
+
+fn push_character(mut out: Vec<u8>, code: u32) {
+    if code < 0x80 { out.push(code.to_u8()); return }
+    if code < 0x800 { out.push((0xC0 | code >> 6).to_u8()) }
+    else {
+        if code < 0x10000 { out.push((0xE0 | code >> 12).to_u8()) }
+        else { out.push((0xF0 | code >> 18).to_u8()); out.push((0x80 | (code >> 12 & 0x3F)).to_u8()) }
+        out.push((0x80 | (code >> 6 & 0x3F)).to_u8())
+    }
+    out.push((0x80 | (code & 0x3F)).to_u8())
+}
+
+/// The value of a string or a template without holes, given with its quotes.
+pub fn literal_text(raw: [u8]) -> str { std.text.from_utf8_lossy(plain_text(unquoted(raw))) }
+
+test "escapes" {
+    assert std.slice.eq(plain_text(b"a\\u0062\\x63\\u{64}\\n\\'"), b"abcd\n'") && std.slice.eq(plain_text(b"a\\\nb\\\r\nc"), b"abc")
+    assert std.slice.eq(plain_text(b"\\uD83D\\uDE00"), std.bytes.of_str("😀")) && std.slice.eq(plain_text(b"\\u00e9"), std.bytes.of_str("é")) && std.slice.eq(plain_text(b"\\u{zz}\\x4"), b"u{zz}x4")
 }

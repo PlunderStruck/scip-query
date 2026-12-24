@@ -262,7 +262,9 @@ fn Scan.string(mut s: Scan, quote: u8) {
         let b = s.src[at]
         if b == quote { at += 1; break }
         if b == '\n' { break }
-        at = std.num.min(at + 2, end)
+        // A line that goes on below may end with two characters.
+        let step: u64 = if at + 2 < end && s.src[at + 1] == '\r' && s.src[at + 2] == '\n' { 3 } else { 2 }
+        at = std.num.min(at + step, end)
     }
     s.tok = .Str
     s.hi = if at > end { end } else { at }

@@ -169,6 +169,7 @@ const readers = fc.record({
   how: fc.constantFrom(...uses),
   ending: fc.constantFrom('.ts', '.ts', '.ts', '.tsx', '.mts', '.cts'),
   folder: fc.constantFrom('src', 'src/inner'),
+  spelling: fc.option(fc.record({ at: fc.nat(), how: fc.nat(4) }), { freq: 2 }),
   /** The project adds something of its own to the package. */
   adds: fc.boolean(),
   /** Read one of the project's own files by the name it has in `package.json` instead. */
@@ -295,20 +296,21 @@ function install({ options, special, esm, all, readers }: Plan): Installed {
     put(home, name, one, RIGHT, one.style === 'names' ? extra : '');
   });
 
-  readers.forEach(({ which, below, how, ending, folder, adds, own }, at) => {
+  readers.forEach(({ which, below, how, ending, folder, adds, own, spelling }, at) => {
     const index = which % all.length;
     const one = all[index]!;
     const paths = ['', ...Object.keys(one.layout.below ?? {})];
     const path = own ? `${own.by}${own.path}` : `${nameOf(one, index)}${paths[below % paths.length]}`;
+    const from = spelling ? spelled(path, spelling) : path;
     const up = folder === 'src' ? './' : '../';
     const start = `import type { Red } from '${up}shapes.js';\n`;
     const parts: Record<Reader['how'], string> = {
-      named: `import { wrap } from '${path}';\nexport const it = (red: Red) => wrap(red).held.id;\n`,
-      whole: `import * as pack from '${path}';\nexport const it = (red: Red) => pack.wrap(red).held.id;\n`,
-      default: `import pack from '${path}';\nexport const it = (red: Red) => pack(red).held.id;\n`,
-      type: `export const it = (one: import('${path}').Held<Red>) => one.held.id;\n`,
-      later: `export const it = async (red: Red) => (await import('${path}')).wrap(red).held.id;\n`,
-      required: `import pack = require('${path}');\nexport const it = (red: Red) => pack.wrap(red).held.id;\n`,
+      named: `import { wrap } from '${from}';\nexport const it = (red: Red) => wrap(red).held.id;\n`,
+      whole: `import * as pack from '${from}';\nexport const it = (red: Red) => pack.wrap(red).held.id;\n`,
+      default: `import pack from '${from}';\nexport const it = (red: Red) => pack(red).held.id;\n`,
+      type: `export const it = (one: import('${from}').Held<Red>) => one.held.id;\n`,
+      later: `export const it = async (red: Red) => (await import('${from}')).wrap(red).held.id;\n`,
+      required: `import pack = require('${from}');\nexport const it = (red: Red) => pack.wrap(red).held.id;\n`,
     };
     const more =
       adds && !own && how === 'named' && one.style === 'names' && !one.passes
@@ -317,6 +319,15 @@ function install({ options, special, esm, all, readers }: Plan): Installed {
     files[`${folder}/use${at}${ending}`] = `${start}${parts[how]}${more}`;
   });
   return { files, links };
+}
+
+/** The same text to whoever reads the program, with one character written another way. */
+function spelled(text: string, { at, how }: { at: number; how: number }): string {
+  const place = at % text.length;
+  const code = text.charCodeAt(place).toString(16);
+  const ways = [`\\x${code.padStart(2, '0')}`, `\\u${code.padStart(4, '0')}`, `\\u{${code}}`, `\\\n${text[place]}`];
+  const way = ways[how] ?? `\\\r\n${text[place]}`;
+  return text.slice(0, place) + way + text.slice(place + 1);
 }
 
 const shown = ({ files, links }: Installed): string =>

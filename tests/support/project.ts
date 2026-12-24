@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { reindex, type ReindexResult } from '../../src/reindex/index.js';
 import type { ScipQueryConfig } from '../../src/domain/types.js';
+import { indexBacklog, indexSettings, readPublishedIndex } from '../../src/reindex/index-backlog.js';
 import { ScipDatabase } from '../../src/storage/db.js';
 
 /** Text of each file, by its path in the project. */
@@ -77,6 +78,16 @@ export class TestProject {
     return reindex({ projectRoot: this.root, outputDb: database, force });
   }
 
+  /** What the next command would do to the index before it answers. */
+  async outOfDate(): Promise<string[]> {
+    const { engine, astray, external, dropped } = await indexBacklog(
+      this.root,
+      readPublishedIndex(this.database)!,
+      indexSettings({}),
+    );
+    return [...(engine === 'nothing' ? [] : [engine]), ...astray, ...external.flat(), ...dropped];
+  }
+
   open(config: Partial<ScipQueryConfig> = {}): ScipDatabase {
     return new ScipDatabase({ projectRoot: this.root, dbPath: this.database, ...config });
   }
@@ -107,6 +118,8 @@ export async function withProject<T>(
   try {
     prepare?.(project);
     await project.index();
+    const outOfDate = await project.outOfDate();
+    if (outOfDate.length > 0) throw new Error(`A new index is out of date already: ${outOfDate.join(', ')}`);
     const db = project.open();
     try {
       return await look(db, project);

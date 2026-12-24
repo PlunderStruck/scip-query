@@ -56,7 +56,7 @@ pub fn imports(p: project.Program, id: u32) -> Vec<Import> needs { std.sys.Fs } 
         let slot = b.of[i].to_u64()
         let m = if slot < u.links.len() { u.links[slot] } else { project.MISSING }
         let raw = ts.text(u.src, nodes[i])
-        let text = std.text.from_utf8_lossy(ts.unquoted(raw))
+        let text = ts.literal_text(raw)
         let leads = NOWHERE
         let target = NO_UNIT
         let probed = ""

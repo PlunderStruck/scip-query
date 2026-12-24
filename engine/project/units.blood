@@ -235,7 +235,7 @@ fn Program.collect_globals(mut p: Program, first: u64) {
                 if b.is_module { p.adding.push(Ref { unit: i.to_u32(), symbol: at }) }
                 else {
                     let name = ts.text(u.src, u.tree.nodes[d.name.to_u64()])
-                    modules.push((s.name, std.text.from_utf8_lossy(ts.unquoted(name)), Module { unit: i.to_u32(), table: d.members }))
+                    modules.push((s.name, ts.literal_text(name), Module { unit: i.to_u32(), table: d.members }))
                 }
             }
             else if !is_module { globals.push((s.name, Ref { unit: i.to_u32(), symbol: at })) }

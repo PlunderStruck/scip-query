@@ -151,7 +151,7 @@ fn Program.near_links(p: Program, id: u32) -> Near needs { std.sys.Fs } {
     for i in 0..u.bound.specifiers.len() {
         let spec = u.bound.specifiers[i]
         let raw = ts.text(u.src, u.tree.nodes[spec.node.to_u64()])
-        let text = std.text.from_utf8_lossy(ts.unquoted(raw))
+        let text = ts.literal_text(raw)
         near.links.push(MISSING)
         if p.declared_modules.get_cloned(spec.hash) is .Some(m) { near.links[i] = m; continue }
         if is_relative(text) {
@@ -213,7 +213,7 @@ pub fn Program.leads(p: Program, id: u32) -> str needs { std.sys.Fs } {
     let c = p.configs[u.config.to_u64()]
     let out = "old ${p.ignores_exports(c)}, common ${c.common}, compiler ${p.compiler.0}.${p.compiler.1}, root ${p.root}\n"
     for i in 0..u.bound.specifiers.len() {
-        let text = std.text.from_utf8_lossy(ts.unquoted(ts.text(u.src, u.tree.nodes[u.bound.specifiers[i].node.to_u64()])))
+        let text = ts.literal_text(ts.text(u.src, u.tree.nodes[u.bound.specifiers[i].node.to_u64()]))
         let m = u.links[i]
         if m.found() {
             let to = p.unit(m.unit)
@@ -246,6 +246,8 @@ pub struct Probe {
 }
 
 pub fn Program.look_for(p: Program, u: Unit, text: str) -> Probe needs { std.sys.Fs } {
+    // Paths are kept one to a line.
+    if text.contains("\n") { return Probe { there: false, paths: "" } }
     let whole = p.look_at(u, text)
     // `./text.md?raw`: the rest is for whoever loads it.
     let cut = (try text.find("?")).ok() ?? text.len()
