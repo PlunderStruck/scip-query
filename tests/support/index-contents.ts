@@ -1,6 +1,7 @@
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { readIndexRecord } from '../../src/storage/index-record.js';
 import { decodeOccurrences } from '../../src/storage/occurrence-blobs.js';
+import { openIndexForReading } from '../../src/storage/open-index.js';
 
 type Row = Record<string, unknown>;
 
@@ -17,7 +18,7 @@ export interface IndexContents {
  * contradicts itself: rows nothing leads to, or numbers that lead nowhere.
  */
 export function contentsOf(path: string): IndexContents {
-  const db = new Database(path, { readonly: true, fileMustExist: true });
+  const db = openIndexForReading(path);
   try {
     return db.transaction(() => read(db))();
   } finally {

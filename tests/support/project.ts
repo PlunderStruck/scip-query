@@ -27,11 +27,14 @@ const TSCONFIG = JSON.stringify({
 export class TestProject {
   readonly #folder = mkdtempSync(join(tmpdir(), 'scip-query-test-'));
   readonly root = join(this.#folder, 'project');
-  readonly database = join(this.#folder, 'cache', 'index.db');
+  readonly cache = join(this.#folder, 'cache');
+  readonly home = join(this.#folder, 'home');
+  readonly database = join(this.cache, 'index.db');
   #files: Files = {};
 
   constructor(files: Files) {
-    mkdirSync(dirname(this.database), { recursive: true });
+    mkdirSync(this.cache, { recursive: true });
+    mkdirSync(this.home);
     this.write({ 'tsconfig.json': TSCONFIG, 'package.json': '{"name":"example","type":"module"}', ...files });
   }
 

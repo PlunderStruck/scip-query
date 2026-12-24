@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-test/
 coverage/
 .scipquery-cache/
 index.db*

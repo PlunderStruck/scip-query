@@ -8,15 +8,24 @@ import { programs } from '../support/program.js';
 import { type Files, TestProject } from '../support/project.js';
 import { typedPrograms } from '../support/typed-program.js';
 
-/** Files that barely know each other, so that most edits concern a small part of the project. */
-const BYSTANDERS: Files = Object.fromEntries(
-  Array.from({ length: 16 }, (_, at) => [
-    `src/far/away${at}.ts`,
-    at % 4
-      ? `import { away${at - 1} } from './away${at - 1}.js';\n\nexport const away${at} = () => away${at - 1}() + 1;\n`
-      : `export const away${at} = () => ${at};\n`,
-  ]),
-);
+/**
+ * Files that barely know each other, so that most edits concern a small part of
+ * the project, and a package that speaks to all of them once somebody imports it.
+ */
+const BYSTANDERS: Files = {
+  ...Object.fromEntries(
+    Array.from({ length: 16 }, (_, at) => [
+      `src/far/away${at}.ts`,
+      at % 4
+        ? `import { away${at - 1} } from './away${at - 1}.js';\n\nexport const away${at} = () => away${at - 1}() + 1;\n`
+        : `export const away${at} = () => ${at};\n`,
+    ]),
+  ),
+  'src/far/listener.ts': 'export const listener = () => nowhereElse.at.length;\n',
+  'node_modules/nowhere/package.json': '{ "name": "nowhere", "version": "1.2.3", "types": "index.d.ts" }',
+  'node_modules/nowhere/index.d.ts':
+    'export declare const join1: { of: string };\ndeclare global {\n  const nowhereElse: { at: string };\n}\n',
+};
 
 const within = (folder: string, files: Files): Files =>
   Object.fromEntries(Object.entries(files).map(([path, text]) => [path.replace(/^src\//, `src/${folder}/`), text]));

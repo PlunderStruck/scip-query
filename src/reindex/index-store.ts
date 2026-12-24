@@ -1,10 +1,11 @@
 import { existsSync, renameSync, rmSync } from 'node:fs';
 import Database from 'better-sqlite3';
 import { readIndexRecord } from '../storage/index-record.js';
+import { openIndexForReading } from '../storage/open-index.js';
 
 /** Copy an index another process may be using or updating. */
 export async function copyIndexDatabase(from: string, to: string): Promise<void> {
-  const source = new Database(from, { readonly: true });
+  const source = openIndexForReading(from);
   try {
     await source.backup(to, { progress: () => WHOLE_DATABASE });
   } finally {
@@ -29,7 +30,7 @@ function swapIndexDatabase(built: string, path: string): boolean {
     const db = new Database(built);
     db.pragma('journal_mode = WAL');
     db.close();
-    if (!alone) for (const leftover of ['-wal', '-shm']) rmSync(path + leftover, { force: true });
+    if (!alone) for (const leftover of ['-wal', '-shm', '-journal']) rmSync(path + leftover, { force: true });
     // Windows replaces no file that is open, not even one its replacer opened.
     if (process.platform === 'win32') alone?.close();
     renameSync(built, path);

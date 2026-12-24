@@ -99,7 +99,7 @@ function documentsReaching(index: Database.Database, from: readonly string[], mo
 }
 
 /**
- * Whether new rows for some documents leave everything else as it is. Which
+ * Whether new rows for some documents, and none for removed ones, leave everything else as it is. Which
  * packages a project imports, and which files nobody listed, is a matter of the
  * whole project: a package may declare things for every file.
  */
@@ -107,9 +107,10 @@ export function standsAlone(
   index: Database.Database,
   part: Database.Database,
   redone: readonly string[],
+  removed: readonly string[],
   { unlisted }: IndexRecord,
 ): boolean {
-  const paths = JSON.stringify(redone);
+  const paths = JSON.stringify([...redone, ...removed]);
   const old = 'document_id IN (SELECT id FROM documents WHERE relative_path IN (SELECT value FROM json_each(?)))';
   const packages = `SELECT DISTINCT specifier FROM imports WHERE leads = ${TO_PACKAGE}`;
   const list = (db: Database.Database, sql: string, ...values: string[]): Set<string> =>
@@ -134,7 +135,12 @@ export function standsAlone(
                     WHERE t.relative_path IN (SELECT value FROM json_each(?))`;
   const lost = list(index, `${targets} AND i.${old}`, JSON.stringify(unlisted), paths);
   if (!lost.size) return true;
-  const stillThere = list(index, `${targets} AND NOT i.${old}`, JSON.stringify(unlisted), JSON.stringify([...written]));
+  const stillThere = list(
+    index,
+    `${targets} AND NOT i.${old}`,
+    JSON.stringify(unlisted),
+    JSON.stringify([...written, ...removed]),
+  );
   const symbols = list(
     part,
     'SELECT DISTINCT s.symbol FROM imports i JOIN global_symbols s ON s.id = i.target_id WHERE i.target_id IS NOT NULL',

@@ -126,7 +126,8 @@ export function edited(
     case 'save again':
       return withText(text);
     case 'undo': {
-      const back = oneOf(Object.keys(original), other)!;
+      const gone = Object.keys(original).filter((kept) => !(kept in files));
+      const back = oneOf(gone.length && way % 4 ? gone : Object.keys(original), other)!;
       return { ...files, [back]: original[back]! };
     }
     case 'speak to everyone':

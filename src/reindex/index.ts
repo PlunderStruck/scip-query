@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { SUPPORTED_LANGUAGES } from '../domain/config-types.js';
@@ -103,6 +103,7 @@ export async function reindex(request: ReindexOptions): Promise<ReindexResult> {
   let scratch: string | undefined;
   try {
     removeLeftovers(cacheDir);
+    removeSpentJournal(options.outputDb);
     scratch = mkdtempSync(join(cacheDir, SCRATCH_PREFIX));
     const run = new IndexRun(options, scratch, started);
     let pass = await run.first();
@@ -162,7 +163,14 @@ function removeLeftovers(cacheDir: string): void {
   // Only the lock's owner creates scratch folders, so any that exist belong to a run that is gone.
   for (const name of readdirSync(cacheDir))
     if (name.startsWith(SCRATCH_PREFIX) || OBSOLETE.includes(name))
-      rmSync(join(cacheDir, name), { recursive: true, force: true });
+      // The engine of a killed run may still be writing there for a moment.
+      rmSync(join(cacheDir, name), { recursive: true, force: true, maxRetries: 20, retryDelay: 25 });
+}
+
+/** A run killed right after it swapped the index leaves the journal of the old file, its beginning wiped. */
+function removeSpentJournal(database: string): void {
+  const journal = `${database}-journal`;
+  if (existsSync(journal) && !readFileSync(journal)[0]) rmSync(journal);
 }
 
 interface Pass {
@@ -303,9 +311,16 @@ class IndexRun {
       const isPostponed = indexInputMatcher(backlog.postponed.flat());
       const settled = (path: string) => !isPostponed(path);
       for (const path of scan.removed.filter(settled)) editor.forgetFile(path);
-      const moved = [...scan.edited.filter(settled), ...scan.touched].map((path) => scan.files.get(path)!);
       const inputs = engine && !engine.part ? inputsOf(engine.summary) : inputsOf(record);
-      const known = whole ? [...files.values()].filter(({ path }) => scan.files.has(path)) : [];
+      // Nothing reads these any more, such as a JSON file whose import is gone.
+      const unread = new Set(record.engineInputs);
+      for (const path of inputs.engineInputs) unread.delete(path);
+      for (const path of unread) editor.forgetFile(path);
+      const isRead = (path: string) => !unread.has(path);
+      const moved = [...scan.edited.filter(settled), ...scan.touched]
+        .filter(isRead)
+        .map((path) => scan.files.get(path)!);
+      const known = whole ? [...files.values()].filter(({ path }) => scan.files.has(path) && isRead(path)) : [];
       const unsettled = this.recordFiles(editor.db, scan, [...known, ...moved], inputs.engineInputs, files);
       const { indexed, removed } = editor.replaced;
       const indexedFiles = whole ? engine.summary.documents : indexed;
@@ -355,7 +370,7 @@ class IndexRun {
         if (
           !outcome.summary.beyond &&
           !outcome.summary.unlisted.length &&
-          partStandsAlone(index, database, redo, record)
+          partStandsAlone(index, database, redo, scan.removed, record)
         )
           return { ...outcome, part: true };
       }
@@ -503,11 +518,12 @@ function partStandsAlone(
   index: Database.Database,
   database: string,
   redone: readonly string[],
+  removed: readonly string[],
   record: IndexRecord,
 ): boolean {
   const part = new Database(database, { readonly: true });
   try {
-    return standsAlone(index, part, redone, record);
+    return standsAlone(index, part, redone, removed, record);
   } finally {
     part.close();
   }

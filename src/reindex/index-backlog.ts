@@ -1,6 +1,5 @@
 import { existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import Database from 'better-sqlite3';
 import { SUPPORTED_LANGUAGES } from '../domain/config-types.js';
 import { indexInputMatcher } from '../domain/project-input.js';
 import type { SupportedLanguage } from '../domain/types.js';
@@ -12,6 +11,7 @@ import {
   readIndexedFiles,
   readIndexRecord,
 } from '../storage/index-record.js';
+import { openIndexForReading } from '../storage/open-index.js';
 import { detectLanguages } from './detect.js';
 import { engineVersion, isEngineSource } from '../platform/engine.js';
 import { isEngineLanguage } from './engine.js';
@@ -29,7 +29,7 @@ export function readPublishedIndex(path: string): PublishedIndex | null {
   if (!existsSync(path)) return null;
   let db;
   try {
-    db = new Database(path, { readonly: true });
+    db = openIndexForReading(path);
     db.exec('BEGIN');
     const record = readIndexRecord(db);
     if (record?.format !== INDEX_FORMAT || record.engine !== engineVersion()) return null;
@@ -45,7 +45,7 @@ export function readPublishedIndex(path: string): PublishedIndex | null {
 export function isStillPublished(path: string, { record }: PublishedIndex): boolean {
   let db;
   try {
-    db = new Database(path, { readonly: true });
+    db = openIndexForReading(path);
     return readIndexRecord(db)?.updatedAt === record.updatedAt;
   } catch {
     return false;

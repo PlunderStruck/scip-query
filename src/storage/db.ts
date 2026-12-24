@@ -1,8 +1,9 @@
 import { statSync } from 'node:fs';
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import type { ScipQueryConfig } from '../domain/types.js';
 import { normalizeSafeProjectRelativePath } from '../domain/path-normalization.js';
 import { type IndexRecord, readIndexRecord } from './index-record.js';
+import { openIndexForReading } from './open-index.js';
 
 /** The published state of the index a reader sees, however long it stays open. */
 interface IndexSnapshot {
@@ -46,7 +47,7 @@ export class ScipDatabase {
   // ScipDatabase, not better-sqlite3 connections plus pragma setup.
   constructor(config: ScipQueryConfig) {
     this.config = config;
-    this.connection = new Database(config.dbPath, { readonly: true, fileMustExist: true });
+    this.connection = openIndexForReading(config.dbPath);
     try {
       for (const pragma of READER_PRAGMAS) this.connection.pragma(pragma);
       this.connection.exec('BEGIN');
