@@ -22,6 +22,8 @@ const TYPE_IMPORT: u32 = 4
 const NAMES_FILE: u32 = 5
 /// `export * from` and `export * as name from`.
 const REEXPORT_ALL: u32 = 6
+/// `require` in a function, which does nothing while the file loads.
+const LATE_REQUIRE: u32 = 7
 
 /// Where an import leads.
 const TO_FILE: u32 = 0
@@ -45,7 +47,7 @@ pub fn imports(p: project.Program, id: u32) -> Vec<Import> needs { std.sys.Fs } 
             .Import => STATIC_IMPORT,
             .Export => if nodes[ts.child(nodes, up, .Clause).to_u64()].kind is .NamedExports { REEXPORT } else { REEXPORT_ALL },
             .LiteralType => TYPE_IMPORT,
-            .Call => if nodes[ts.child(nodes, up, .Expr).to_u64()].kind is .ImportKeyword { DYNAMIC_IMPORT } else { REQUIRE },
+            .Call => if nodes[ts.child(nodes, up, .Expr).to_u64()].kind is .ImportKeyword { DYNAMIC_IMPORT } else if in_function(u, up) { LATE_REQUIRE } else { REQUIRE },
             _ => REQUIRE,
         }
         let types = how == TYPE_IMPORT || only_types(u, up)
@@ -63,6 +65,15 @@ pub fn imports(p: project.Program, id: u32) -> Vec<Import> needs { std.sys.Fs } 
         out.push(Import { lo: nodes[i].lo + 1, hi: nodes[i].hi - 1, how, types, leads, target })
     }
     out
+}
+
+fn in_function(u: project.Unit, id: u32) -> bool {
+    let at = u.bound.parent[id.to_u64()]
+    while at != 0 {
+        if u.tree.nodes[at.to_u64()].kind is .Function | .FunctionExpression | .Arrow | .Method | .Getter | .Setter | .Constructor { return true }
+        at = u.bound.parent[at.to_u64()]
+    }
+    false
 }
 
 /// `import type`, `export type`, or a list where every name is marked so.
@@ -105,8 +116,40 @@ fn module_use(u: project.Unit, node: u32, use_: u32) -> u32 {
     // `import * as ns` and then `export { ns }` or `export default ns`.
     if use_ == EXPORTS && nodes[node.to_u64()].kind is .Ident && up.kind is .ExportSpecifier | .ExportAssignment { return MENTIONS_IT }
     if use_ != MENTIONS_IT { return use_ }
-    if nodes[node.to_u64()].kind is .Str | .TemplateFull { return if up.kind is .Module { use_ } else { IMPORTS } }
+    if nodes[node.to_u64()].kind is .Str | .TemplateFull {
+        return if up.kind is .Module || (u.bound.common && up.kind is .Call && goes_whole(u, u.bound.parent[node.to_u64()])) { MENTIONS_IT } else { IMPORTS }
+    }
     if up.kind is .Access | .QualifiedName && nodes[node.to_u64()].role is .Expr | .Left { QUALIFIES } else { use_ }
+}
+
+/// Whether what `require` gives goes somewhere as a whole, rather than to a name or straight to one of its members.
+fn goes_whole(u: project.Unit, call: u32) -> bool {
+    let nodes = u.tree.nodes
+    if ts.required_path(u.source(), call) == 0 { return false }
+    let role = nodes[call.to_u64()].role
+    let up = u.bound.parent[call.to_u64()]
+    match nodes[up.to_u64()].kind {
+        .Access => !(role is .Expr),
+        .ExpressionStatement => false,
+        .VarDecl => {
+            let name = nodes[ts.child(nodes, up, .Name).to_u64()]
+            if name.kind is .Ident { return false }
+            let at = name.first
+            while at != 0 { let k = nodes[at.to_u64()]; if k.has(ts.REST) || nodes[k.first.to_u64()].kind is .ComputedName { return true }; at = k.next }
+            !(name.kind is .ObjectPattern)
+        }
+        // `module.exports = require('./x')`, on its own or for one name
+        .Assignment | .PropertyAssignment | .SpreadAssignment => {
+            let at = up
+            while nodes[at.to_u64()].kind is .PropertyAssignment | .SpreadAssignment | .Object { at = u.bound.parent[at.to_u64()] }
+            while nodes[at.to_u64()].kind is .Assignment {
+                if !(ts.given_out(u.source(), nodes[at.to_u64()].first) is .Nothing) { return false }
+                at = u.bound.parent[at.to_u64()]
+            }
+            true
+        }
+        _ => true,
+    }
 }
 
 fn use_of(u: project.Unit, node: u32) -> u32 {

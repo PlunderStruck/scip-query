@@ -49,6 +49,8 @@ const TEST_SUPPORT =
   /(?:^|[/._-])(?:fixtures?|mocks?|stubs?|fakes?|testing|storybook|test-?(?:helpers?|utils?|support|setup|harness|data|kit|cases?))(?:$|[/._-])/i;
 const PLATFORM = /\.(?:web|native|ios|android|macos|windows|electron|browser|node|server|client)(?=\.[cm]?[jt]sx?$)/;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/;
+/** What `require` gives is unknown in TypeScript. In JavaScript the index follows it like an import. */
+const TYPED_FILE = /\.[cm]?tsx?$/;
 const CODE_FILE = /\.[cm]?[jt]sx?$/;
 
 export function unusedCode(db: ScipDatabase): UnusedCode {
@@ -175,7 +177,9 @@ export class ProjectUse {
     const loaders = new Map<string, Set<string>>();
     for (const { from, to } of [
       ...this.#imports.flatMap(({ file, target, form }) =>
-        form === 'dynamic-import' || form === 'require' ? [{ from: file, to: target! }] : [],
+        form === 'dynamic-import' || (form.endsWith('require') && TYPED_FILE.test(file))
+          ? [{ from: file, to: target! }]
+          : [],
       ),
       ...named,
     ])
@@ -400,7 +404,7 @@ export class ProjectUse {
   }
   #republishedOnce?: ReadonlySet<number>;
 
-  /** Files loaded by `import()` or `require()` whose exports nobody names, so that the loader passes them on whole. */
+  /** Files loaded at run time whose exports nobody names, so that the loader passes them on whole. */
   get #loadedWhole(): ReadonlySet<string> {
     if (this.#loadedWholeOnce) return this.#loadedWholeOnce;
     const loaded = [...this.#loaders.keys()].flatMap((file) => this.#ids.get(file) ?? []);

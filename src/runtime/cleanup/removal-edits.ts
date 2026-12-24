@@ -9,7 +9,7 @@ import { importsInto } from '../../storage/file-imports.js';
 import { fileOccurrences } from '../../storage/scip-occurrences.js';
 import { leafName } from '../../symbols/symbol-parser.js';
 import { withoutLines } from './line-removal.js';
-import { withoutCuts } from './source-removal.js';
+import { canLose, withoutCuts } from './source-removal.js';
 
 /** New text by file, or null for a file to delete. */
 export type FileEdits = Map<string, string | null>;
@@ -28,9 +28,14 @@ export function removalEdits(db: ScipDatabase, plan: CleanupPlan): FileEdits {
     const names = (fileOccurrences(db, file) ?? [])
       .filter(({ form, symbol }) => (form === 'import' || form === 'export') && gone.has(symbol))
       .map(({ startLine, startChar }) => ({ line: startLine, char: startChar }));
-    const rest = withoutCuts(file, text, { declarations: declared.get(file) ?? [], names, modules });
-    if (rest !== text) edits.set(file, rest);
+    const { rest, isEmpty } = withoutCuts(file, text, { declarations: declared.get(file) ?? [], names, modules });
+    if (rest !== text) edits.set(file, isEmpty && canGo(file) ? null : rest);
   };
+  const canGo = (file: string): boolean =>
+    [...groupBy(importsInto(db, [file]), (one) => one.file)].every(
+      ([user, uses]) =>
+        edits.get(user) === null || canLose(user, read(db, user), new Set(uses.map(({ specifier }) => specifier))),
+    );
   const modules = new Map<string, Set<string>>();
   let waiting = new Set([...declared.keys(), ...filesNaming(db, [...gone])]);
   // Taking the last name out of a barrel deletes it, which in turn touches the files that import the barrel.

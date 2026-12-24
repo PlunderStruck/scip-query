@@ -120,6 +120,8 @@ fn has(sorted: Vec<u32>, x: u32) -> bool {
 fn place_of(u: project.Unit, d: ts.Decl, n: ts.Node) -> (u32, u32) {
     let nodes = u.tree.nodes
     if d.name != 0 {
+        // `const x = require('y')` imports `x` rather than declaring it.
+        if n.kind is .VarDecl | .BindingElement && (u.bound.symbols[d.symbol.to_u64()].flags & ts.ALIAS) != 0 { return (0, 0) }
         if n.kind is .FunctionExpression || (n.kind is .ClassExpression && !d.text.exists()) { return (0, 0) }
         let name = nodes[d.name.to_u64()]
         return if name.kind is .Ident | .PrivateIdent | .Str | .TemplateFull { (name.lo, name.hi) } else { (0, 0) }
@@ -150,6 +152,8 @@ fn mention(p: project.Program, mut spots: Vec<Spot>, id: u32, m: project.Mention
     let n = p.unit(id).tree.nodes[m.node.to_u64()]
     let use_ = use_of(p.unit(id), m.node)
     let target = m.target
+    // Loading a module is not worth a mention of its own.
+    if p.unit(id).bound.common && n.kind is .Ident && target.unit != id && std.slice.eq(ts.text(p.unit(id).src, n), b"require") { return }
     // The name of a package's file is only known once it is read.
     if target.symbol == 0 && p.about(target.unit).prefix.len() == 0 { let _ = p.unit(target.unit) }
     if target.symbol == 0 { spots.push(Spot { lo: n.lo, hi: n.hi, use_: module_use(p.unit(id), m.node, use_), unit: target.unit, decl: 0 }); return }
@@ -200,7 +204,17 @@ pub fn body_of(u: project.Unit, d: ts.Decl) -> (u32, u32) {
         .Function | .Enum | .EnumMember | .TypeAlias | .Class | .Method | .Interface | .Property | .PropertySignature | .MethodSignature | .Getter | .Setter | .Constructor | .Module | .ExportAssignment => (n.lo, n.hi),
         .VarDecl | .BindingElement => variable_body(u, d.node),
         // `exports.f = …`, and `f: …` in what `module.exports` is set to
-        .Assignment | .PropertyAssignment | .ClassExpression => if lasts(u, d) { (n.lo, n.hi) } else { (0, 0) },
+        .Assignment | .PropertyAssignment | .ClassExpression if lasts(u, d) => {
+            if u.tree.nodes[u.tree.nodes[n.first.to_u64()].first.to_u64()].kind is .This { return (0, 0) }
+            let whole = n
+            let up = u.bound.parent[d.node.to_u64()]
+            while u.tree.nodes[up.to_u64()].kind is .Assignment | .PropertyAssignment | .ExpressionStatement {
+                whole = u.tree.nodes[up.to_u64()]
+                if whole.kind is .PropertyAssignment { break }
+                up = u.bound.parent[up.to_u64()]
+            }
+            if whole.kind is .Assignment { (n.lo, n.hi) } else { (whole.lo, whole.hi) }
+        }
         _ => (0, 0),
     }
 }

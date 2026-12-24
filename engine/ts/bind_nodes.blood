@@ -137,7 +137,7 @@ fn Binder.visit(mut b: Binder, s: Source, id: u32, given: At) {
             let raw = written(s, name)
             let value = if n.kind is .Shorthand { 0 } else { unwrapped(s, child(s.nodes, id, .Init)) }
             let v = s.nodes[value.to_u64()].kind
-            let named = if c.lasting && value != 0 && !(v is .Ident) && required_path(s, value) == 0 { b.name(c.of, raw, if v is .Arrow | .FunctionExpression { .Method } else { .Term }) }
+            let named = if c.lasting && value != 0 && !(v is .Ident) && required_path(s, value) == 0 { let owner = b.owner_of_given(s, key_name(s, name)); b.name(owner, raw, if v is .Arrow | .FunctionExpression { .Method } else { .Term }) }
                 else { b.counted(s, id, NONE, raw, hash_name(raw), c.place) }
             b.declare(c.members, key_name(s, name), VALUE | MEMBER, id, name, named)
             let inner = c.under(named)
@@ -394,7 +394,8 @@ fn Binder.function(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
             }
         }
         .Method | .MethodSignature => {
-            named = b.name(c.of, raw, .Method)
+            let whose = if c.lasting { b.owner_of_given(s, key_name(s, name)) } else { c.of }
+            named = b.name(whose, raw, .Method)
             b.declare(c.members, key_name(s, name), VALUE | MEMBER | on_class(n.flags), id, name, named)
         }
         .Getter | .Setter => {
@@ -447,7 +448,7 @@ pub const CONSTRUCTOR: u64 = 3
 fn Binder.class(mut b: Binder, s: Source, id: u32, n: Node, c: At) {
     let name = child(s.nodes, id, .Name)
     let given = id == c.given_value
-    let named = if given { b.name(ROOT, written(s, if name != 0 { name } else { c.given_name }), .Type) } else if name != 0 { b.name(c.of, written(s, name), .Type) } else { NONE }
+    let named = if given { let shown = if name != 0 { name } else { c.given_name }; let owner = b.owner_of_given(s, key_name(s, shown)); b.name(owner, written(s, shown), .Type) } else if name != 0 { b.name(c.of, written(s, name), .Type) } else { NONE }
     let outside = c.table
     let decl: u32 = 0
     if n.kind is .ClassExpression {

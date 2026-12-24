@@ -13,8 +13,8 @@ interface SourceCuts {
 
 type Span = readonly [from: number, to: number];
 
-/** The remaining source, or null when only an empty shell would be left. */
-export function withoutCuts(file: string, text: string, cuts: SourceCuts): string | null {
+/** The remaining source, and whether it is only an empty shell. */
+export function withoutCuts(file: string, text: string, cuts: SourceCuts): { rest: string; isEmpty: boolean } {
   loadTypeScript();
   const source = parse(file, text);
   const doomed = new Set<TypeScript.Node>();
@@ -26,11 +26,8 @@ export function withoutCuts(file: string, text: string, cuts: SourceCuts): strin
     const node = listedNameAt(source, positionOf(source, line, char));
     if (node) doomed.add(node);
   }
-  for (const statement of source.statements) {
-    const path = modulePath(statement);
-    if (path !== undefined && cuts.modules.has(path)) doomed.add(statement);
-  }
-  if (doomed.size === 0) return text;
+  for (const { path, node } of loadedModules(source)) if (cuts.modules.has(path)) doomed.add(node);
+  if (doomed.size === 0) return { rest: text, isEmpty: false };
 
   const trimmed = remove(source, doomed);
   const rest = parse(file, trimmed);
@@ -38,15 +35,16 @@ export function withoutCuts(file: string, text: string, cuts: SourceCuts): strin
   const after = usedNames(rest);
   const idle = importedNames(rest).filter(({ name }) => before.has(name) && !after.has(name));
   const result = idle.length === 0 ? trimmed : remove(rest, new Set(idle.map(({ node }) => node)));
-  return parse(file, result).statements.every(isShell) ? null : result;
+  return { rest: result, isEmpty: parse(file, result).statements.every(isShell) };
 }
 
 const parse = (file: string, text: string): TypeScript.SourceFile =>
   ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
 
-/** Statements that do nothing on their own: `'use client'`, `export {}`. */
+/** Statements that do nothing on their own: `'use client'`, `export {}`, `module.exports = {}`. */
 const isShell = (statement: TypeScript.Statement): boolean =>
-  (ts.isExpressionStatement(statement) && ts.isStringLiteral(statement.expression)) ||
+  (ts.isExpressionStatement(statement) &&
+    (ts.isStringLiteral(statement.expression) || handedOut(statement)?.properties.length === 0)) ||
   (ts.isExportDeclaration(statement) &&
     !statement.moduleSpecifier &&
     statement.exportClause !== undefined &&
@@ -71,7 +69,11 @@ function declarationAt(source: TypeScript.SourceFile, range: SourceRange): TypeS
 }
 
 const isRemovable = (node: TypeScript.Node): boolean =>
-  ts.isStatement(node) || ts.isClassElement(node) || ts.isVariableDeclaration(node) || ts.isBindingElement(node);
+  ts.isStatement(node) ||
+  ts.isClassElement(node) ||
+  ts.isVariableDeclaration(node) ||
+  ts.isBindingElement(node) ||
+  ts.isObjectLiteralElementLike(node);
 
 /** The element of an import or export list at a position. */
 function listedNameAt(source: TypeScript.SourceFile, position: number): TypeScript.Node | undefined {
@@ -80,9 +82,63 @@ function listedNameAt(source: TypeScript.SourceFile, position: number): TypeScri
     if (ts.isImportSpecifier(node) || ts.isExportSpecifier(node) || ts.isNamespaceImport(node)) return node;
     if (ts.isImportClause(node) && node.name && position < node.name.end) return node.name;
     if (ts.isExportAssignment(node) && ts.isIdentifier(node.expression)) return node;
+    if (ts.isVariableDeclaration(node) && requiredPath(node) !== undefined && ts.isIdentifier(node.name)) return node;
+    if (ts.isBindingElement(node) && ts.isIdentifier(node.name)) return node;
+    if (ts.isShorthandPropertyAssignment(node)) return node;
+    if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.initializer)) return node;
+    if (ts.isExpressionStatement(node) && ts.isIdentifier(assigned(node))) return node;
     return ts.forEachChild(node, search);
   };
   return search(source);
+}
+
+/** What `a = b = value` gives to all of them. */
+function assigned(statement: TypeScript.ExpressionStatement): TypeScript.Expression {
+  let value = statement.expression;
+  while (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.EqualsToken) value = value.right;
+  return value;
+}
+
+/** The object of `module.exports = { … }`. */
+function handedOut(statement: TypeScript.ExpressionStatement): TypeScript.ObjectLiteralExpression | undefined {
+  const value = assigned(statement);
+  const isExports = /^(?:exports\s*=\s*)?module\s*\.\s*exports\s*=[^=]/.test(statement.getText());
+  return isExports && ts.isObjectLiteralExpression(value) ? value : undefined;
+}
+
+/** The path of `const load = require('./load')`, `const { load } = require('./load')` and `require('./load')`. */
+function requiredPath(node: TypeScript.Node): string | undefined {
+  let call: TypeScript.Expression | undefined;
+  if (ts.isVariableDeclaration(node)) call = node.initializer;
+  else if (ts.isExpressionStatement(node)) call = node.expression;
+  if (!call || !ts.isCallExpression(call) || !ts.isIdentifier(call.expression)) return undefined;
+  const [path] = call.arguments;
+  return call.expression.text === 'require' && path && ts.isStringLiteralLike(path) ? path.text : undefined;
+}
+
+/** Statements and declarations at the top of a file that do nothing but load another one. */
+function loadedModules(source: TypeScript.SourceFile): Array<{ path: string; node: TypeScript.Node }> {
+  return source.statements.flatMap((statement) => {
+    const nodes = ts.isVariableStatement(statement) ? statement.declarationList.declarations : [statement];
+    return nodes.flatMap((node: TypeScript.Statement | TypeScript.VariableDeclaration) => {
+      const path = requiredPath(node) ?? (ts.isStatement(node) ? modulePath(node) : undefined);
+      return path === undefined ? [] : [{ path, node }];
+    });
+  });
+}
+
+/** Whether a file still works once a module it loads and the statements that load it are both gone. */
+export function canLose(file: string, text: string, modules: ReadonlySet<string>): boolean {
+  loadTypeScript();
+  const source = parse(file, text);
+  const removable = loadedModules(source).filter(({ path }) => modules.has(path)).length;
+  let all = 0;
+  const visit = (node: TypeScript.Node): void => {
+    if (ts.isStringLiteralLike(node) && modules.has(node.text)) all += 1;
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return all === removable;
 }
 
 function modulePath(statement: TypeScript.Statement): string | undefined {
@@ -100,12 +156,34 @@ function modulePath(statement: TypeScript.Statement): string | undefined {
 function usedNames(source: TypeScript.SourceFile): Set<string> {
   const names = new Set<string>();
   const visit = (node: TypeScript.Node): void => {
-    if (ts.isImportDeclaration(node)) return;
-    if (ts.isIdentifier(node) && !isMemberName(node)) names.add(node.text);
+    if (ts.isImportDeclaration(node) || (ts.isVariableDeclaration(node) && requiredPath(node) !== undefined)) return;
+    if (ts.isIdentifier(node) && !isMemberName(node) && !names.has(node.text) && !isOwn(node)) names.add(node.text);
     ts.forEachChild(node, visit);
   };
   visit(source);
   return names;
+}
+
+/** Whether a name is one that a function or block around it declares for itself. */
+function isOwn(name: TypeScript.Identifier): boolean {
+  for (let scope: TypeScript.Node = name.parent; !ts.isSourceFile(scope); scope = scope.parent) {
+    if (ts.isFunctionLike(scope) && scope.parameters.some((one) => declares(one, name.text))) return true;
+    if (ts.isCatchClause(scope) && scope.variableDeclaration && declares(scope.variableDeclaration, name.text))
+      return true;
+    const statements = ts.isBlock(scope) ? scope.statements : [];
+    const isHere = statements.some((one) =>
+      ts.isVariableStatement(one)
+        ? one.declarationList.declarations.some((declared) => declares(declared, name.text))
+        : (ts.isFunctionDeclaration(one) || ts.isClassDeclaration(one)) && one.name?.text === name.text,
+    );
+    if (isHere) return true;
+  }
+  return false;
+}
+
+function declares({ name }: { name: TypeScript.BindingName }, text: string): boolean {
+  if (ts.isIdentifier(name)) return name.text === text;
+  return name.elements.some((element) => !ts.isOmittedExpression(element) && declares(element, text));
 }
 
 function isMemberName(node: TypeScript.Identifier): boolean {
@@ -125,7 +203,17 @@ function isMemberName(node: TypeScript.Identifier): boolean {
 }
 
 function importedNames(source: TypeScript.SourceFile): Array<{ name: string; node: TypeScript.Node }> {
-  return source.statements.flatMap((statement) => {
+  const required: Array<{ name: string; node: TypeScript.Node }> = [];
+  const take = (node: TypeScript.VariableDeclaration | TypeScript.BindingElement): void => {
+    if (ts.isIdentifier(node.name)) required.push({ name: node.name.text, node });
+    else if (ts.isObjectBindingPattern(node.name)) node.name.elements.forEach(take);
+  };
+  const visit = (node: TypeScript.Node): void => {
+    if (ts.isVariableDeclaration(node) && requiredPath(node) !== undefined) take(node);
+    else ts.forEachChild(node, visit);
+  };
+  visit(source);
+  const imported = source.statements.flatMap((statement) => {
     if (!ts.isImportDeclaration(statement) || !statement.importClause) return [];
     const { name, namedBindings } = statement.importClause;
     const listed = !namedBindings ? [] : ts.isNamespaceImport(namedBindings) ? [namedBindings] : namedBindings.elements;
@@ -134,6 +222,7 @@ function importedNames(source: TypeScript.SourceFile): Array<{ name: string; nod
       ...listed.map((node) => ({ name: node.name.text, node: node as TypeScript.Node })),
     ];
   });
+  return [...imported, ...required];
 }
 
 /** Source without the given nodes, and without lists and statements that have nothing left in them. */
@@ -173,8 +262,12 @@ function remove(source: TypeScript.SourceFile, doomed: Set<TypeScript.Node>): st
       if (elements.length > 0 && elements.every(isGone)) whole.add(node);
       else cutList(elements);
     } else if (ts.isObjectBindingPattern(node)) {
-      if (node.elements.every(isGone)) doomed.add(node.parent);
+      if (node.elements.length > 0 && node.elements.every(isGone)) doomed.add(node.parent);
       else cutList(node.elements);
+    } else if (ts.isObjectLiteralExpression(node)) {
+      if (node.properties.length > 0 && node.properties.every(isGone))
+        spans.push([node.getStart(source) + 1, node.end - 1]);
+      else cutList(node.properties);
     } else if (ts.isArrayBindingPattern(node)) {
       if (node.elements.every((element) => ts.isOmittedExpression(element) || doomed.has(element)))
         doomed.add(node.parent);

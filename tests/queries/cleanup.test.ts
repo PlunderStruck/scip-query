@@ -56,7 +56,7 @@ test('cleanup-plan removes exactly what never runs, and the rest still compiles'
     for (const [file, text] of removalEdits(db, plan))
       if (text === null) delete after[file];
       else after[file] = text;
-    expect(complaints(after, { noUnusedLocals: true })).toEqual([]);
+    expect(complaints(after, { noUnusedLocals: true, checkJs: true })).toEqual([]);
   });
 });
 

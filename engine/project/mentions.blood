@@ -18,9 +18,6 @@ pub fn Program.mentions(p: Program, id: u32) -> Vec<Mention> {
                 if b.of[i] == 0 { continue }
                 let own = Ref { unit: id, symbol: b.of[i] }
                 if p.follow(own, 0) is .Some(target) { out.push(Mention { node, target }) }
-                // `const x = require('y')` declares `x` as well as importing it.
-                let s = b.symbols[own.symbol.to_u64()]
-                if (s.flags & ts.ALIAS) != 0 && !(n.role is .Name | .PropertyName && nodes[b.parent[i].to_u64()].kind is .VarDecl | .BindingElement) && nodes[b.decls[s.first.to_u64()].node.to_u64()].kind is .VarDecl | .BindingElement { out.push(Mention { node, target: own }) }
             }
             .Str | .TemplateFull => {
                 if ts.is_module_path(u.source(), b, node) && b.of[i].to_u64() < u.links.len() {

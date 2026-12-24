@@ -8,7 +8,7 @@ import { sourceRole } from '../../analysis/source-roles.js';
 export interface DependencyCycle {
   /**
    * `load`: loading any of the files runs all the others first, so one of them runs before what it needs is ready.
-   * `deferred`: only type imports, `import()` or `require()` close it, which do nothing while modules load.
+   * `deferred`: only type imports, `import()` or a `require()` in a function close it, which do nothing while modules load.
    * `use`: the files use each other's symbols, in a language whose imports do not say which file they mean.
    */
   kind: 'load' | 'deferred' | 'use';
@@ -49,11 +49,11 @@ export function cycles(db: ScipDatabase, { scope }: { scope?: string } = {}): De
   return [...load, ...others.sort(bySize)].filter(({ files }) => !scope || files.some((file) => file.includes(scope)));
 }
 
-/** Cycles of static imports that remain when the code is compiled. */
+const EAGER: ReadonlySet<FileImport['form']> = new Set(['import', 'reexport', 'reexport-all', 'require']);
+
+/** Cycles of imports that remain when the code is compiled and run while modules load. */
 export function loadCycles(imports: readonly FileImport[]): DependencyCycle[] {
-  const eager = imports.filter(
-    ({ form, typesOnly }) => !typesOnly && (form === 'import' || form === 'reexport' || form === 'reexport-all'),
-  );
+  const eager = imports.filter(({ form, typesOnly }) => !typesOnly && EAGER.has(form));
   const graph = importGraph(eager);
   const lines = importLines(eager);
   return circles(graph)

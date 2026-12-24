@@ -128,6 +128,8 @@ pub struct Binder {
     inferred: Vec<u32>
     /// Table of what `exports.f = …` declares, or 0.
     given: u32
+    /// Names the statements of a CommonJS file declare, once someone asked.
+    tops: Option<Vec<u64>>
 }
 
 /// Where a node stands, as its children see it.
@@ -262,6 +264,7 @@ pub fn bind(src: [u8], tree: Tree, prefix: [u8], library: bool, script: bool) ->
         script,
         inferred: [],
         given: 0,
+        tops: .None,
     }
     for id in 1..count {
         let at = tree.nodes[id].first

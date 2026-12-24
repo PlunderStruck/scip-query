@@ -113,10 +113,34 @@ fn Binder.give_out(mut b: Binder, s: Source, id: u32, gives: Gives) {
     let callable = v.kind is .Arrow | .FunctionExpression
     let own = if callable { child(s.nodes, value, .Name) } else { 0 }
     let shown = if gives is .Whole && own != 0 { own } else { name }
-    let owner = if gives is .Whole { ROOT } else { b.name(ROOT, b"exports", .Term) }
+    let owner = b.owner_of_given(s, key_name(s, shown))
     let named = b.name(owner, written(s, shown), if callable { .Method } else { .Term })
     let decl = b.declare(b.given, key, VALUE | MEMBER | EXPORTED, id, shown, named)
     b.export(0, key, .Local, b.b.decls[decl.to_u64()].symbol)
+}
+
+/// What the lasting name of an export starts with: nothing, unless the file declares something else by that name.
+fn Binder.owner_of_given(mut b: Binder, s: Source, key: u64) -> Span {
+    if b.tops is .None {
+        let found: Vec<u64> = []
+        let at = s.nodes[b.b.tables[0].node.to_u64()].first
+        while at != 0 {
+            let n = s.nodes[at.to_u64()]
+            if n.kind is .Function | .Class { found.push(key_name(s, child(s.nodes, at, .Name))) }
+            if n.kind is .VarStatement {
+                let one = s.nodes[n.first.to_u64()].first
+                while one != 0 {
+                    let name = child(s.nodes, one, .Name)
+                    if s.nodes[name.to_u64()].kind is .Ident { found.push(key_name(s, name)) }
+                    one = s.nodes[one.to_u64()].next
+                }
+            }
+            at = n.next
+        }
+        b.tops = .Some(found)
+    }
+    let taken = if b.tops is .Some(names) { names.contains(key) } else { false }
+    if taken { b.name(ROOT, b"exports", .Term) } else { ROOT }
 }
 
 /// `module.exports = { a, b: c, d() {}, ...require('./e') }`

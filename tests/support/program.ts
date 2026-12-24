@@ -48,6 +48,8 @@ export interface Import {
   /** What it brings in, or null when it brings in a whole file. */
   unit: Unit | null;
   form: ImportForm | 'reexport' | 'reexport-all';
+  /** Written as `require(…)`. */
+  required: boolean;
 }
 
 type UnitKind = 'function' | 'arrow' | 'method' | 'static';
@@ -55,15 +57,18 @@ type UnitKind = 'function' | 'arrow' | 'method' | 'static';
 type ShellKind = UnitKind | 'main';
 type ImportForm = 'named' | 'aliased' | 'default' | 'namespace' | 'barrel' | 'star' | 'dynamic';
 
+/** How a CommonJS file exports: where it declares, or everything at the end. */
+type CommonStyle = 'inline' | 'object' | 'one by one';
+
 const NAMES = ['load', 'save', 'parse', 'render', 'check'];
 const KINDS: readonly UnitKind[] = ['function', 'arrow', 'method', 'static'];
 const FORMS: readonly ImportForm[] = ['named', 'aliased', 'default', 'namespace', 'barrel', 'star', 'dynamic'];
 const FOLDERS = ['src', 'src/data', 'src/view/parts'];
-const EXTENSIONS = ['.ts', '.tsx', '.js'];
+const EXTENSIONS = ['.ts', '.tsx', '.js', '.cjs'];
 export const MAIN = 'src/main.ts';
 
 interface Plan {
-  files: { folder: string; extension: string; units: { kind: UnitKind; exported: boolean }[] }[];
+  files: { folder: string; extension: string; common: CommonStyle; units: { kind: UnitKind; exported: boolean }[] }[];
   /** Which unit calls which, both as a number to be taken modulo the count. */
   calls: { from: number; to: number; form: ImportForm }[];
   /** What the main file calls. Without any there is no main file. */
@@ -75,6 +80,7 @@ const plans: fc.Arbitrary<Plan> = fc.record({
     fc.record({
       folder: fc.constantFrom(...FOLDERS),
       extension: fc.constantFrom(...EXTENSIONS),
+      common: fc.constantFrom<CommonStyle>('inline', 'object', 'one by one'),
       units: fc.array(fc.record({ kind: fc.constantFrom(...KINDS), exported: fc.boolean() }), {
         minLength: 1,
         maxLength: NAMES.length,
@@ -110,19 +116,19 @@ class Page {
 }
 
 function write(plan: Plan): Program {
-  const shells = plan.files.flatMap(({ folder, extension, units }, at) =>
+  const shells = plan.files.flatMap(({ folder, extension, common, units }, at) =>
     units.map((unit, position): Shell => {
-      return { ...unit, name: NAMES[position]!, file: `${folder}/file${at}${extension}` };
+      return { ...unit, name: NAMES[position]!, file: `${folder}/file${at}${extension}`, common };
     }),
   );
   const main: Shell = { kind: 'main', name: '', exported: false, file: MAIN };
   const pick = (number: number): Shell => shells[number % shells.length]!;
-  const calls = [
+  const wanted = [
     ...plan.calls.map(({ from, to, form }) => ({ from: pick(from), to: pick(to), form })),
     ...plan.starts.map(({ to, form }) => ({ from: main, to: pick(to), form })),
   ];
   const defaults = new Map<string, Shell>();
-  for (const call of calls) {
+  for (const call of wanted) {
     const { from, to, form } = call;
     if (from.file === to.file) continue;
     // A file has one default export at most.
@@ -130,6 +136,19 @@ function write(plan: Plan): Program {
     if (call.form === 'default') defaults.set(to.file, to);
     else to.exported = true;
   }
+
+  // `module.exports = load` cannot be taken apart by an import, only by a `require`. And whoever
+  // holds the whole of such a file holds `load` itself, so nobody does that to reach something else.
+  const calls = wanted.filter(
+    ({ from, to, form }) =>
+      from.file === to.file ||
+      !isCommon(to.file) ||
+      !defaults.has(to.file) ||
+      form === 'default' ||
+      (isCommon(from.file) && ['named', 'aliased'].includes(form)),
+  );
+  for (const shell of shells)
+    shell.inline = isCommon(shell.file) && shell.exported && shell.common === 'inline' && !defaults.has(shell.file);
 
   const units = new Map<Shell, Unit>();
   const imports: Omit<Import, 'unit'>[] = [];
@@ -153,6 +172,7 @@ function write(plan: Plan): Program {
     const local = new Map<(typeof calls)[number], string>();
     const namespaces = new Map<string, string>();
     const known = new Map<string, string>();
+    const required = isCommon(path);
     for (const call of outgoing) {
       const { to, form } = call;
       if (form === 'dynamic') continue;
@@ -162,8 +182,12 @@ function write(plan: Plan): Program {
         const namespace = namespaces.get(to.file) ?? page.freeName('part');
         if (!namespaces.has(to.file)) {
           namespaces.set(to.file, namespace);
-          const line = page.add(`import * as ${namespace} from '${specifier(path, to.file)}';`);
-          note({ file: path, line, target: to.file, form }, null);
+          const line = page.add(
+            required
+              ? `const ${namespace} = require('${specifier(path, to.file)}');`
+              : `import * as ${namespace} from '${specifier(path, to.file)}';`,
+          );
+          note({ file: path, line, target: to.file, form, required }, null);
         }
         name = `${namespace}.${nameOf(to)}`;
       } else if (!name) {
@@ -173,9 +197,13 @@ function write(plan: Plan): Program {
         const wanted = form === 'barrel' ? `Any${nameOf(to)}` : nameOf(to);
         name = page.freeName(form === 'aliased' ? `my${nameOf(to)}` : wanted);
         const target = form === 'barrel' || form === 'star' ? relay : to.file;
-        const named = name === wanted ? `{ ${name} }` : `{ ${wanted} as ${name} }`;
-        const line = page.add(`import ${form === 'default' ? name : named} from '${specifier(path, target)}';`);
-        note({ file: path, line, target, form }, to);
+        const from = `'${specifier(path, target)}'`;
+        const line = page.add(
+          required
+            ? `const ${taken(form, target, wanted, name)} = require(${from});`
+            : `import ${brought(form, wanted, name)} from ${from};`,
+        );
+        note({ file: path, line, target, form, required }, to);
       }
       known.set(key, name);
       local.set(call, name);
@@ -191,11 +219,11 @@ function write(plan: Plan): Program {
         const line =
           to.file !== path && call.form === 'dynamic'
             ? `void import('${specifier(path, to.file)}').then((part) => ${callOf(to, `part.${nameOf(to)}`)});`
-            : `${callOf(to, local.get(call) ?? nameOf(to))};`;
+            : `${callOf(to, local.get(call) ?? (to.inline ? `exports.${nameOf(to)}` : nameOf(to)))};`;
         const at = page.add(indent + line);
         placed.push({ from: unit, to, file: path, line: at });
         if (to.file !== path && call.form === 'dynamic')
-          note({ file: path, line: at, target: to.file, form: 'dynamic' }, null);
+          note({ file: path, line: at, target: to.file, form: 'dynamic', required: false }, null);
       }
       for (const line of closing) page.add(line);
       if (unit.kind === 'main') continue;
@@ -212,18 +240,19 @@ function write(plan: Plan): Program {
         text: page.lines.slice(startLine).join('\n'),
       });
     }
-    if (defaults.has(path)) page.add(`export default ${nameOf(defaults.get(path)!)};`);
+    if (isCommon(path)) for (const line of commonExports(own, defaults.get(path))) page.add(line);
+    else if (defaults.has(path)) page.add(`export default ${nameOf(defaults.get(path)!)};`);
     files[path] = `${page.lines.join('\n')}\n`;
   }
   for (const [path, target] of stars) {
     files[path] = `export * from '${specifier(path, target)}';\n`;
-    note({ file: path, line: 0, target, form: 'reexport-all' }, null);
+    note({ file: path, line: 0, target, form: 'reexport-all', required: false }, null);
   }
   for (const [path, forwarded] of barrels) {
     const page = new Page(path);
     for (const unit of forwarded) {
       const line = page.add(`export { ${nameOf(unit)} as Any${nameOf(unit)} } from '${specifier(path, unit.file)}';`);
-      note({ file: path, line, target: unit.file, form: 'reexport' }, unit);
+      note({ file: path, line, target: unit.file, form: 'reexport', required: false }, unit);
     }
     files[path] = `${page.lines.join('\n')}\n`;
   }
@@ -244,6 +273,33 @@ interface Shell {
   kind: ShellKind;
   exported: boolean;
   file: string;
+  common?: CommonStyle;
+  /** Declared as `exports.name = …`. */
+  inline?: boolean;
+}
+
+export const isCommon = (path: string): boolean => path.endsWith('.cjs');
+
+/** What stands between `import` and `from`. */
+function brought(form: ImportForm, wanted: string, name: string): string {
+  if (form === 'default') return name;
+  return name === wanted ? `{ ${name} }` : `{ ${wanted} as ${name} }`;
+}
+
+/** What stands before `= require(…)`. */
+function taken(form: ImportForm, target: string, wanted: string, name: string): string {
+  if (form === 'default') return isCommon(target) ? name : `{ default: ${name} }`;
+  return name === wanted ? `{ ${name} }` : `{ ${wanted}: ${name} }`;
+}
+
+/** The end of a CommonJS file. */
+function commonExports(own: readonly Shell[], whole: Shell | undefined): string[] {
+  const names = own.filter(({ exported, inline }) => exported && !inline).map(nameOf);
+  if (whole) return [`module.exports = ${nameOf(whole)};`, ...names.map((name) => `module.exports.${name} = ${name};`)];
+  if (names.length === 0) return own.some(({ inline }) => inline) ? [] : ['module.exports = {};'];
+  return own[0]!.common === 'object'
+    ? [`module.exports = { ${names.join(', ')} };`]
+    : names.map((name) => `exports.${name} = ${name};`);
 }
 
 export const isInClass = ({ kind }: { kind: ShellKind }): boolean => kind === 'method' || kind === 'static';
@@ -258,7 +314,8 @@ function callOf(unit: Shell, name: string): string {
 }
 
 function shapeOf(unit: Shell): { opening: string[]; closing: string[]; nameLine: number } {
-  const prefix = unit.exported ? 'export ' : '';
+  if (unit.inline) return inlineShapeOf(unit);
+  const prefix = unit.exported && !isCommon(unit.file) ? 'export ' : '';
   switch (unit.kind) {
     case 'main':
       return { opening: [], closing: [], nameLine: 0 };
@@ -274,8 +331,22 @@ function shapeOf(unit: Shell): { opening: string[]; closing: string[]; nameLine:
   }
 }
 
+/** `exports.name = …` */
+function inlineShapeOf(unit: Shell): { opening: string[]; closing: string[]; nameLine: number } {
+  const target = `exports.${nameOf(unit)} =`;
+  if (!isInClass(unit))
+    return {
+      opening: [`${target} ${unit.kind === 'arrow' ? '() =>' : 'function ()'} {`],
+      closing: ['};'],
+      nameLine: 0,
+    };
+  const modifier = unit.kind === 'static' ? 'static ' : '';
+  const opening = [`${target} class ${nameOf(unit)} {`, `  ${modifier}${unit.name}() {`];
+  return { opening, closing: ['  }', '};'], nameLine: 1 };
+}
+
 function specifier(from: string, to: string): string {
-  const [here, there] = [from.split('/').slice(0, -1), to.replace(/\.\w+$/, '').split('/')];
+  const [here, there] = [from.split('/').slice(0, -1), to.replace(/\.(ts|tsx|js)$/, '').split('/')];
   while (here.length && here[0] === there[0]) {
     here.shift();
     there.shift();

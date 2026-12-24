@@ -1,8 +1,18 @@
 import type { ScipDatabase } from './db.js';
 import { SQLITE_PARAM_BATCH_SIZE } from './scip-mentions.js';
 
-/** `reexport-all`: `export * from`, with or without a name for the whole. */
-type ImportForm = 'import' | 'reexport' | 'reexport-all' | 'require' | 'dynamic-import' | 'type-import';
+/**
+ * `reexport-all`: `export * from`, with or without a name for the whole.
+ * `late-require`: a `require` in a function, which does nothing while the file loads.
+ */
+type ImportForm =
+  | 'import'
+  | 'reexport'
+  | 'reexport-all'
+  | 'require'
+  | 'late-require'
+  | 'dynamic-import'
+  | 'type-import';
 
 /** `asset`: a file that holds no code, such as a stylesheet. `nowhere`: a relative or aliased path that matches no file. */
 type ImportDestination = 'file' | 'package' | 'asset' | 'nowhere';
@@ -32,6 +42,7 @@ const FORMS: readonly (ImportForm | undefined)[] = [
   'type-import',
   undefined,
   'reexport-all',
+  'late-require',
 ];
 const DESTINATIONS: readonly ImportDestination[] = ['file', 'package', 'asset', 'nowhere'];
 
