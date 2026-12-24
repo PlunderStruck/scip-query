@@ -1,12 +1,17 @@
+import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { check, compile } from 'tla';
+import { text } from 'node:stream/consumers';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 
 const model = readFileSync(new URL('./index-file.tla.ts', import.meta.url), 'utf8');
 
+const checker = fileURLToPath(new URL('./check-model.mjs', import.meta.url));
+
 async function verdict(source: string): Promise<string> {
-  const { status, violation } = await check(await compile({ source, fileName: 'index-file.tla.ts' }));
-  return violation ? `${status}: ${violation.name}` : status;
+  const child = spawn(process.execPath, [checker, 'index-file.tla.ts'], { stdio: ['pipe', 'pipe', 'inherit'] });
+  child.stdin.end(source);
+  return (await text(child.stdout)).trim();
 }
 
 describe.concurrent('replacing the index file while others read it', { timeout: 240_000 }, () => {

@@ -18,7 +18,7 @@ pub fn Checker.fits(mut c: Checker, p: project.Program, s0: u32, t0: u32) -> Fit
     let t = c.force(p, t0)
     if s == t || t is ANY | UNKNOWN || s == NEVER { return if t == NEVER && s != NEVER { .No } else { .Yes } }
     if s == ANY { return if t == NEVER { .No } else { .Loose } }
-    if s == UNSURE || t == UNSURE { return .Maybe }
+    if s is UNSURE | GLOBALS || t is UNSURE | GLOBALS { return .Maybe }
     if t == NEVER { return if c.at(s).open { .Maybe } else { .No } }
     let key = mix(pair(s, t), 0x77)
     let known = c.related.get(key)
@@ -63,7 +63,7 @@ fn Checker.fits_now(mut c: Checker, p: project.Program, s: u32, t: u32) -> Fits 
         if bound == UNSURE { return .Maybe }
         if bound == UNKNOWN { return if c.is_empty_object(p, b) { .Maybe } else { .No } }
         let v = c.fits(p, bound, t)
-        return if v is .No { .Maybe } else { v }
+        return if v is .No && !(a.is_ is .Self_ | .Param) { .Maybe } else { v }
     }
     if b.is_ is .Param | .Self_ | .At | .Cond | .KeyOf { return .Maybe }
     if s is UNDEFINED | NULL | VOID { return if t == VOID && s == UNDEFINED { .Yes } else { .No } }
@@ -84,7 +84,7 @@ fn Checker.fits_now(mut c: Checker, p: project.Program, s: u32, t: u32) -> Fits 
             return .No
         }
         .Text | .Digits | .True | .False | .Unique => {
-            if a.is_ is .EnumMember { let v = c.enum_text(p, a.a, a.b); let _ = v; return .No }
+            if a.is_ is .EnumMember { return if b.is_ is .Text | .Digits && c.enum_text(p, a.a, a.b) == b.a { .Yes } else { .No } }
             if a.is_ is .Both { for i in 0..c.size(a.a) { let v = c.fits(p, c.item(a.a, i), t); if v >= .Loose { return v } } }
             return .No
         }
@@ -576,7 +576,29 @@ pub fn Checker.base_named(mut c: Checker, p: project.Program, s: u32, unit: u32,
     0
 }
 
-fn Checker.learn_call(mut c: Checker, p: project.Program, mut g: Guess, s: u32, t: u32, into: bool) {
+/// `list.filter(isDefined)`: a function with type parameters of its own fills them in from what it is going to be called with.
+fn Checker.filled_in(mut c: Checker, p: project.Program, g: Guess, s: u32, t: u32) -> u32 {
+    let a = c.at(s)
+    if !(a.is_ is .Shape) { return s }
+    let own = sig_type_params(p, a)
+    if own.len() == 0 || c.mapped(a.c, a.a, own[0]) != MISSING { return s }
+    let known: u32 = 0
+    for i in 0..g.params.len() { let v = c.settle(p, g, i, true); known = c.with(known, g.unit, g.params[i], if v == MISSING { UNSURE } else { v }) }
+    let inner = Guess.new(a.a, own.clone())
+    for i in 0..sig_params(p, a.a, a.b).len() {
+        let u = c.param_at(p, s, i)
+        let w0 = c.param_at(p, t, i)
+        if u == MISSING || w0 == MISSING || !c.at(u).open { continue }
+        let w = c.swap(p, w0, known)
+        c.learn(p, mut inner, w, u, false)
+    }
+    let m: u32 = 0
+    for i in 0..own.len() { let v = c.settle(p, inner, i, true); if v != MISSING { m = c.with(m, a.a, own[i], v) } }
+    if m == 0 { s } else { c.shape_for_call(p, a, c.joined(m, a.c)) }
+}
+
+fn Checker.learn_call(mut c: Checker, p: project.Program, mut g: Guess, s0: u32, t: u32, into: bool) {
+    let s = if into { s0 } else { c.filled_in(p, g, s0, t) }
     let a = c.at(s)
     let b = c.at(t)
     let params = sig_params(p, b.a, b.b)

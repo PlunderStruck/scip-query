@@ -23,6 +23,35 @@ pub fn Program.follow(p: Program, r: Ref, steps: u32) -> Option<Ref> {
     p.imported(r.unit, s.source, steps + 1)
 }
 
+/// What a name bound in its file stands for. Importing only a value called `Text` leaves the type `Text` to the
+/// global one, and importing only a type leaves the value.
+fn Program.named(p: Program, unit: u32, node: u32, steps: u32) -> Option<Ref> {
+    let u = p.unit(unit)
+    let symbol = u.bound.of[node.to_u64()]
+    let found = p.follow(Ref { unit, symbol }, steps)
+    if (u.bound.symbols[symbol.to_u64()].flags & ts.ALIAS) == 0 { return found }
+    if found is .Some(r) && r.symbol != 0 {
+        let n = u.tree.nodes[node.to_u64()]
+        let wanted = match u.tree.nodes[u.bound.parent[node.to_u64()].to_u64()].kind {
+            .TypeReference => ts.TYPE,
+            .New | .Call | .Access => if n.role is .Expr { ts.VALUE | ts.SPACES } else { ts.ANY },
+            _ => ts.ANY,
+        }
+        if wanted == ts.ANY || (p.meanings(r) & (wanted | ts.ALIAS)) != 0 { return found }
+        if p.globals.get_view(ts.hash_name(ts.text(u.src, n))) is .Some(refs) {
+            for i in 0..refs.len() { if (p.meanings(refs[i]) & wanted) != 0 { return .Some(refs[i]) } }
+        }
+    }
+    found
+}
+
+/// Whether a name stands for a value, a type or a space, wherever it is declared.
+fn Program.meanings(p: Program, r: Ref) -> u32 {
+    let flags: u32 = 0
+    for place in p.places(r) { flags |= p.unit(place.unit).bound.symbols[place.symbol.to_u64()].flags }
+    flags
+}
+
 /// What the `source`th import of a unit names.
 pub fn Program.imported(p: Program, unit: u32, source: u32, steps: u32) -> Option<Ref> {
     let u = p.unit(unit)
@@ -187,10 +216,10 @@ pub fn Program.path(p: Program, unit: u32, node: u32, steps: u32) -> Option<Ref>
     match n.kind {
         .Ident => {
             let symbol = u.bound.of[node.to_u64()]
-            if symbol != 0 { return p.follow(Ref { unit, symbol }, steps + 1) }
+            if symbol != 0 { return p.named(unit, node, steps + 1) }
             let name = ts.hash_name(ts.text(u.src, n))
             if u.bound.common && name == EXPORTS { return .Some(Ref { unit, symbol: 0 }) }
-            if u.library { if p.in_merged_space(unit, node, name, steps) is .Some(found) { return .Some(found) } }
+            if p.in_merged_space(unit, node, name, steps) is .Some(found) { return .Some(found) }
             if p.globals.get_view(name) is .Some(refs) { return .Some(refs[0]) }
             return .None
         }
@@ -209,12 +238,13 @@ pub fn Program.path(p: Program, unit: u32, node: u32, steps: u32) -> Option<Ref>
     .None
 }
 
-/// Inside `namespace N`, whatever other files put in `N` can be named as well.
+/// Inside `namespace N` or `declare module 'n'`, whatever other places put in there can be named as well.
 fn Program.in_merged_space(p: Program, unit: u32, node: u32, name: u64, steps: u32) -> Option<Ref> {
     let b = p.unit(unit).bound
     let at = b.parent[node.to_u64()]
     while at != 0 {
         if p.unit(unit).tree.nodes[at.to_u64()].kind is .Module {
+            if p.module_of_block(unit, at) is .Some(m) { return p.exported(m, name, steps + 1) }
             let decl = b.of[at.to_u64()]
             if decl != 0 {
                 let owner = Ref { unit, symbol: b.decls[decl.to_u64()].symbol }
@@ -224,6 +254,16 @@ fn Program.in_merged_space(p: Program, unit: u32, node: u32, name: u64, steps: u
         at = b.parent[at.to_u64()]
     }
     .None
+}
+
+/// The module a `declare module 'n'` block belongs to.
+fn Program.module_of_block(p: Program, unit: u32, block: u32) -> Option<Module> {
+    let u = p.unit(unit)
+    let label = ts.child(u.tree.nodes, block, .Name)
+    if label == 0 || !(u.tree.nodes[label.to_u64()].kind is .Str) { return .None }
+    let slot = u.bound.of[label.to_u64()].to_u64()
+    if u.bound.is_module && slot < u.links.len() && u.links[slot].found() { return .Some(u.links[slot]) }
+    p.declared_modules.get_cloned(ts.key_name(u.source(), label))
 }
 
 /// A member that needs no type to find: of a module, a namespace, an enum, or a class itself.

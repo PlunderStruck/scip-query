@@ -385,7 +385,7 @@ fn Parser.expression_statement(mut p: Parser) -> u32 {
 fn Parser.for_statement(mut p: Parser) -> u32 {
     let lo = p.s.lo
     p.s.next()
-    p.accept(.Await)
+    let waits = p.accept(.Await)
     p.expect(.LParen)
     let kids = Kids {}
     let init: u32 = 0
@@ -425,7 +425,7 @@ fn Parser.for_statement(mut p: Parser) -> u32 {
     p.expect(.RParen)
     let body = p.statement()
     p.add(mut kids, body, .Body)
-    p.make(kind, lo, kids, 0)
+    p.make(kind, lo, kids, if waits { ASYNC } else { 0 })
 }
 
 /// `for (let of of xs)` and `for (let of = 0; …)`.

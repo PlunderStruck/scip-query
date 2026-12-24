@@ -51,7 +51,9 @@ pub fn Checker.resolve(mut c: Checker, p: project.Program, unit: u32, id: u32) -
     let n = node_of(p, unit, id)
     // From before the callee: one that was cut short leaves this call unclear as well.
     let before = c.cut
-    let callee = c.type_of(p, unit, n.first)
+    let base = called_base(p, unit, n)
+    let made = n.kind is .New || base != 0
+    let callee = c.type_of(p, unit, if base != 0 { kid(p, unit, base, .Expr) } else { n.first })
     // Working out the callee may have led back here.
     let again = c.call_ids.get(key)
     if again != MISSING { return again }
@@ -70,12 +72,12 @@ pub fn Checker.resolve(mut c: Checker, p: project.Program, unit: u32, id: u32) -
         if options.len() > 1 && options.len() <= 8 {
             let out: Vec<u32> = []
             for i in 0..options.len() {
-                let sigs = c.signatures(p, options[i], n.kind is .New)
+                let sigs = c.signatures(p, options[i], made)
                 out.push(c.choose(p, unit, id, n, call, sigs))
             }
             result = c.union(out)
         } else {
-            let sigs = c.signatures(p, t, n.kind is .New)
+            let sigs = c.signatures(p, t, made)
             result = if sigs.len() == 0 { UNSURE } else { c.choose(p, unit, id, n, call, sigs) }
         }
     }
@@ -85,6 +87,16 @@ pub fn Checker.resolve(mut c: Checker, p: project.Program, unit: u32, id: u32) -
     c.leave()
     if c.cut != before && result == UNSURE { c.call_ids.put(key, MISSING) }
     call
+}
+
+/// For `super(…)`, what the class around it extends: the call makes one of those. 0 for any other call.
+fn called_base(p: project.Program, unit: u32, n: ts.Node) -> u32 {
+    if !(node_of(p, unit, n.first).kind is .Super) { return 0 }
+    let s = class_around(p, unit, n.first)
+    if s == 0 { return 0 }
+    let holder = decl_of(p, unit, symbol_of(p, project.Ref { unit, symbol: s }).first).node
+    for h in kids(p, unit, holder, .Heritage) { if (node_of(p, unit, h).flags & ts.GLOBAL) == 0 { return node_of(p, unit, h).first } }
+    0
 }
 
 /// A call inside another's argument means what the outer one makes of it, so that one goes first. Tells whether it had to.
@@ -107,7 +119,7 @@ fn outermost(p: project.Program, unit: u32, id: u32) -> u32 {
             .Paren | .Array | .Object | .PropertyAssignment | .Spread | .SpreadAssignment | .Await | .NonNull | .Satisfies => {}
             .Conditional => { if role is .Cond { return best } }
             .Binary => { if !(n.flags is ts.OP_OR | ts.OP_NULLISH | ts.OP_AND) { return best } }
-            .Call | .New => { if !(role is .Arg) { return best }; best = at }
+            .Call | .New => { if !(role is .Arg) || run_here(p, unit, at) != 0 { return best }; best = at }
             .Arrow | .FunctionExpression => { if !(role is .Body) || kid(p, unit, at, .Type) != 0 { return best } }
             .Return => {
                 let f = up(p, unit, at)
@@ -121,6 +133,14 @@ fn outermost(p: project.Program, unit: u32, id: u32) -> u32 {
         at = up(p, unit, at)
     }
     best
+}
+
+/// The function of `((it) => …)(value)`, whose parameters get their types from the values instead of asking for some; or 0.
+fn run_here(p: project.Program, unit: u32, call: u32) -> u32 {
+    let at = node_of(p, unit, call).first
+    if !(node_of(p, unit, call).kind is .Call && node_of(p, unit, at).kind is .Paren) { return 0 }
+    while node_of(p, unit, at).kind is .Paren { at = node_of(p, unit, at).first }
+    if node_of(p, unit, at).kind is .Arrow | .FunctionExpression { at } else { 0 }
 }
 
 /// Whether an argument needs the parameter's type to know its own.
@@ -212,7 +232,8 @@ fn Checker.choose(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts.
     let args = c.call_arguments(p, unit, id, n)
     let spread = false
     for a in args { if a.spread { spread = true } }
-    let given = c.arguments(p, unit, id, 0)
+    let base = called_base(p, unit, n)
+    let given = c.arguments(p, unit, if base != 0 { base } else { id }, 0)
     let fitting: Vec<u32> = []
     for s in sigs {
         let q = c.at(s)
@@ -453,6 +474,7 @@ fn Checker.learn_in_order(mut c: Checker, p: project.Program, unit: u32, call: u
     for k in kids(p, unit, id, .Member) {
         let n = node_of(p, unit, k)
         if n.kind is .SpreadAssignment { continue }
+        c.give_known(p, unit, call, if n.kind is .PropertyAssignment { kid(p, unit, k, .Init) } else { k })
         let name = ts.key_name(p.unit(unit).source(), kid(p, unit, k, .Name))
         if name == 0 { continue }
         let q = c.property(p, want, name)
@@ -466,6 +488,37 @@ fn Checker.learn_in_order(mut c: Checker, p: project.Program, unit: u32, call: u
         let g = c.calls[call.to_u64()].guess.clone_of()
         c.learn(p, mut g, have, asked, false)
         c.calls[call.to_u64()].guess = move g
+    }
+}
+
+/// Tell the functions in a member what their parameters are, as far as the arguments before it settle that.
+/// Once the member itself has been learned from, it would only find itself.
+fn Checker.give_known(mut c: Checker, p: project.Program, unit: u32, call: u32, id: u32) {
+    let n = node_of(p, unit, id)
+    match n.kind {
+        .Paren => c.give_known(p, unit, call, n.first),
+        .Object => for k in kids(p, unit, id, .Member) {
+            let m = node_of(p, unit, k)
+            if m.kind is .PropertyAssignment { c.give_known(p, unit, call, kid(p, unit, k, .Init)) } else if m.kind is .Method { c.give_known(p, unit, call, k) }
+        },
+        .Arrow | .FunctionExpression | .Method => {
+            if !c.depends(p, unit, id) { return }
+            let sig = c.expected_signature(p, unit, id, false)
+            if sig == UNSURE { return }
+            let blank: u32 = 0
+            for q in c.calls[call.to_u64()].guess.params.clone() { blank = c.with(blank, c.calls[call.to_u64()].guess.unit, q, UNSURE) }
+            let i: u64 = 0
+            for q in kids(p, unit, id, .Param) {
+                if is_this(p, unit, q) { continue }
+                let key = pair(unit, q)
+                if kid(p, unit, q, .Type) == 0 && c.given.get(key) == MISSING {
+                    let t = if node_of(p, unit, q).has(ts.REST) { c.rest_param(p, sig, i) } else { c.param_at(p, sig, i) }
+                    if t != MISSING && t != UNSURE && c.swap(p, t, blank) == t { c.given.put(key, t) }
+                }
+                i += 1
+            }
+        }
+        _ => {}
     }
 }
 
@@ -488,6 +541,7 @@ fn Checker.could_be_called(mut c: Checker, p: project.Program, unit: u32, id: u3
         if q.is_ is .Shape | .Named { if c.signatures(p, want, false).len() != 0 && c.names_of(p, want) == 0 { return .No } }
         return c.object_could_be(p, unit, id, want)
     }
+    if n.kind is .Array { return c.list_could_be(p, unit, id, want) }
     if !(n.kind is .Arrow | .FunctionExpression | .Method) { return .Maybe }
     let q = c.at(want)
     if q.is_ is .Param | .At | .Cond | .Unsure { return .Maybe }
@@ -502,6 +556,33 @@ fn Checker.could_be_called(mut c: Checker, p: project.Program, unit: u32, id: u3
         if theirs.len() >= least || (theirs.len() != 0 && node_of(p, w.a, theirs[theirs.len() - 1]).has(ts.REST)) { return .Yes }
     }
     .No
+}
+
+/// The same for a list literal with such functions in it.
+fn Checker.list_could_be(mut c: Checker, p: project.Program, unit: u32, id: u32, want: u32) -> Fits {
+    let options = c.options(want)
+    let best: Fits = .No
+    for i in 0..options.len() {
+        let q = c.at(options[i])
+        if q.is_ is .String | .Number | .Boolean | .True | .False | .Text | .Digits | .Undefined | .Null | .Void { continue }
+        if !c.is_array(q) {
+            // No list can be called.
+            if c.signatures(p, options[i], false).len() == 0 { best = .Maybe }
+            continue
+        }
+        let each = c.item(q.c, 0)
+        let v: Fits = .Yes
+        let e = node_of(p, unit, id).first
+        while e != 0 {
+            if node_of(p, unit, e).kind is .Spread | .Omitted { v = worse(v, .Maybe) }
+            else if c.depends(p, unit, e) { v = worse(v, c.could_be_called(p, unit, e, each)) }
+            else { let t = c.type_of(p, unit, e); v = worse(v, c.fits(p, t, each)) }
+            e = node_of(p, unit, e).next
+        }
+        if v is .Yes { return .Yes }
+        if v > best { best = v }
+    }
+    best
 }
 
 /// The same for an object literal with such functions in it: what it lacks or has wrong already rules a signature out.
@@ -838,6 +919,13 @@ fn Checker.expected_result(mut c: Checker, p: project.Program, unit: u32, id: u3
 }
 
 fn Checker.expected_argument(mut c: Checker, p: project.Program, unit: u32, call_node: u32, n: ts.Node, id: u32, open: bool) -> u32 {
+    let run = run_here(p, unit, call_node)
+    if run != 0 {
+        let place: u64 = 0
+        for a in kids(p, unit, call_node, .Arg) { if a == id { break }; place += 1 }
+        let params = kids(p, unit, run, .Param)
+        if place < params.len() && kid(p, unit, params[place], .Type) == 0 { return MISSING }
+    }
     let call = c.resolve(p, unit, call_node)
     if call == MISSING { return MISSING }
     let sig = c.calls[call.to_u64()].sig
@@ -879,13 +967,35 @@ fn Checker.expected_mapper(mut c: Checker, p: project.Program, call: u32, done: 
     c.ordered(out)
 }
 
+/// `min(cursors, by((it) => it.line))`: what the call around already knows from its other arguments.
+/// What it does not know yet becomes a parameter of nobody, as its own may be the very ones the inner call has.
+fn Checker.with_learned(mut c: Checker, p: project.Program, unit: u32, id: u32, t0: u32) -> u32 {
+    let t = t0
+    let at = up(p, unit, id)
+    while at != 0 && c.at(t).open {
+        let k = node_of(p, unit, at).kind
+        if k is .Call | .New {
+            let call = c.call_ids.get(pair(unit, at))
+            if call != MISSING && c.calls[call.to_u64()].mapper == 0 && !c.calls[call.to_u64()].done {
+                let g = c.calls[call.to_u64()].guess.clone_of()
+                let m: u32 = 0
+                for i in 0..g.params.len() { let v = c.settle(p, g, i, true); m = c.with(m, g.unit, g.params[i], if v is MISSING | UNSURE { c.param(0, 0) } else { v }) }
+                if m != 0 { t = c.swap(p, t, m) }
+            }
+        }
+        at = up(p, unit, at)
+    }
+    t
+}
+
 /// What the place a call is written in suggests its type parameters are.
 fn Checker.hint_of(mut c: Checker, p: project.Program, call: u32) -> u32 {
     let at = call.to_u64()
     let known = c.calls[at].hint
     if known != MISSING { return known }
     c.calls[at].hint = 0
-    let wanted = c.expected(p, c.calls[at].unit, c.calls[at].node, true)
+    let raw = c.expected(p, c.calls[at].unit, c.calls[at].node, true)
+    let wanted = if raw != MISSING && c.at(raw).open { c.with_learned(p, c.calls[at].unit, c.calls[at].node, raw) } else { raw }
     if wanted is MISSING | UNSURE | ANY | UNKNOWN { return 0 }
     let sig = c.calls[at].sig
     let result = c.returned(p, sig)
@@ -894,10 +1004,13 @@ fn Checker.hint_of(mut c: Checker, p: project.Program, call: u32) -> u32 {
     c.learn(p, mut g, wanted, result, false)
     let out: Vec<u32> = []
     for i in 0..g.params.len() {
-        if g.seen[i].len() == 0 { continue }
+        if g.seen[i].len() == 0 && g.taken[i].len() == 0 { continue }
+        let v = if g.seen[i].len() != 0 { c.union(g.seen[i].clone()) } else { c.both(g.taken[i].clone()) }
+        // The call around knows nothing about it yet either.
+        if v == c.param(0, 0) { continue }
         out.push(g.unit)
         out.push(g.params[i])
-        out.push(c.union(g.seen[i].clone()))
+        out.push(v)
     }
     let m = c.ordered(out)
     c.calls[at].hint = m

@@ -20,21 +20,22 @@ pub struct Told {
 /// Work out every name of a unit that depends on types.
 pub fn Checker.members(mut c: Checker, p: project.Program, id: u32) -> Told {
     let started = std.perf.now_ns()
-    c.fuel = FUEL
     c.depth = 0
     let told = Told { unit: id, mentions: [], kept: [], unsure: [], steps: 0, spent: false, took: 0, worst: 0, worst_steps: 0 }
     c.members_in(p, mut told, id, p.unit(id).tree.root)
-    told.steps = FUEL - c.fuel
-    told.spent = c.fuel == 0
     told.took = std.perf.now_ns() - started
     told
 }
 
 /// Outer nodes come first: a call has to settle before anything inside its arguments is asked for.
 fn Checker.members_in(mut c: Checker, p: project.Program, mut told: Told, id: u32, node: u32) {
-    let before = c.fuel
+    let allowed = std.num.min(FUEL, FILE_FUEL - told.steps)
+    c.fuel = allowed
     c.member_at(p, mut told, id, node)
-    if before - c.fuel > told.worst_steps { told.worst_steps = before - c.fuel; told.worst = node }
+    let used = allowed - c.fuel
+    told.steps += used
+    if c.fuel == 0 { told.spent = true }
+    if used > told.worst_steps { told.worst_steps = used; told.worst = node }
     let at = node_of(p, id, node).first
     while at != 0 { c.members_in(p, mut told, id, at); at = node_of(p, id, at).next }
 }
@@ -136,7 +137,9 @@ fn Checker.keeps_its_type(mut c: Checker, p: project.Program, unit: u32, object:
         let n = node_of(p, unit, at)
         match n.kind {
             .Satisfies => return true,
-            .Paren | .NonNull | .PropertyAssignment | .Object | .Array | .Conditional | .Binary | .Return | .Block | .If => {}
+            // `given ?? { … }`: nothing but the value next to it asks for that shape.
+            .Binary => { if n.flags is ts.OP_OR | ts.OP_NULLISH && node_of(p, unit, from).role is .Right && c.expected(p, unit, at, false) == MISSING { return true } }
+            .Paren | .NonNull | .PropertyAssignment | .Object | .Array | .Conditional | .Return | .Block | .If => {}
             .As | .TypeAssertion => { if !says(p, unit, kid(p, unit, at, .Type), b"const") { return false } }
             .Arrow | .FunctionExpression | .Method => { if kid(p, unit, at, .Type) != 0 { return false } }
             .Call | .New => {

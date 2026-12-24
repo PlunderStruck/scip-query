@@ -217,7 +217,7 @@ fn Checker.mapped_prop(mut c: Checker, p: project.Program, t: u32, n: Type, sour
     let from = ABSENT
     if source != MISSING {
         let o = c.at(k)
-        if o.is_ is .Text | .Digits { from = c.property(p, source, c.hash(o.a)) }
+        if o.is_ is .Text | .Digits | .EnumMember | .Unique { from = c.property(p, source, c.key_of(p, k)) }
         if from == UNSURE_PROP { return UNSURE_PROP }
     }
     c.mapped_prop_from(t, from, k, flags)
@@ -311,15 +311,8 @@ fn Checker.indexed_here(mut c: Checker, p: project.Program, t0: u32, k0: u32) ->
         return c.union(out)
     }
     match q.is_ {
-        .Text | .Digits => {
-            let prop = c.property(p, t, c.hash(q.a))
-            if prop == ABSENT { return UNSURE }
-            c.type_of_prop(p, prop)
-        }
-        .EnumMember => {
-            let v = c.enum_text(p, q.a, q.b)
-            if v == MISSING { return UNSURE }
-            let prop = c.property(p, t, c.hash(v))
+        .Text | .Digits | .EnumMember | .Unique => {
+            let prop = c.property(p, t, c.key_of(p, k))
             if prop == ABSENT { UNSURE } else { c.type_of_prop(p, prop) }
         }
         .Named => {
@@ -401,7 +394,7 @@ fn Checker.element_by_here(mut c: Checker, p: project.Program, given: u32, how: 
         .Unsure => return UNSURE,
         .Never => return NEVER,
         .String | .Text | .Pattern => return STRING,
-        .Tuple => { let all = c.taken(n.a); return c.union(all) }
+        .Tuple => { let all = c.taken(n.a); let one = c.union(all); return if how == ASYNC_ITERATOR { c.awaited(p, one) } else { one } }
         .Union => {
             let options = c.taken(n.a)
             let out: Vec<u32> = []
@@ -413,7 +406,12 @@ fn Checker.element_by_here(mut c: Checker, p: project.Program, given: u32, how: 
         _ => {}
     }
     let method = c.property(p, t, how)
-    if method == ABSENT || method == UNSURE_PROP { return if how == ASYNC_ITERATOR { c.element_by(p, t, ITERATOR) } else { UNSURE } }
+    if method == ABSENT || method == UNSURE_PROP {
+        if how != ASYNC_ITERATOR { return UNSURE }
+        // `for await` also takes a list of promises, and waits for each.
+        let one = c.element_by(p, t, ITERATOR)
+        return c.awaited(p, one)
+    }
     let f = c.type_of_prop(p, method)
     let sigs = c.signatures(p, f, false)
     if sigs.len() == 0 { return UNSURE }

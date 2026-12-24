@@ -85,7 +85,57 @@ export class Box<T> {
     return [this.held];
   }
 }
+export const isDefined = <T>(value: T | null | undefined): value is T => value != null;
+export enum Slot {
+  Left = 'left',
+  Third = 3,
+  Fourth,
+}
+export const mark = Symbol('mark');
+export const word = 'word';
+export interface Slots<T> {
+  [Slot.Left]: T;
+  [Slot.Third]: T[];
+  [Slot.Fourth]: () => T;
+  [mark]: T;
+  [word]: T;
+}
+export function slots<T>(value: T): Slots<T> {
+  return { [Slot.Left]: value, [Slot.Third]: [value], [Slot.Fourth]: () => value, [mark]: value, [word]: value };
+}
+export class Base<T> {
+  readonly of: T;
+  constructor(options: { of: T; check: (value: T) => unknown }) {
+    this.of = options.of;
+  }
+}
+export function task<T, R>(options: {
+  input: T;
+  run: (input: T) => R;
+  done?: (result: R) => unknown;
+}): { input: T; result: R } {
+  return { input: options.input, result: options.run(options.input) };
+}
+export declare function compareBy<T, K>(keyOf: (one: T) => K, keys?: (a: K, b: K) => number): (a: T, b: T) => number;
+export function each<T>(value: T, run: (value: T) => unknown): T;
+export function each<T>(value: T, runs: ReadonlyArray<(value: T) => unknown>): T[];
+export function each<T>(value: T): T | T[] {
+  return value;
+}
+export class Chain<T> {
+  constructor(readonly held: T) {}
+  first<U>(this: Chain<readonly U[]>): U;
+  first(this: Chain<T>): T;
+  first(): unknown {
+    return this.held;
+  }
+}
+/** A value with the name of a type that everyone has. */
+export const Iterable = 'not a type';
 `;
+const KIT_NAMES = [
+  ...KIT.matchAll(/^export (?:declare )?(?:async )?(?:const|function|enum|interface|class) (\w+)/gm),
+].map(([, name]) => name!);
 
 /** Turns a list of numbers into a program. When the list runs out everything is the first option, which is the simplest. */
 class Writer {
@@ -141,9 +191,11 @@ class Writer {
 
     const result: Record<string, string> = { [KIT_PATH]: KIT };
     for (const file of files) result[file] = this.#typesIn(file);
+    const everywhere: Value[] = [];
     for (let at = 0; at < 2; at++) {
       const functions: string[] = [];
-      for (let left = 1 + this.#choose(3); left > 0; left--) functions.push(this.#function());
+      if (this.#choose(3) === 2) functions.push(this.#globals(everywhere));
+      for (let left = 1 + this.#choose(3); left > 0; left--) functions.push(this.#function(everywhere));
       const body = functions.join('\n');
       result[`src/use${at}.ts`] = this.#importing(body, `src/use${at}.ts`);
     }
@@ -248,8 +300,8 @@ class Writer {
   #importing(text: string, path: string): string {
     const words = new Set(text.match(/\w+/g));
     const from = new Map<string, string[]>();
-    const kit = ['given', 'same', 'firstOf', 'pick', 'apply', 'groupBy', 'mapValues', 'retry', 'Box'];
-    const known = [...this.#shapes, ...this.#variants, ...kit.map((name) => ({ name, file: KIT_PATH }))];
+    const kit = [...new Set(KIT_NAMES)].map((name) => ({ name, file: KIT_PATH }));
+    const known = [...this.#shapes, ...this.#variants, ...kit];
     for (const { name, file } of known)
       if (file !== path && words.has(name)) from.set(file, [...(from.get(file) ?? []), name]);
     const imports = [...from].map(([file, names]) => `import { ${names.join(', ')} } from './${file.slice(4, -3)}';`);
@@ -258,13 +310,30 @@ class Writer {
 
   // Code
 
-  #function(): string {
+  /** Something that every file has without an import. */
+  #globals(everywhere: Value[]): string {
+    const [variable, member] = [this.#name('global'), this.#name('member')];
+    const [first, second] = [this.#type(1, null), this.#type(1, null)];
+    everywhere.push(
+      { text: variable, type: first },
+      { text: `globalThis.${variable}`, type: first },
+      { text: `window.${member}`, type: second },
+    );
+    return [
+      'declare global {',
+      `  var ${variable}: ${this.#written(first)};`,
+      `  interface Window {\n    ${member}: ${this.#written(second)};\n  }`,
+      '}\n',
+    ].join('\n');
+  }
+
+  #function(everywhere: readonly Value[]): string {
     const parameters = Array.from({ length: 1 + this.#choose(3) }, () => {
       const type = this.#type(2, null);
       return { text: this.#name('given'), type };
     });
     const list = parameters.map(({ text, type }) => `${text}: ${this.#written(type)}`).join(', ');
-    const body = this.#statements([...parameters], 2 + this.#choose(5), '  ', 0);
+    const body = this.#statements([...everywhere, ...parameters], 2 + this.#choose(5), '  ', 0);
     return `export async function ${this.#name('run')}(${list}) {\n${body}}\n`;
   }
 
@@ -277,6 +346,10 @@ class Writer {
       const value = this.#value(known, this.#choose(5));
       const { type } = value;
       const pick = this.#choose(4);
+      if (this.#choose(6) === 5) {
+        known.push(this.#longWay(value, add, inside));
+        continue;
+      }
       if (pick === 0 || depth > 2) {
         const name = this.#name('it');
         add(`const ${name} = ${value.text};`);
@@ -346,6 +419,42 @@ class Writer {
       }
     }
     return text;
+  }
+
+  /** Hands a value on through statements that give it its type only as a whole. */
+  #longWay({ text, type }: Value, add: (line: string) => void, inside: (more: Value[]) => string): Value {
+    const [name, other] = [this.#name('it'), this.#name('Local')];
+    switch (this.#choose(4)) {
+      case 0: {
+        const list = this.#name('list');
+        add(`const ${list} = [];`);
+        add(this.#choose(2) === 0 ? `${list}.push(${text});` : `${list}[0] = ${text};`);
+        // Inside a function the compiler does not know yet what the list will hold.
+        add(`const ${name} = ${list};`);
+        return { text: name, type: { is: 'array', of: type } };
+      }
+      case 1: {
+        add(`const ${name} = ${text};`);
+        const check = this.#callback(type);
+        add(`class ${other} extends Base<${this.#written(type)}> {`);
+        add(`  constructor() {\n super({ of: ${name}, check: ${check.text} });\n }`);
+        add('}');
+        return { text: `new ${other}().of`, type };
+      }
+      case 2:
+        add(`class ${other} {`);
+        add(`  constructor(readonly held: ${this.#written(type)}) {}`);
+        add('  take() {\n return this.held;\n }');
+        add('}');
+        add(`const ${name} = new ${other}(${text});`);
+        return { text: `${name}.take()`, type };
+      default: {
+        const one = this.#name('one');
+        add(`for await (const ${one} of [${text}]) ${inside([{ text: one, type: awaited(type) }])}`);
+        add(`const ${name} = ${text};`);
+        return { text: name, type };
+      }
+    }
   }
 
   #useField(name: string, shape: Shape, add: (line: string) => void): void {
@@ -428,6 +537,12 @@ class Writer {
           () => ({ text: `${text}.at(-1)!`, type: withoutMaybe(of) }),
           () => ({ text: `firstOf(${text})!`, type: withoutMaybe(of) }),
           () => ({ text: `[...${text}]`, type }),
+          () => ({ text: `[...(${text} as Iterable<${this.#written(of)}>)]`, type }),
+          () => ({ text: `${text}.filter(isDefined)`, type: { is: 'array', of: withoutMaybe(of) } }),
+          () => ({ text: `${text}.map(same)`, type }),
+          () => ({ text: `${text}.map(Box.of)`, type: { is: 'array', of: { is: 'box', of } } }),
+          () => ({ text: `[...${text}].sort(compareBy(${this.#callback(of).text}))`, type }),
+          () => ({ text: `new Chain(${text}).first()`, type: of }),
           () => ({ text: `${text}.slice(1)`, type }),
           () => ({ text: `new Set(${text})`, type: { is: 'set', of } }),
           () => ({ text: `Promise.all(${text})`, type: { is: 'promise', of: { is: 'array', of: awaited(of) } } }),
@@ -492,6 +607,14 @@ class Writer {
           // In `a?.b!.c` the whole chain still ends where `a` is missing.
           () => ({ text: text.includes('?.') ? `(${text})!` : `${text}!`, type: inside }),
           () => ({ text: `(${text} ?? given<${this.#written(inside)}>())`, type: inside }),
+          ...(inside.is === 'object' && fields.length === this.#members(inside.shape).size && fields.length > 0
+            ? [
+                () => {
+                  const parts = fields.map(([name, of]) => `${name}: given<${this.#written(of)}>()`);
+                  return { text: `(${text} ?? { ${parts.join(', ')} })`, type: inside };
+                },
+              ]
+            : []),
           ...fields.map(([name, of]) => () => ({
             text: `${text}?.${name}`,
             type: of.is === 'maybe' || of.is === 'partial' ? of : ({ is: 'maybe', of } as const),
@@ -536,6 +659,25 @@ class Writer {
         const change = this.#callback(type);
         return { text: `apply(${text}, ${change.text})`, type: change.type };
       },
+      () => {
+        const change = this.#callback(type);
+        return { text: `(${change.text})(${text})`, type: change.type };
+      },
+      () => {
+        const run = this.#callback(type);
+        const done = this.#choose(2) === 0 ? '' : `, done: ${this.#callback(run.type).text}`;
+        const fields = new Map([
+          ['input', type],
+          ['result', run.type],
+        ]);
+        return { text: `task({ input: ${text}, run: ${run.text}${done} })`, type: { is: 'literal', fields } };
+      },
+      () => ({ text: `each(${text}, ${this.#callback(type).text})`, type }),
+      () => ({ text: `each(${text}, [${this.#callback(type).text}])`, type: { is: 'array', of: type } }),
+      () => ({ text: `slots(${text})[${this.#one(['Slot.Left', 'mark', 'word'])}]`, type }),
+      () => ({ text: `slots(${text}).word`, type }),
+      () => ({ text: `slots(${text})[Slot.Third]`, type: { is: 'array', of: type } }),
+      () => ({ text: `slots(${text})[Slot.Fourth]()`, type }),
       () => ({ text: `Box.of(${text})`, type: { is: 'box', of: type } }),
       () => ({ text: `new Box(${text})`, type: { is: 'box', of: type } }),
       () => ({ text: `[${text}]`, type: { is: 'array', of: type } }),

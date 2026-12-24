@@ -43,6 +43,8 @@ export function compareResolution(
   const declaredAt = (symbol: ts.Symbol | undefined): string[] =>
     (symbol?.declarations ?? []).flatMap((declaration) => {
       if (!own.has(declaration.getSourceFile())) return [];
+      // `{ [key: string]: … }` allows a name without declaring one.
+      if (ts.isTypeLiteralNode(declaration) || ts.isIndexSignatureDeclaration(declaration)) return [];
       return ts.isSourceFile(declaration)
         ? pathIn(declaration)
         : placeOf(ts.getNameOfDeclaration(declaration) ?? declaration);
@@ -63,7 +65,12 @@ export function compareResolution(
     const kind = compiler.length === 0 ? 'invented' : found.length === 0 ? 'missed' : 'wrong';
     result.disagreements.push({ kind, place, name: node.text, compiler, engine: found });
   };
-  for (const file of files) if (chosen(pathIn(file))) visit(file);
+  for (const file of files) {
+    if (!chosen(pathIn(file))) continue;
+    // Some answers depend on what the compiler was asked before. After checking a file they are what an editor shows.
+    program.getSemanticDiagnostics(file);
+    visit(file);
+  }
   return result;
 }
 
@@ -91,7 +98,7 @@ function enginePlaces(db: ScipDatabase, files: readonly string[]): (place: strin
     for (const { symbol, startLine, startChar, definition } of fileOccurrences(db, file) ?? []) {
       const name = symbol.startsWith('local ') ? `${file} ${symbol}` : symbol;
       const place = `${file}:${startLine}:${startChar}`;
-      if (definition) add(declared, name, symbol.endsWith('/') ? file : place);
+      if (definition) add(declared, name, symbol.endsWith('/') && startLine + startChar === 0 ? file : place);
       else add(used, place, name);
     }
   // `new Store()` names the constructor for the engine and the class for the compiler.

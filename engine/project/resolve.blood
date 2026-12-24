@@ -110,6 +110,8 @@ fn Program.settle_globals(mut p: Program) {
             if p.declared_modules.get_cloned(p.units[i].bound.specifiers[k].hash) is .Some(m) { p.units[i].links[k] = m }
         }
     }
+    let again = std.mem.take(mut p.repeated)
+    for block in again { p.merge_block(block.0, block.1) }
     let blocks = std.mem.take(mut p.adding)
     p.merge_all(blocks)
 }
@@ -311,7 +313,7 @@ fn Program.settled(p: Program, path: str) -> str needs { std.sys.Fs } { within(p
 
 /// Folder whose `node_modules` the unit's imports are searched from.
 fn Program.modules_near(p: Program, u: Unit) -> str {
-    if u.library { return folder_of(u.path) }
+    if u.library { return folder_of(join(p.root, u.path)) }
     let full = join(p.root, u.path)
     for folder in p.module_roots {
         if full.len() > folder.len() && full.starts_with(folder) && full.byte(folder.len()) == '/' { return folder.clone() }

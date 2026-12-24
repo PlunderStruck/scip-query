@@ -124,17 +124,22 @@ fn Program.merge_all(mut p: Program, blocks: Vec<Ref>) {
         }
         if target == here { continue }
         p.additions.push_entry(target, here)
-        let at = p.unit(block.unit).bound.tables[table.to_u64()].first
-        while at != 0 {
-            let s = p.unit(block.unit).bound.symbols[at.to_u64()]
-            if (s.flags & ts.ALIAS) == 0 {
-                if p.exported(target, s.name, 0) is .Some(known) {
-                    let added = Ref { unit: block.unit, symbol: at }
-                    if known != added && known.symbol != 0 { p.merge([known, added]) }
-                }
+        p.merge_block(target, here)
+    }
+}
+
+/// What a block declares again is the same thing as what its module already has.
+fn Program.merge_block(mut p: Program, target: Module, here: Module) {
+    let at = p.unit(here.unit).bound.tables[here.table.to_u64()].first
+    while at != 0 {
+        let s = p.unit(here.unit).bound.symbols[at.to_u64()]
+        if (s.flags & ts.ALIAS) == 0 {
+            if p.exported(target, s.name, 0) is .Some(known) {
+                let added = Ref { unit: here.unit, symbol: at }
+                if known != added && known.symbol != 0 { p.merge([known, added]) }
             }
-            at = s.sibling
         }
+        at = s.sibling
     }
 }
 

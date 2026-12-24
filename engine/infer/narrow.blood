@@ -14,6 +14,8 @@ pub struct Facts {
     marks: Vec<u8>
     this_tested: bool
     assigned: Vec<Assigned>
+    /// What `list.push(value)` and `list[i] = value` put into a list that starts out as `[]`.
+    grown: Vec<Assigned>
     fields: Vec<OwnField>
 }
 
@@ -23,7 +25,7 @@ fn Checker.facts_of(mut c: Checker, p: project.Program, unit: u32) -> u64 {
     let known = c.fact_ids.get(key)
     if known != MISSING { return known.to_u64() }
     let u = p.unit(unit)
-    let f = Facts { unit, marks: Vec.filled(u.bound.symbols.len(), 0), this_tested: false, assigned: [], fields: [] }
+    let f = Facts { unit, marks: Vec.filled(u.bound.symbols.len(), 0), this_tested: false, assigned: [], grown: [], fields: [] }
     for i in 1..u.tree.nodes.len() {
         let n = u.tree.nodes[i]
         match n.kind {
@@ -39,8 +41,17 @@ fn Checker.facts_of(mut c: Checker, p: project.Program, unit: u32) -> u64 {
                     let s = u.bound.of[n.first.to_u64()]
                     if s != 0 { f.marks[s.to_u64()] = f.marks[s.to_u64()] | 2; f.assigned.push(Assigned { symbol: s, value: left.next, node: i.to_u32() }) }
                 } else {
+                    if left.kind is .ElementAccess && n.flags == ts.OP_ASSIGN { let s = starts_empty(u, left.first); if s != 0 { f.grown.push(Assigned { symbol: s, value: left.next, node: i.to_u32() }) } }
                     if left.kind is .Access && n.flags == ts.OP_ASSIGN && u.tree.nodes[left.first.to_u64()].kind is .This { if own_field(u, i.to_u32(), left) is .Some(o) { f.fields.push(o) } }
                     note_names(u, n.first, mut f)
+                }
+            }
+            .Call => {
+                let callee = u.tree.nodes[n.first.to_u64()]
+                if callee.kind is .Access && adds(u, ts.child(u.tree.nodes, n.first, .Name)) {
+                    let s = starts_empty(u, callee.first)
+                    let at = callee.next
+                    while s != 0 && at != 0 { if u.tree.nodes[at.to_u64()].role is .Arg { f.grown.push(Assigned { symbol: s, value: at, node: i.to_u32() }) }; at = u.tree.nodes[at.to_u64()].next }
                 }
             }
             // `assert(x)` and `if (!x) return`-like helpers.
@@ -52,6 +63,24 @@ fn Checker.facts_of(mut c: Checker, p: project.Program, unit: u32) -> u64 {
     c.facts.push(move f)
     c.fact_ids.put(key, at.to_u32())
     at
+}
+
+/// Whether a method name is one that puts its arguments into a list.
+fn adds(u: view project.Unit, name: u32) -> bool {
+    let t = ts.text(u.src, u.tree.nodes[name.to_u64()])
+    t.len() is 4 | 7 && (std.slice.eq(t, b"push") || std.slice.eq(t, b"unshift"))
+}
+
+/// The variable a name stands for when it was declared as `= []` and nothing more, or 0.
+fn starts_empty(u: view project.Unit, id: u32) -> u32 {
+    let nodes = u.tree.nodes
+    if !(nodes[id.to_u64()].kind is .Ident) { return 0 }
+    let s = u.bound.of[id.to_u64()]
+    if s == 0 { return 0 }
+    let d = u.bound.decls[u.bound.symbols[s.to_u64()].first.to_u64()].node
+    if !(nodes[d.to_u64()].kind is .VarDecl) || ts.child(nodes, d, .Type) != 0 { return 0 }
+    let init = nodes[ts.child(nodes, d, .Init).to_u64()]
+    if init.kind is .Array && init.first == 0 { s } else { 0 }
 }
 
 fn own_field(u: view project.Unit, id: u32, left: ts.Node) -> Option<OwnField> {

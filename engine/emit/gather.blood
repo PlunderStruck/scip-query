@@ -124,7 +124,9 @@ fn place_of(u: project.Unit, d: ts.Decl, n: ts.Node) -> (u32, u32) {
         if n.kind is .VarDecl | .BindingElement && (u.bound.symbols[d.symbol.to_u64()].flags & ts.ALIAS) != 0 { return (0, 0) }
         if n.kind is .FunctionExpression || (n.kind is .ClassExpression && !d.text.exists()) { return (0, 0) }
         let name = nodes[d.name.to_u64()]
-        return if name.kind is .Ident | .PrivateIdent | .Str | .TemplateFull { (name.lo, name.hi) } else { (0, 0) }
+        // `[Symbol.iterator]() { … }` of a class or an interface
+        let computed = name.kind is .ComputedName && n.role is .Member && !(nodes[u.bound.parent[d.node.to_u64()].to_u64()].kind is .Object)
+        return if computed || name.kind is .Ident | .PrivateIdent | .Str | .TemplateFull { (name.lo, name.hi) } else { (0, 0) }
     }
     if n.kind is .Constructor {
         let at = find(u.src, n.lo, n.hi, b"constructor")
@@ -159,7 +161,9 @@ fn mention(p: project.Program, mut spots: Vec<Spot>, id: u32, m: project.Mention
     if target.symbol == 0 { spots.push(Spot { lo: n.lo, hi: n.hi, use_: module_use(p.unit(id), m.node, use_), unit: target.unit, decl: 0 }); return }
     if built(p, id, m.node) {
         let own = p.constructor_of(target)
-        if own.symbol != 0 { target = own }
+        // A class only its own file can mention is known by its name alone.
+        let b = p.unit(own.unit).bound
+        if own.symbol != 0 && b.decls[b.symbols[own.symbol.to_u64()].first.to_u64()].text.exists() { target = own }
     }
     let flags = p.unit(target.unit).bound.symbols[target.symbol.to_u64()].flags
     if (flags & ts.SHARED) != 0 {

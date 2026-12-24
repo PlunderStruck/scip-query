@@ -65,7 +65,9 @@ fn Checker.key_text(mut c: Checker, p: project.Program, unit: u32, id: u32) -> u
 
 /// Going deeper than this means a type that never ends.
 const DEEPEST: u64 = 120
+/// Steps for one name, and for all names of a file.
 const FUEL: u64 = 400000
+const FILE_FUEL: u64 = 20000000
 
 fn Checker.enter(mut c: Checker) -> bool {
     if c.depth >= DEEPEST || c.fuel == 0 { c.cut += 1; return false }
@@ -573,7 +575,7 @@ fn Checker.typeof_path(mut c: Checker, p: project.Program, unit: u32, name: u32)
         return c.type_of_prop(p, prop)
     }
     if n.kind is .This { return c.this_type(p, unit, name) }
-    UNSURE
+    if says(p, unit, name, b"globalThis") { GLOBALS } else { UNSURE }
 }
 
 fn Checker.template_type(mut c: Checker, p: project.Program, unit: u32, id: u32, m: u32) -> u32 {

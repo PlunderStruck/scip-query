@@ -204,8 +204,28 @@ fn Checker.find_property(mut c: Checker, p: project.Program, t: u32, name: u64, 
             c.property(p, whole, name)
         }
         .Reversed => c.reversed_property(p, n, name),
+        .Globals => c.global_property(p, name),
     }
 }
+
+/// `globalThis.name`, or `window.name`.
+fn Checker.global_property(mut c: Checker, p: project.Program, name: u64) -> u32 {
+    if name == GLOBAL_THIS { return c.known_prop(GLOBALS) }
+    if p.globals.get_view(name) is .Some(refs) {
+        for i in 0..refs.len() {
+            let r = refs[i]
+            if (symbol_of(p, r).flags & (ts.VALUE | ts.SPACES)) == 0 { continue }
+            let q = Prop.none()
+            q.a = c.value_of(p, r)
+            q.value = q.a
+            q.refs = c.list([r.unit, r.symbol])
+            c.props.push(q)
+            return c.props.len().to_u32() - 1
+        }
+    }
+    ABSENT
+}
+pub const GLOBAL_THIS: u64 = ts.hash_name(b"globalThis")
 
 /// Element `i`, counting what a spread stands for.
 fn Checker.tuple_element(mut c: Checker, n: Type, i: u64) -> u32 {
@@ -269,11 +289,76 @@ fn Checker.enum_is_text(c: Checker, p: project.Program, unit: u32, symbol: u32) 
     let init = kid(p, unit, d.node, .Init)
     init != 0 && node_of(p, unit, init).kind is .Str | .TemplateFull | .Template
 }
-/// Text of a string enum member's value, or MISSING.
+/// Text of an enum member's value, or MISSING when it takes working out.
 fn Checker.enum_text(mut c: Checker, p: project.Program, unit: u32, symbol: u32) -> u32 {
-    let d = decl_of(p, unit, symbol_of(p, project.Ref { unit, symbol }).first)
-    let init = kid(p, unit, d.node, .Init)
-    if init != 0 && node_of(p, unit, init).kind is .Str | .TemplateFull | .Num { c.key_text(p, unit, init) } else { MISSING }
+    let id = decl_of(p, unit, symbol_of(p, project.Ref { unit, symbol }).first).node
+    let init = kid(p, unit, id, .Init)
+    if init != 0 { return if node_of(p, unit, init).kind is .Str | .TemplateFull | .Num { c.key_text(p, unit, init) } else { MISSING } }
+    let key = mix(pair(unit, id), 0xE4)
+    let known = c.name_lists.get(key)
+    if known != MISSING { return known }
+    // One more than the member before it.
+    let next: u64 = 0
+    for k in kids(p, unit, up(p, unit, id), .Member) {
+        let set = kid(p, unit, k, .Init)
+        if set != 0 {
+            next = 0
+            if !(node_of(p, unit, set).kind is .Num) { next = WORKED_OUT; continue }
+            for d in words(p, unit, set) { if !(d >= '0' && d <= '9') || next > 0xFFFFFFFF { next = WORKED_OUT; break }; next = next * 10 + (d - '0').to_u64() }
+        }
+        if next == WORKED_OUT { continue }
+        if set == 0 { let shown = std.bytes.of_str("${next}"); let text = c.text(shown); c.name_lists.put(mix(pair(unit, k), 0xE4), text) }
+        next += 1
+    }
+    c.name_lists.get(key)
+}
+const WORKED_OUT: u64 = 0xFFFFFFFFFFFFFFFF
+
+/// The name a property goes by when a value of type `t` names it, or 0.
+fn Checker.key_of(mut c: Checker, p: project.Program, t: u32) -> u64 {
+    let k = c.at(t)
+    match k.is_ {
+        .Text | .Digits => c.hash(k.a),
+        .EnumMember => { let v = c.enum_text(p, k.a, k.b); if v != MISSING { c.hash(v) } else { mix(pair(k.a, k.b), 0xE5) } }
+        .Unique => {
+            let d = decl_of(p, k.a, symbol_of(p, project.Ref { unit: k.a, symbol: k.b }).first)
+            let holder = up(p, k.a, d.node)
+            if node_of(p, k.a, holder).kind is .Interface && says(p, k.a, kid(p, k.a, holder, .Name), b"SymbolConstructor") {
+                let named: Vec<u8> = [SYMBOL_MARK]
+                named.push_bytes(b"Symbol.")
+                named.push_bytes(words(p, k.a, d.name))
+                return ts.hash_name(named)
+            }
+            mix(pair(k.a, k.b), 0xE5)
+        }
+        _ => 0,
+    }
+}
+
+/// Members of a type or class whose names are computed from a value, `[Kind.One]: …`.
+fn Checker.computed_members(mut c: Checker, p: project.Program, unit: u32, id: u32) -> u32 {
+    let key = mix(pair(unit, id), 0xC0)
+    let known = c.name_lists.get(key)
+    if known != MISSING { return known }
+    let out: Vec<u32> = []
+    for k in kids(p, unit, id, .Member) {
+        let label = kid(p, unit, k, .Name)
+        if label != 0 && node_of(p, unit, label).kind is .ComputedName && !node_of(p, unit, k).has(ts.STATIC) && ts.key_name(p.unit(unit).source(), label) == 0 { out.push(k) }
+    }
+    let list = c.list(out)
+    c.name_lists.put(key, list)
+    list
+}
+
+/// The symbol of the one that comes out as `name`, or 0.
+fn Checker.computed_member(mut c: Checker, p: project.Program, unit: u32, id: u32, name: u64) -> u32 {
+    let list = c.computed_members(p, unit, id)
+    for i in 0..c.size(list) {
+        let k = c.item(list, i)
+        let t = c.type_of(p, unit, node_of(p, unit, kid(p, unit, k, .Name)).first)
+        if c.key_of(p, t) == name { return decl_of(p, unit, p.unit(unit).bound.of[k.to_u64()]).symbol }
+    }
+    0
 }
 
 /// What a type parameter, or a type waiting for one, is known to be at least.
@@ -340,6 +425,7 @@ fn Checker.named_property(mut c: Checker, p: project.Program, n: Type, name: u64
             if k is .Enum { let g = if c.enum_all_text(p, r) { c.known.string } else { c.known.number }; return c.property_of_global(p, g, name) }
             if k is .Class | .ClassExpression | .Interface && d.members != 0 {
                 let s = b.find(d.members, name, false)
+                if s == 0 { s = c.computed_member(p, r.unit, d.node, name) }
                 if s != 0 {
                     let m = c.mapper_for(p, r.unit, r.symbol, d.node, n.c, receiver)
                     parts.push(c.member_prop(p, r.unit, s, m, receiver))
@@ -467,6 +553,7 @@ fn Checker.shape_property(mut c: Checker, p: project.Program, t: u32, n: Type, n
     match node.kind {
         .TypeLiteral => {
             let s = u.bound.find(u.bound.of[n.b.to_u64()], name, false)
+            if s == 0 { s = c.computed_member(p, n.a, n.b, name) }
             if s != 0 { return c.member_prop(p, n.a, s, n.c, receiver) }
             let v = c.index_type(p, t, STRING)
             if v != MISSING { return c.indexed_prop(p, name, v) }
@@ -545,8 +632,7 @@ fn Checker.object_property(mut c: Checker, p: project.Program, n: Type, name: u6
         let label = ts.child(u.tree.nodes, id, .Name)
         if label != 0 && u.tree.nodes[label.to_u64()].kind is .ComputedName && ts.key_name(u.source(), label) == 0 {
             let k0 = c.type_of(p, n.a, u.tree.nodes[label.to_u64()].first)
-            let key = c.at(k0)
-            if key.is_ is .Text | .Digits { if c.hash(key.a) == name { let s = decl_of(p, n.a, u.bound.of[id.to_u64()]).symbol; parts.push(c.member_prop(p, n.a, s, n.c, receiver)); break } }
+            if c.key_of(p, k0) == name { let s = decl_of(p, n.a, u.bound.of[id.to_u64()]).symbol; parts.push(c.member_prop(p, n.a, s, n.c, receiver)); break }
         }
     }
     if parts.len() == 0 { return c.object_fallback(p, name) }
@@ -764,16 +850,27 @@ fn Checker.table_names(mut c: Checker, p: project.Program, unit: u32, table: u32
     }
 }
 
+/// Names of the computed members that come out as texts.
+fn Checker.computed_names(mut c: Checker, p: project.Program, unit: u32, id: u32, mut out: Vec<u32>) {
+    let list = c.computed_members(p, unit, id)
+    for i in 0..c.size(list) {
+        let t = c.type_of(p, unit, node_of(p, unit, kid(p, unit, c.item(list, i), .Name)).first)
+        let k = c.at(t)
+        let text = if k.is_ is .Text | .Digits { k.a } else if k.is_ is .EnumMember { c.enum_text(p, k.a, k.b) } else { MISSING }
+        if text != MISSING { add(mut out, text) }
+    }
+}
+
 fn Checker.gather_names(mut c: Checker, p: project.Program, t: u32, mut out: Vec<u32>) -> bool {
     let n = c.at(t)
     match n.is_ {
-        .Unsure | .Any | .Param | .Self_ | .At | .Cond | .KeyOf => return false,
+        .Unsure | .Any | .Param | .Self_ | .At | .Cond | .KeyOf | .Globals => return false,
         .Named => {
             for r in c.each_place(p, n.a, n.b) {
                 let at = symbol_of(p, r).first
                 while at != 0 {
                     let d = decl_of(p, r.unit, at)
-                    if d.members != 0 && node_of(p, r.unit, d.node).kind is .Class | .ClassExpression | .Interface { c.table_names(p, r.unit, d.members, mut out) }
+                    if d.members != 0 && node_of(p, r.unit, d.node).kind is .Class | .ClassExpression | .Interface { c.table_names(p, r.unit, d.members, mut out); c.computed_names(p, r.unit, d.node, mut out) }
                     at = d.next
                 }
             }
@@ -807,7 +904,7 @@ fn Checker.gather_names(mut c: Checker, p: project.Program, t: u32, mut out: Vec
         .Reversed => { let list = c.names_of(p, n.a); if list == MISSING { return false }; for k in 0..c.size(list) { out.push(c.item(list, k)) } }
         .Shape => {
             match node_of(p, n.a, n.b).kind {
-                .TypeLiteral => c.table_names(p, n.a, p.unit(n.a).bound.of[n.b.to_u64()], mut out),
+                .TypeLiteral => { c.table_names(p, n.a, p.unit(n.a).bound.of[n.b.to_u64()], mut out); c.computed_names(p, n.a, n.b, mut out) }
                 .MappedType => {
                     let list = c.mapped_keys(p, n)
                     if list == MISSING { return false }
@@ -835,14 +932,9 @@ fn Checker.gather_names(mut c: Checker, p: project.Program, t: u32, mut out: Vec
                                 if list == MISSING { return false }
                                 for j in 0..c.size(list) { add(mut out, c.item(list, j)) }
                             }
-                            continue
-                        }
-                        let label = kid(p, n.a, id, .Name)
-                        if label != 0 && node_of(p, n.a, label).kind is .ComputedName && ts.key_name(p.unit(n.a).source(), label) == 0 {
-                            let key = c.type_of(p, n.a, node_of(p, n.a, label).first)
-                            if c.at(key).is_ is .Text | .Digits { add(mut out, c.at(key).a) }
                         }
                     }
+                    c.computed_names(p, n.a, n.b, mut out)
                 }
                 _ => {}
             }

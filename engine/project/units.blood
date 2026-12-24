@@ -105,6 +105,8 @@ pub struct Program {
     wild_modules: Vec<WildModule>
     /// Blocks that add to another module, by the module they add to.
     additions: Map<Module, Vec<Module>>
+    /// Further `declare module 'x'` blocks of modules declared by name, each behind its first.
+    repeated: Vec<(Module, Module)>
     /// `declare module` blocks written inside modules.
     adding: Vec<Ref>
     /// Where the compiler's library files are when the project has no compiler of its own.
@@ -173,7 +175,7 @@ pub fn Program.open(root: str, files: Vec<str>, libs: str, seen_as: View) -> Pro
     for u in units { if u.missing { paths.remove(u.path) } }
     let p = Program {
         root: root.clone(), units: move units, reads: move reads, paths: move paths, configs: move configs, module_roots: move module_roots,
-        globals: Map.new(), declared_modules: Map.new(), wild_modules: [], additions: Map.new(), adding: [], fallback_libs: libs.clone(), groups: [], shared: Map.new(), speakers: [], lazy: false,
+        globals: Map.new(), declared_modules: Map.new(), wild_modules: [], additions: Map.new(), repeated: [], adding: [], fallback_libs: libs.clone(), groups: [], shared: Map.new(), speakers: [], lazy: false,
     }
     p.collect_globals(0)
     p
@@ -185,6 +187,7 @@ fn Program.gather_globals(mut p: Program) {
     p.declared_modules = Map.new()
     p.wild_modules = []
     p.additions = Map.new()
+    p.repeated = []
     p.adding = []
     p.groups = []
     p.shared = Map.new()
@@ -237,7 +240,7 @@ fn Program.collect_globals(mut p: Program, first: u64) {
             let before: view str = m.1[0..at]
             let after: view str = m.1[at + 1..]
             p.wild_modules.push(WildModule { before: before.to_owned(), after: after.to_owned(), module: m.2 })
-        } else if p.declared_modules.get_cloned(m.0) is .Some(known) { p.additions.push_entry(known, m.2) }
+        } else if p.declared_modules.get_cloned(m.0) is .Some(known) { p.additions.push_entry(known, m.2); p.repeated.push((known, m.2)) }
         else if !m.1.starts_with(".") { p.declared_modules.insert(m.0, m.2) }
     }
 }

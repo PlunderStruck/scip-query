@@ -8,7 +8,8 @@ pub fn Prefixes.new(root: str) -> Prefixes { Prefixes { root: root.clone(), know
 /// What the name of every declaration under `path` starts with. `path` is relative to the root.
 pub fn Prefixes.of(mut p: Prefixes, path: str) -> str needs { std.sys.Fs } {
     if p.known.get_view_str(path) is .Some(found) { return found.to_owned() }
-    let named = manifest_prefix(join(p.root, path))
+    // Above the top folder of the disk there is nothing to read; a bare `package.json` would be the one where the command runs.
+    let named = if p.root.len() + path.len() == 0 { "" } else { manifest_prefix(join(p.root, path)) }
     if named.len() == 0 {
         if path.len() == 0 { named = "scip-typescript npm . . " }
         else {

@@ -74,9 +74,11 @@ fn Checker.variable_type(mut c: Checker, p: project.Program, r: project.Ref, id:
     let list = up(p, r.unit, id)
     if init != 0 {
         let t = c.type_of(p, r.unit, init)
+        if c.is_empty_array(t) && node_of(p, r.unit, init).kind is .Array { return c.grown_type(p, r, t) }
         let fixed = (node_of(p, r.unit, list).flags & ts.CONST) != 0
-        if fixed { return t }
-        if t is UNDEFINED | NULL || c.is_empty_array(t) { return c.assigned_type(p, r, t) }
+        // `const key = Symbol()` is that one symbol.
+        if fixed { return if t == ES_SYMBOL && node_of(p, r.unit, init).kind is .Call { c.make(.Unique, false, r.unit, r.symbol, 0) } else { t } }
+        if t is UNDEFINED | NULL { return c.assigned_type(p, r, t) }
         return c.widen(t)
     }
     let loop_ = up(p, r.unit, list)
@@ -93,6 +95,23 @@ fn Checker.variable_type(mut c: Checker, p: project.Program, r: project.Ref, id:
 fn Checker.is_empty_array(c: Checker, t: u32) -> bool {
     let n = c.at(t)
     c.is_array(n) && c.item(n.c, 0) == NEVER
+}
+
+/// `const list = []` holds whatever is put into it later.
+fn Checker.grown_type(mut c: Checker, p: project.Program, r: project.Ref, start: u32) -> u32 {
+    let facts = c.facts_of(p, r.unit)
+    let values: Vec<u32> = []
+    for i in 0..c.facts[facts].grown.len() { let a = c.facts[facts].grown[i]; if a.symbol == r.symbol { values.push(a.value) } }
+    let whole = if c.facts[facts].marks[r.symbol.to_u64()] & 2 != 0 { c.assigned_type(p, r, start) } else { start }
+    if values.len() == 0 || whole == UNSURE { return whole }
+    let held: Vec<u32> = []
+    for v in values {
+        c.settle_around(p, r.unit, v)
+        let t = c.type_of(p, r.unit, v)
+        held.push(c.widen(t))
+    }
+    let list = c.array_of(c.reduced(p, held))
+    if c.is_empty_array(whole) { list } else { c.reduced(p, [list, whole]) }
 }
 
 /// `let x` says nothing about its type; everything assigned to it does.
@@ -237,13 +256,24 @@ fn Checker.passed_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n
     let k = node_of(p, unit, holder).kind
     if !(k is .Arrow | .FunctionExpression | .Method) { return MISSING }
     if k is .Method && !(node_of(p, unit, up(p, unit, holder)).kind is .Object) { return MISSING }
+    let i: u64 = 0
+    for q in kids(p, unit, holder, .Param) { if q == id { break }; if !is_this(p, unit, q) { i += 1 } }
+    // `((it) => …)(value)`
+    let called = holder
+    while node_of(p, unit, up(p, unit, called)).kind is .Paren { called = up(p, unit, called) }
+    if node_of(p, unit, called).role is .Expr && node_of(p, unit, up(p, unit, called)).kind is .Call {
+        let args = kids(p, unit, up(p, unit, called), .Arg)
+        for k in 0..args.len() { if k <= i && node_of(p, unit, args[k]).kind is .Spread { return UNSURE } }
+        if n.has(ts.REST) { return UNSURE }
+        if i >= args.len() { return UNDEFINED }
+        let t = c.type_of(p, unit, args[i])
+        return c.widen(t)
+    }
     let sig = c.expected_signature(p, unit, holder, false)
     // Working out the call may have settled it.
     let known = c.given.get(pair(unit, id))
     if known != MISSING { return known }
     if sig == UNSURE { return UNSURE }
-    let i: u64 = 0
-    for q in kids(p, unit, holder, .Param) { if q == id { break }; if !is_this(p, unit, q) { i += 1 } }
     if n.has(ts.REST) { return c.rest_param(p, sig, i) }
     c.param_at(p, sig, i)
 }
@@ -452,7 +482,7 @@ fn Checker.expression_type(mut c: Checker, p: project.Program, unit: u32, id: u3
                 let t = c.value_of(p, r)
                 return c.narrowed(p, unit, id, t)
             }
-            UNSURE
+            if says(p, unit, id, b"globalThis") { GLOBALS } else { UNSURE }
         }
         .This => { let t = c.this_type(p, unit, id); c.narrowed(p, unit, id, t) }
         .Super => c.super_type(p, unit, id),
@@ -572,7 +602,7 @@ fn Checker.array_type(mut c: Checker, p: project.Program, unit: u32, id: u32) ->
     let as_tuple = fixed
     if !fixed {
         let wanted = c.expected(p, unit, id, true)
-        if wanted != MISSING { as_tuple = c.wants_tuple(p, wanted) }
+        as_tuple = if wanted != MISSING { c.wants_tuple(p, wanted) } else { taken_apart(p, unit, id) }
     }
     let elements: Vec<u32> = []
     let holds: Vec<u32> = []
@@ -590,6 +620,28 @@ fn Checker.array_type(mut c: Checker, p: project.Program, unit: u32, id: u32) ->
     if as_tuple { return c.tuple(elements, holds, fixed) }
     let e = c.reduced(p, elements)
     c.array_of(e)
+}
+
+/// `const [a, b] = ready ? [1, 'x'] : …`: the names say that each place has a type of its own.
+fn taken_apart(p: project.Program, unit: u32, id: u32) -> bool {
+    let at = id
+    loop {
+        let role = node_of(p, unit, at).role
+        let above = up(p, unit, at)
+        let n = node_of(p, unit, above)
+        match n.kind {
+            .Paren => {}
+            .Conditional if !(role is .Cond) => {}
+            .Binary if n.flags is ts.OP_OR | ts.OP_NULLISH || (n.flags is ts.OP_AND | ts.OP_COMMA && role is .Right) => {}
+            .VarDecl => {
+                let name = kid(p, unit, above, .Name)
+                let first = node_of(p, unit, name).first
+                return node_of(p, unit, name).kind is .ArrayPattern && first != 0 && !node_of(p, unit, first).has(ts.REST)
+            }
+            _ => return false,
+        }
+        at = above
+    }
 }
 
 fn Checker.wants_tuple(mut c: Checker, p: project.Program, t0: u32) -> bool {
@@ -937,7 +989,7 @@ pub fn Checker.param_at(mut c: Checker, p: project.Program, sig: u32, i: u64) ->
         let t = c.force(p, raw)
         let q = c.at(t)
         if q.is_ is .Tuple { return c.tuple_element(q, i - k) }
-        if q.is_ is .Param && q.open { return c.make(.At, true, t, c.digits(number_text(i - k)), 0) }
+        if q.is_ is .Param | .Cond | .At && q.open { return c.make(.At, true, t, c.digits(number_text(i - k)), 0) }
         return c.element_of(p, t)
     }
     if i >= params.len() { return MISSING }

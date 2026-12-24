@@ -32,6 +32,8 @@ pub enum Is {
     Later,
     /// The type a homomorphic mapped type was made from: value type `a`, mapped type `b`.
     Reversed,
+    /// `typeof globalThis`: every global value is a property of it.
+    Globals,
 }
 
 @derive(Copy, Eq)
@@ -52,6 +54,7 @@ pub const ES_SYMBOL: u32 = 11
 pub const NON_PRIMITIVE: u32 = 12
 pub const TRUE: u32 = 13
 pub const FALSE: u32 = 14
+pub const GLOBALS: u32 = 15
 
 /// How a tuple holds an element.
 pub const REQUIRED: u32 = 0
@@ -236,7 +239,7 @@ fn Checker.start(mut c: Checker) {
     c.texts.push(Run { at: 0, len: 0 })
     c.hashes.push(0)
     for _i in 0..3 { c.props.push(Prop.none()) }
-    let plain: [Is; 15] = [.Unsure, .Any, .Unknown, .Never, .Undefined, .Null, .Void, .String, .Number, .BigInt, .Boolean, .EsSymbol, .NonPrimitive, .True, .False]
+    let plain: [Is; 16] = [.Unsure, .Any, .Unknown, .Never, .Undefined, .Null, .Void, .String, .Number, .BigInt, .Boolean, .EsSymbol, .NonPrimitive, .True, .False, .Globals]
     for k in plain { c.types.push(Type { is_: k, open: false, a: 0, b: 0, c: 0 }) }
 }
 

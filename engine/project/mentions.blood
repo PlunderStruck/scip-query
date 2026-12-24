@@ -10,14 +10,19 @@ pub fn Program.mentions(p: Program, id: u32) -> Vec<Mention> {
     let b = u.bound
     let nodes = u.tree.nodes
     let out: Vec<Mention> = Vec.with_capacity(nodes.len() / 5)
+    let blocks = false
     for i in 1..nodes.len() {
         let n = nodes[i]
         let node = i.to_u32()
         match n.kind {
+            .Module => { blocks = true }
             .Ident => {
                 if b.of[i] == 0 { continue }
-                let own = Ref { unit: id, symbol: b.of[i] }
-                if p.follow(own, 0) is .Some(target) { out.push(Mention { node, target }) }
+                if p.named(id, node, 0) is .Some(target) {
+                    // What a library declares for everyone is not worth an entry.
+                    if p.about(target.unit).library && p.follow(Ref { unit: id, symbol: b.of[i] }, 0) is .Some(meant) && meant != target { continue }
+                    out.push(Mention { node, target })
+                }
             }
             .Str | .TemplateFull => {
                 if ts.is_module_path(u.source(), b, node) && b.of[i].to_u64() < u.links.len() {
@@ -64,6 +69,7 @@ pub fn Program.mentions(p: Program, id: u32) -> Vec<Mention> {
     }
     for i in 0..b.free.len() {
         let f = b.free[i]
+        if blocks { if p.in_merged_space(id, f.node, f.name, 0) is .Some(target) { out.push(Mention { node: f.node, target }); continue } }
         if p.globals.get_view(f.name) is .Some(refs) {
             for k in 0..refs.len() {
                 // What a library declares for everyone is not worth an entry.

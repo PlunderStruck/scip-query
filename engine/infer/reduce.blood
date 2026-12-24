@@ -32,12 +32,13 @@ fn Checker.reduced(mut c: Checker, p: project.Program, ids: Vec<u32>) -> u32 {
     c.union(plain)
 }
 
-/// Where a type comes from: those with a name first, by name, the others by place.
+/// Where a type comes from: those with a name first, by name, then written ones and last object literals, by place.
 @derive(Copy)
-struct Placed { t: u32, named: bool, name: u64, unit: u32, lo: u32 }
+struct Placed { t: u32, named: bool, literal: bool, name: u64, unit: u32, lo: u32 }
 
 fn Placed.before(a: Placed, b: Placed) -> std.Ordering {
     if a.named != b.named { return if a.named { .Less } else { .Greater } }
+    if a.literal != b.literal { return if b.literal { .Less } else { .Greater } }
     if a.name != b.name { return if a.name < b.name { .Less } else { .Greater } }
     if a.unit != b.unit { return if a.unit < b.unit { .Less } else { .Greater } }
     if a.lo == b.lo { .Equal } else if a.lo < b.lo { .Less } else { .Greater }
@@ -57,15 +58,15 @@ fn Checker.placed(c: Checker, p: project.Program, t: u32, f: u32, k: Type) -> Pl
     let _ = f
     if k.is_ is .Named {
         let d = decl_of(p, k.a, symbol_of(p, project.Ref { unit: k.a, symbol: k.b }).first)
-        return Placed { t, named: true, name: leading(p, k.a, d.name), unit: k.a, lo: node_of(p, k.a, d.node).lo }
+        return Placed { t, named: true, literal: false, name: leading(p, k.a, d.name), unit: k.a, lo: node_of(p, k.a, d.node).lo }
     }
     if k.is_ is .Shape {
         let above = up(p, k.a, k.b)
         let lo = node_of(p, k.a, k.b).lo
-        if node_of(p, k.a, above).kind is .TypeAlias { return Placed { t, named: true, name: leading(p, k.a, kid(p, k.a, above, .Name)), unit: k.a, lo } }
-        return Placed { t, named: false, name: 0, unit: k.a, lo }
+        if node_of(p, k.a, above).kind is .TypeAlias { return Placed { t, named: true, literal: false, name: leading(p, k.a, kid(p, k.a, above, .Name)), unit: k.a, lo } }
+        return Placed { t, named: false, literal: node_of(p, k.a, k.b).kind is .Object, name: 0, unit: k.a, lo }
     }
-    Placed { t, named: false, name: 0, unit: 0xFFFFFFFF, lo: t }
+    Placed { t, named: false, literal: false, name: 0, unit: 0xFFFFFFFF, lo: t }
 }
 
 /// Whether `s` is a strict subtype of `t`.
