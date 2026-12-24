@@ -392,12 +392,37 @@ fn Checker.learn_argument(mut c: Checker, p: project.Program, unit: u32, call: u
     if want == MISSING {
         want = c.param_at(p, sig, i)
         if want == MISSING || !c.at(want).open { return }
+        if args[i].waits { c.learn_in_order(p, unit, call, args[i].node, want) }
         have = c.type_of(p, unit, args[i].node)
         if args[i].spread { return }
     }
     let g = c.calls[call.to_u64()].guess.clone_of()
     c.learn(p, mut g, have, want, false)
     c.calls[call.to_u64()].guess = move g
+}
+
+/// Learn from the members of an object literal as they are written: a function further down may take what an earlier one gives.
+fn Checker.learn_in_order(mut c: Checker, p: project.Program, unit: u32, call: u32, id: u32, want0: u32) {
+    if !(node_of(p, unit, id).kind is .Object) { return }
+    let want1 = c.force(p, want0)
+    let want = c.present(want1)
+    for k in kids(p, unit, id, .Member) {
+        let n = node_of(p, unit, k)
+        if n.kind is .SpreadAssignment { continue }
+        let name = ts.key_name(p.unit(unit).source(), kid(p, unit, k, .Name))
+        if name == 0 { continue }
+        let q = c.property(p, want, name)
+        if q <= ANY_PROP { continue }
+        let asked = c.type_of_prop(p, q)
+        if !c.at(asked).open { continue }
+        let own = c.shape(p, unit, id, 0)
+        let mine = c.property(p, own, name)
+        if mine <= ANY_PROP { continue }
+        let have = c.type_of_prop(p, mine)
+        let g = c.calls[call.to_u64()].guess.clone_of()
+        c.learn(p, mut g, have, asked, false)
+        c.calls[call.to_u64()].guess = move g
+    }
 }
 
 fn Checker.wanted_argument(mut c: Checker, p: project.Program, sig: u32, m: u32, i: u64) -> u32 {
@@ -417,9 +442,9 @@ fn Checker.could_be_called(mut c: Checker, p: project.Program, unit: u32, id: u3
         let q = c.at(want)
         if q.is_ is .String | .Number | .Boolean | .Text | .Digits | .Never || c.is_array(q) || q.is_ is .Tuple { return .No }
         if q.is_ is .Shape | .Named { if c.signatures(p, want, false).len() != 0 && c.names_of(p, want) == 0 { return .No } }
-        return .Maybe
+        return c.object_could_be(p, unit, id, want)
     }
-    if !(n.kind is .Arrow | .FunctionExpression) { return .Maybe }
+    if !(n.kind is .Arrow | .FunctionExpression | .Method) { return .Maybe }
     let q = c.at(want)
     if q.is_ is .Param | .At | .Cond | .Unsure { return .Maybe }
     let sigs = c.signatures(p, want, false)
@@ -433,6 +458,58 @@ fn Checker.could_be_called(mut c: Checker, p: project.Program, unit: u32, id: u3
         if theirs.len() >= least || (theirs.len() != 0 && node_of(p, w.a, theirs[theirs.len() - 1]).has(ts.REST)) { return .Yes }
     }
     .No
+}
+
+/// The same for an object literal with such functions in it: what it lacks or has wrong already rules a signature out.
+fn Checker.object_could_be(mut c: Checker, p: project.Program, unit: u32, id: u32, want: u32) -> Fits {
+    let q = c.at(want)
+    if q.is_ is .Union {
+        let options = c.taken(q.a)
+        let best: Fits = .No
+        for i in 0..options.len() {
+            let v = c.could_be_called(p, unit, id, options[i])
+            if v is .Yes { return .Yes }
+            if v is .Maybe { best = .Maybe }
+        }
+        return best
+    }
+    if !(q.is_ is .Shape | .Named | .Both) || !c.enter() { return .Maybe }
+    let v = c.members_could_be(p, unit, id, want)
+    c.leave()
+    v
+}
+
+fn Checker.members_could_be(mut c: Checker, p: project.Program, unit: u32, id: u32, want: u32) -> Fits {
+    let names = c.names_of(p, want)
+    if names == MISSING { return .Maybe }
+    let own = c.shape(p, unit, id, 0)
+    let out: Fits = .Yes
+    for i in 0..c.size(names) {
+        let hash = c.hash(c.item(names, i))
+        let w = c.property(p, want, hash)
+        if w <= ANY_PROP || c.props[w.to_u64()].optional { continue }
+        let h = c.property(p, own, hash)
+        if h == ABSENT { return .No }
+        if h == UNSURE_PROP { out = .Maybe }
+    }
+    for k in kids(p, unit, id, .Member) {
+        let n = node_of(p, unit, k)
+        if n.kind is .SpreadAssignment { continue }
+        let name = ts.key_name(p.unit(unit).source(), kid(p, unit, k, .Name))
+        if name == 0 { continue }
+        let w = c.property(p, want, name)
+        if w == ABSENT { return if c.index_type(p, want, STRING) == MISSING { .No } else { .Maybe } }
+        if w <= ANY_PROP { if w == UNSURE_PROP { out = .Maybe }; continue }
+        let asked = c.type_of_prop(p, w)
+        let value = if n.kind is .PropertyAssignment { kid(p, unit, k, .Init) } else { k }
+        let v: Fits = .Maybe
+        if n.kind is .Shorthand { let t = c.type_of(p, unit, kid(p, unit, k, .Name)); v = c.fits(p, t, asked) }
+        else if n.kind is .PropertyAssignment && !c.depends(p, unit, value) { let t = c.type_of(p, unit, value); v = c.fits(p, t, asked) }
+        else { v = c.could_be_called(p, unit, value, asked) }
+        out = worse(out, v)
+        if out is .No { return .No }
+    }
+    out
 }
 
 /// Tell the functions inside an argument what their parameters are.
