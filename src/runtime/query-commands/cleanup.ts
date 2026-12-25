@@ -1,3 +1,5 @@
+import { posix } from 'node:path';
+import { groupBy } from '../../domain/group-by.js';
 import { count } from '../../domain/wording.js';
 import { dead } from '../../queries/index.js';
 import type { DeadCode, UnusedDeclaration } from '../../queries/index.js';
@@ -143,11 +145,26 @@ function removableRows(found: DeadCode, full: boolean): string[] {
 const mentionedRows = (files: DeadCode['mentionedFiles'], full: boolean): string[] =>
   titled(
     `${count(files.length, 'file')} nothing imports, but something names`,
-    fewEntries(
-      files.map(({ file, loc, mention }) => ({ file, text: `${loc}  see ${mention.file}:${mention.line + 1}` })),
-      full ? Infinity : ROWS,
-    ),
+    fewEntries(full ? files.map(mentionedRow) : byFolder(files), full ? Infinity : ROWS),
   );
+
+type Mentioned = DeadCode['mentionedFiles'][number];
+
+const mentionedRow = ({ file, loc, mention }: Mentioned): { file: string; text: string } => ({
+  file,
+  text: `${loc}  see ${mention.file}:${mention.line + 1}`,
+});
+
+/** One row for files of a folder that the same place names. */
+const byFolder = (files: readonly Mentioned[]): Array<{ file: string; text: string }> =>
+  [
+    ...groupBy(files, ({ file, mention }) => [posix.dirname(file), mention.file, mention.line].join('\n')).values(),
+  ].flatMap((group) => {
+    const [{ file, mention }] = group as [Mentioned];
+    if (group.length < 3) return group.map(mentionedRow);
+    const what = `${count(group.length, 'file')}, ${size(group)}`;
+    return [{ file: `${posix.dirname(file)}/`, text: `${what}  see ${mention.file}:${mention.line + 1}` }];
+  });
 
 const unreadRows = (unread: DeadCode['unread']): string[] =>
   titled(

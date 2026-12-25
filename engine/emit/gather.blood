@@ -92,7 +92,10 @@ pub fn gather(p: project.Program, files: FileNames, told: infer.Told) -> Doc nee
     spots.dedup()
     let doc = Doc { unit: id, lines: project.Lines.of(u.src), spots: move spots, chunks: [], bodies: [], used: [], functions: [], keyed: [], imports: imports(p, id), face: ts.face(u.source(), u.tree, b, ts.Language.of(u.path).types), loose: [], overrides: overrides(p, id, told.overrides), fills: [], relays: [] }
     doc.loose = loose_names(u, doc.lines, told.loose)
-    if !u.path.ends_with(".json") { for i in move named_files(p, files, id) { doc.imports.push(move i) } }
+    if !u.path.ends_with(".json") {
+        for i in move named_files(p, files, id) { doc.imports.push(move i) }
+        for i in move named_folders(u) { doc.imports.push(move i) }
+    }
     doc.fills = fills(p, doc.lines, told, follows)
     doc.relays = relays(p, doc.lines, told)
     let own = p.own_exports(id)

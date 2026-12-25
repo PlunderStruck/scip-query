@@ -131,7 +131,10 @@ export class SourcePaths {
 function sourcesOf(path: string): string[] {
   if (!OUTPUT.test(path)) return [];
   const name = path.replace(ENDING, '');
-  return [name.replace(OUTPUT, 'src/'), name.replace(OUTPUT, '')];
+  // `build/esm/index` is as good as `build/index`.
+  const inner = [name.replace(OUTPUT, '')];
+  while (OUTPUT.test(inner.at(-1)!)) inner.push(inner.at(-1)!.replace(OUTPUT, ''));
+  return ['src/', 'lib/', ''].flatMap((folder) => inner.map((rest) => folder + rest));
 }
 
 /** `m` for `.mjs` and what compiles to it, `c` for `.cjs`, else nothing. */

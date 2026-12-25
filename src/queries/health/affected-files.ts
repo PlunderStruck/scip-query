@@ -24,25 +24,25 @@ interface LineRange {
 }
 
 /**
- * Who uses the declarations that a change touched. `changedFunctions` are those whose code differs, by symbol id,
- * because lines alone would also count comments and layout.
+ * Who uses the declarations that a change touched in the judged files. `changedFunctions` are those whose code differs,
+ * by symbol id, because lines alone would also count comments and layout.
  */
 export function affectedFiles(
   db: ScipDatabase,
   commit: string,
-  files: readonly string[],
+  { judged, all }: { judged: readonly string[]; all: readonly string[] },
   changedFunctions: ReadonlySet<number>,
 ): AffectedFile[] {
   const lines = changedLines(db.config.projectRoot, commit);
-  const functions = new Set(functionsIn(db, files).flatMap(({ symbolId }) => symbolId ?? []));
-  const touched = files.flatMap((file) =>
+  const functions = new Set(functionsIn(db, judged).flatMap(({ symbolId }) => symbolId ?? []));
+  const touched = judged.flatMap((file) =>
     touchedIn(getDefinitionsForFile(db, file), lines.get(file), ({ symbolId }) =>
       functions.has(symbolId) ? changedFunctions.has(symbolId) : null,
     ),
   );
   const above = dispatchDeclarations(db, touched);
   const users = referencingFiles(db, [...touched, ...[...above.values()].flat()]);
-  const isChanged = new Set(files);
+  const isChanged = new Set(all);
   const found = new Map<string, { uses: Set<string>; mayUse: Set<string> }>();
   const add = (kind: 'uses' | 'mayUse', symbolId: number, name: string): void => {
     for (const file of users.get(symbolId) ?? []) {

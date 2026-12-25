@@ -91,7 +91,8 @@ fn runs(u: project.Unit, id: u32) -> bool {
     if id == 0 { return false }
     let nodes = u.tree.nodes
     let n = nodes[id.to_u64()]
-    if n.role is .Type | .TypeArg | .TypeParam || n.has(ts.DECLARE) { return false }
+    if n.role is .Type | .TypeArg | .TypeParam { return false }
+    if n.kind is .VarStatement | .Class | .Enum | .Module && n.has(ts.DECLARE) { return false }
     match n.kind {
         .Function | .FunctionExpression | .Arrow | .Constructor | .Interface | .TypeAlias | .Import | .Export => false,
         .Method | .Getter | .Setter => name_runs(u, id),

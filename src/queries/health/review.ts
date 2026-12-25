@@ -135,7 +135,7 @@ export function review(db: ScipDatabase, { base = 'HEAD', coverage, ...selection
     affected: affectedFiles(
       db,
       commit,
-      files.filter((file) => isPresent.has(file)),
+      { judged: files.filter((file) => isPresent.has(file)), all: changes.all },
       new Set(functions.flatMap(({ after }) => after?.symbolId ?? [])),
     ),
     ...(tested ? { coverage: tested.use } : {}),

@@ -26,9 +26,26 @@ export function contentsOf(path: string): IndexContents {
   }
 }
 
+/** The check of SQLite says nothing of rows in an index of some rows that should not be there. */
+function checkPartialIndexes(db: Database.Database): void {
+  for (const { name, tbl_name: table, sql } of rows(db, "SELECT * FROM sqlite_master WHERE type = 'index'")) {
+    const [, condition] = / WHERE (.+)$/is.exec(String(sql)) ?? [];
+    if (condition === undefined) continue;
+    const count = (how: string): unknown =>
+      db
+        .prepare(`SELECT count(*) FROM ${String(table)} ${how} WHERE ${condition}`)
+        .pluck()
+        .get();
+    const [inIndex, inTable] = [count(`INDEXED BY ${String(name)}`), count('NOT INDEXED')];
+    if (inIndex !== inTable)
+      throw new Error(`${String(name)} has ${String(inIndex)} rows instead of ${String(inTable)}.`);
+  }
+}
+
 function read(db: Database.Database): IndexContents {
   const damage = db.pragma('integrity_check', { simple: true });
   if (damage !== 'ok') throw new Error(String(damage));
+  checkPartialIndexes(db);
 
   const symbols = new Map<number, Row>();
   for (const { id, ...symbol } of rows(db, 'SELECT * FROM global_symbols')) symbols.set(id as number, symbol);

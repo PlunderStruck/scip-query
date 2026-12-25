@@ -83,15 +83,15 @@ scip-query dead src/legacy --patch | git apply
 scip-query similar
 ```
 
-`dead` lists the files and the code that nothing uses, together with everything that only they needed. It follows files that are loaded by a path the code puts together or lists, in a worker or in a process of their own. Next to that it says what you have to judge yourself:
+`dead` lists the files and the code that nothing uses, together with everything that only they needed. It follows files that are loaded by a path the code puts together or lists, by the name of their folder, in a worker or in a process of their own. Next to that it says what you have to judge yourself:
 
-- Files that nothing imports, but that a setting, a script or a comment names, with the place.
+- Files that nothing imports, but that a setting, a script or a comment names, or whose folder something may load as a whole, with the place.
 - Values that nobody reads although making them does something, such as `const app = register()`. They stay.
 - What only tests use.
 - Where code loads files by a path that only running it tells.
 - How much of what the published packages of the project offer nothing here uses. It stays, because others may use it. When you know that nobody does, `--published` treats it like the rest.
 
-With `--patch` you get a patch for `git apply`, but only if the TypeScript compiler finds nothing missing afterwards. An import stays as `import './setup'` when nothing else loads that file and loading it does something.
+With `--patch` you get a patch for `git apply`, but only if the TypeScript compiler finds nothing missing afterwards. An import stays as `import './setup'` when loading that file does something and the program would not load it otherwise.
 
 No command sees a use that exists nowhere in the project: a route that a framework finds by its file name, a file that another repository loads. The tool knows the usual frameworks. For the rest there is [`entryRoots`](CONFIGURATION.md#code-that-something-outside-uses).
 

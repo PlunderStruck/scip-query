@@ -6,16 +6,24 @@
  */
 import { entryPoints, type Entry, type EntryReason, type Offer } from '../../analysis/entry-points.js';
 import { entryRoots, type EntryRoots } from '../../analysis/entry-roots.js';
-import { fileMentions, memberMentions, type Mention } from '../../analysis/file-mentions.js';
+import { memberMentions, pathMentions, type Mention } from '../../analysis/file-mentions.js';
+import { CodeFolders, folderLoads, type FolderLoad } from '../../analysis/folder-loads.js';
 import { sourceRole } from '../../analysis/source-roles.js';
 import { reach } from '../../domain/reach.js';
 import { getSourceLines, hasSuppressionCommentCategory } from '../../source/source-text.js';
 import type { ScipDatabase } from '../../storage/db.js';
-import { namedFilePairs, projectImports, unknownLoads, type FileImport } from '../../storage/file-imports.js';
+import {
+  namedFilePairs,
+  namedFolders,
+  projectImports,
+  unknownLoads,
+  type FileImport,
+} from '../../storage/file-imports.js';
 import { looseNames } from '../../storage/loose-names.js';
 import { fileOccurrences } from '../../storage/scip-occurrences.js';
 import { nameInFile } from '../../symbols/symbol-parser.js';
 import { FileGraph } from './file-graph.js';
+import { PlatformExports } from './platform-exports.js';
 
 export interface UnusedFile {
   file: string;
@@ -39,9 +47,14 @@ export interface UnusedDeclaration {
 /** Helpers for tests that live next to the code. Only tests using them is as it should be. */
 const TEST_SUPPORT =
   /(?:^|[/._-])(?:fixtures?|mocks?|stubs?|fakes?|testing|storybook|test-?(?:helpers?|utils?|support|setup|harness|data|kit|cases?))(?:$|[/._-])/i;
-const DECLARATION_FILE = /\.d\.[cm]?ts$/;
+const DECLARATION_FILE = /\.d(?:\.[^./]+)?\.[cm]?ts$/;
 /** What `require` gives is unknown in TypeScript. In JavaScript the index follows it like an import. */
 const TYPED_FILE = /\.[cm]?tsx?$/;
+/** Pages for people, and workflows, which name folders to tell when to run. */
+const NOT_CODE = /^\.github\/|\.(?:mdx|html)$/;
+/** What a tool takes from a file by itself. Of such functions, those of view libraries give something to import. */
+const DEFINES_FOR_LOADER =
+  /^export default define(?!Component|Store|Messages?|Props|Emits|(?:Async|Custom)\w*)[A-Z]\w*\s*[(<]/m;
 const CODE_FILE = /\.[cm]?[jt]sx?$/;
 /** `import(path)` or `require('./' + name)`, but not `import('./name')`. */
 const LOADED_BY_PATH = /(?<![\w$.])(?:import|require)\s*\(\s*(?!(?:\/\*.*?\*\/\s*)*(['"`])[^'"`$]*\1\s*[,)])/;
@@ -187,6 +200,8 @@ export class ProjectUse {
   readonly #graph: FileGraph;
   /** Files whose exports are used by something the index does not show. */
   readonly open: OpenFiles;
+  readonly #platforms: PlatformExports;
+  readonly #folderLoads: readonly FolderLoad[];
   /** The same without users of published packages. */
   readonly openAtHome: OpenFiles;
   /** Files of which someone may take the default export without naming it, with those who do. */
@@ -215,6 +230,7 @@ export class ProjectUse {
     const named = namedFilePairs(db);
 
     this.#graph = new FileGraph(files, this.#imports, named);
+    this.#platforms = new PlatformExports(db, this.#graph, this.#imports, this.#fileSymbols);
 
     const entries = entryPoints(db, files);
     const reasons = this.#reasons(entries, published);
@@ -230,7 +246,13 @@ export class ProjectUse {
       for (const file of found) if (!reasons.has(file)) reasons.set(file, reason);
     };
     for (const [file, role] of roles) if (role) add([file], role);
-    const lonely = this.judged.filter((file) => !reasons.has(file) && this.importersOf(file).length === 0);
+    const lonely = this.judged.filter(
+      (file) => !reasons.has(file) && this.importersOf(file).every((user) => roles.get(user) === 'test'),
+    );
+    add(
+      lonely.filter((file) => DEFINES_FOR_LOADER.test(getSourceLines(db, file).join('\n'))),
+      'framework',
+    );
     add(this.#scripts(lonely), 'script');
     const roots = this.#configuredDeclarations(entryRoots(db.config));
     this.#roots = new Set(roots.map(({ symbol }) => symbol));
@@ -240,11 +262,20 @@ export class ProjectUse {
     );
     for (const { user, file } of this.#usersOfGlobals(this.#graph.reach(reasons.keys())))
       this.#graph.addUse(user, file);
-    this.mentioned = this.#findMentions(this.#graph.reach(reasons.keys()));
-    add(this.mentioned.keys(), 'mentioned');
+    const inProduction = (): Set<string> =>
+      this.#graph.reach([...reasons].flatMap(([file, reason]) => (reason === 'test' ? [] : [file])));
+    const live = inProduction();
+    const { byName, loads } = this.#findMentions(live, reasons);
+    this.#folderLoads = loads;
+    const byFolder = loads.flatMap(({ place, files }) => files.map((file) => [file, place] as const));
+    this.mentioned = new Map([
+      ...byName,
+      ...byFolder.reverse().filter(([file]) => !live.has(file) && !reasons.has(file)),
+    ]);
+    for (const file of this.mentioned.keys()) reasons.set(file, 'mentioned');
 
     this.#entries = new Set(reasons.keys());
-    this.live = this.#graph.reach([...this.#entries].filter((file) => reasons.get(file) !== 'test'));
+    this.live = inProduction();
     this.reached = this.#graph.reach(this.#entries);
     const used = named.filter(({ from }) => this.live.has(from));
     this.open = this.#openFiles(reasons, used);
@@ -294,6 +325,8 @@ export class ProjectUse {
       this.#withReexported([
         ...[...reasons].flatMap(([file, reason]) => (!reason || CLOSED.has(reason) ? [] : [file])),
         ...this.#passedAround(),
+        ...this.#graph.describedApart,
+        ...this.#folderLoads.flatMap(({ files, takesAll }) => (takesAll ? files : [])),
         ...named.flatMap(({ from, to }) => (passingOn.has(from) ? [to] : [])),
       ]),
     );
@@ -331,14 +364,36 @@ export class ProjectUse {
     );
   }
 
-  #findMentions(reached: ReadonlySet<string>): Map<string, Mention> {
-    const unused = this.judged.filter((file) => !reached.has(file));
-    if (unused.length === 0) return new Map();
+  /**
+   * Places that name files which nothing leads to, and those that name folders something may load files from. `live` is
+   * what runs in production, and `reasons` say why files are loaded.
+   */
+  #findMentions(
+    live: ReadonlySet<string>,
+    reasons: ReadonlyMap<string, Reason>,
+  ): { byName: ReadonlyMap<string, Mention>; loads: FolderLoad[] } {
+    const folders = new CodeFolders(
+      this.judged,
+      this.judged.filter((file) => (reasons.has(file) ? reasons.get(file) === 'script' : !live.has(file))),
+      (file) => this.importersOf(file).some((user) => live.has(user)),
+    );
+    const reached = this.#graph.reach(reasons.keys());
     const importing = new Set(this.#imports.map(({ file, line }) => `${file}:${line}`));
-    // Plugins are often loaded by the name of their folder, which a setting holds.
-    const byFolder = unknownLoads(this.db).length > 0;
-    const isImport = ({ file, line }: Mention): boolean => importing.has(`${file}:${line}`);
-    return fileMentions(this.db.config.projectRoot, unused, isImport, { byFolder });
+    const found = pathMentions(
+      this.db.config.projectRoot,
+      {
+        files: this.judged.filter((file) => !reached.has(file)),
+        folders: folders.names,
+        // Plugins are often loaded by the name of their folder, which a setting holds.
+        byFolder: unknownLoads(this.db).length > 0,
+      },
+      { isKnown: ({ file, line }) => importing.has(`${file}:${line}`), isCode: (file) => this.#ids.has(file) },
+    );
+    const inCode = namedFolders(this.db).filter(({ file }) => live.has(file));
+    const inText = found.folders
+      .filter(({ file }) => !NOT_CODE.test(file))
+      .map(({ folder, ...place }) => ({ ...place, path: `./${folder}`, isHanded: false }));
+    return { byName: found.files, loads: folderLoads(folders, [...inCode, ...inText]) };
   }
 
   describe(file: string): UnusedFile {
@@ -352,6 +407,11 @@ export class ProjectUse {
 
   readonly importersOf = (file: string): string[] => this.#graph.importersOf(file);
 
+  /** Whether only tests need a file that is not one of them. */
+  #isForTests(file: string): boolean {
+    return this.reached.has(file) && !this.live.has(file) && !this.#entries.has(file) && !TEST_SUPPORT.test(file);
+  }
+
   /** What only tests need, and exports only their own file needs. */
   halfUsed() {
     // What someone decided to keep is among these too.
@@ -359,9 +419,7 @@ export class ProjectUse {
     const ids = new Set(unneeded.map(({ symbolId }) => symbolId));
     const byTests = this.#usedByTests(unneeded);
     return {
-      testOnlyFiles: this.judged
-        .filter((file) => this.reached.has(file) && !this.live.has(file) && !TEST_SUPPORT.test(file))
-        .map((file) => this.describe(file)),
+      testOnlyFiles: this.judged.filter((file) => this.#isForTests(file)).map((file) => this.describe(file)),
       testOnlyDeclarations: unneeded
         .filter((one) => byTests.has(one.symbolId) && !one.runs && !this.#isIntended(one))
         .map(plain),
@@ -519,10 +577,11 @@ export class ProjectUse {
   }
 
   /** Whether its file or an export hands it to users outside the index. */
-  isOpen({ file, exported, byDefault, symbol, symbolId }: Candidate, open: OpenFiles): boolean {
+  isOpen(one: Candidate, open: OpenFiles): boolean {
+    const { file, exported, byDefault, symbol, symbolId } = one;
     if (!exported) return false;
-    if (open.files.has(file) || (byDefault && this.#loaders.has(file))) return true;
-    if (this.#isUsedInVariant(file, symbol)) return true;
+    if (open.files.has(file) || (byDefault && this.#loaders.has(file)) || this.#isTakenWithFolder(one)) return true;
+    if (this.#isUsedElsewhere(file, symbol)) return true;
     return open.passOn(symbol, symbolId) || this.#loadedWhole.has(file);
   }
 
@@ -542,6 +601,31 @@ export class ProjectUse {
     );
   }
 
+  /**
+   * Whether what loads the folder of its file takes it. That is what others in there are loaded for, or what some code
+   * takes of a thing it does not know.
+   */
+  #isTakenWithFolder({ file, byDefault, symbol }: Candidate): boolean {
+    const sought = this.#soughtInFolders.get(file);
+    const name = nameOfExport(symbol);
+    return sought !== undefined && (byDefault || sought.has(name) || this.#loose.has(name));
+  }
+
+  /** Names of the exports that there is no other reason for, for each file loaded with them. */
+  get #soughtInFolders(): ReadonlyMap<string, ReadonlySet<string>> {
+    if (this.#soughtOnce) return this.#soughtOnce;
+    const names = new Map<string, string[]>();
+    for (const { file, symbol, exported } of this.#declarations)
+      if (exported && this.mentioned.has(file)) names.set(file, [...(names.get(file) ?? []), nameOfExport(symbol)]);
+    const sought = new Map<string, Set<string>>();
+    for (const { files } of this.#folderLoads) {
+      const inFolder = files.flatMap((file) => names.get(file) ?? []);
+      for (const file of files) sought.set(file, new Set([...(sought.get(file) ?? []), ...inFolder]));
+    }
+    return (this.#soughtOnce = sought);
+  }
+  #soughtOnce?: ReadonlyMap<string, ReadonlySet<string>>;
+
   /** Places of the names in a file that the index knows the meaning of. */
   #explained(file: string): ReadonlySet<string> {
     let places = this.#explainedPlaces.get(file);
@@ -555,14 +639,9 @@ export class ProjectUse {
   }
   readonly #explainedPlaces = new Map<string, ReadonlySet<string>>();
 
-  /** Whether code in use needs the same export of a file for another platform. */
-  #isUsedInVariant(file: string, symbol: string): boolean {
-    const home = this.#fileSymbols.get(file)!;
-    const twins = this.#graph
-      .variantsOf(file)
-      .flatMap((other) =>
-        this.#fileSymbols.has(other) ? [this.#fileSymbols.get(other)! + symbol.slice(home.length)] : [],
-      );
+  /** Whether code in use needs what stands in for it on another platform. */
+  #isUsedElsewhere(file: string, symbol: string): boolean {
+    const twins = this.#platforms.twinsOf(file, symbol);
     return twins.length > 0 && this.#used(twins).size > 0;
   }
 
@@ -791,7 +870,6 @@ export class ProjectUse {
    * an unknown owner, or a member that a type only declares. A class passed as such a type has to have it.
    */
   #namedElsewhere(name: string, except: number): boolean {
-    this.#loose ??= looseNames(this.db);
     if (this.#loose.has(name)) return true;
     return this.db
       .all<{ id: number; symbol: string; used: number }>(
@@ -802,7 +880,12 @@ export class ProjectUse {
       )
       .some(({ id, symbol, used }) => used === 1 || (symbol.includes('#') && !this.#withBody.has(id)));
   }
-  #loose?: ReadonlySet<string>;
+
+  /** Names of members that code uses of something the index does not know. */
+  get #loose(): ReadonlySet<string> {
+    return (this.#looseOnce ??= looseNames(this.db));
+  }
+  #looseOnce?: ReadonlySet<string>;
 }
 
 const MODIFIERS = String.raw`^(?:(?:export|default|abstract|declare)\s+)*`;
@@ -847,6 +930,8 @@ const CALLED_BY_LANGUAGE: ReadonlySet<string> = new Set([
   'attributeChangedCallback',
   'adoptedCallback',
 ]);
+
+const nameOfExport = (symbol: string): string => nameInFile(symbol).replace(/\W+$/, '');
 
 const constructorOf = (symbol: string): string => `${symbol}\`<constructor>\`().`;
 

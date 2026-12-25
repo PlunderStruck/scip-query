@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
-import { fileMentions } from '../../src/analysis/file-mentions.js';
+import { pathMentions } from '../../src/analysis/file-mentions.js';
 import { TestProject } from '../support/project.js';
 
 const PACKAGES = ['shop', 'admin', 'tools'] as const;
@@ -77,7 +77,11 @@ test('a path in some text stands for the file it leads to, or else for all that 
           ...Object.fromEntries([...written].map(([from, lines]) => [from, lines.join('\n')])),
         });
         try {
-          const found = fileMentions(project.root, asked, () => false, { byFolder: true });
+          const found = pathMentions(
+            project.root,
+            { files: asked, folders: [], byFolder: true },
+            { isKnown: () => false, isCode: () => true },
+          ).files;
           const meant = new Set(mentioning.flatMap(({ means }) => means));
           expect([...found.keys()].sort()).toEqual(asked.filter((file) => meant.has(file)).sort());
           for (const [file, { from, line }] of [...found].map(

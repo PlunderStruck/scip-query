@@ -48,7 +48,7 @@ fn measure_one(p: project.Program, id: u32) -> Measured needs { std.sys.Fs } {
     for i in imports(p, id) {
         out.imports.push(MeasuredImport {
             line: lines.at(u.src, i.lo).line, form: i.how, types_only: i.types, leads: i.leads,
-            target: if i.leads == TO_FILE { p.about(i.target).path.clone() } else { "" }, specifier: std.text.from_utf8_lossy(u.src[i.lo.to_u64()..i.hi.to_u64()]), probed: i.probed.clone(),
+            target: if i.leads == TO_FILE { p.about(i.target).path.clone() } else { "" }, specifier: std.text.from_utf8_lossy(i.says(u)), probed: i.probed.clone(),
         })
     }
     out

@@ -18,7 +18,7 @@ const TEST_SUPPORT = /(?:^|\/)(?:fixtures|benchmarks)(?:\/|$)/;
 const GENERATED = new RegExp(
   [
     String.raw`(?:^|/)(?:__generated__|generated|vendor|third_party|third-party)(?:/|$)`,
-    String.raw`\.d\.[cm]?ts$`,
+    String.raw`\.d(?:\.[^./]+)?\.[cm]?ts$`,
     // Migration journals, snapshots and schema dumps, which their tool rewrites.
     String.raw`(?:^|/)(?:migrations?/meta|drizzle/meta|prisma/migrations)/`,
     String.raw`(?:^|/)(?:_journal\.json|migration_lock\.toml)$`,

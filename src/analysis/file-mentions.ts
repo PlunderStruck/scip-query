@@ -1,6 +1,7 @@
 /** Finds files and members by name in the text of a project: in comments, settings, scripts, templates and strings. */
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
+import { groupBy } from '../domain/group-by.js';
 import { pathPerLine, runEngineOnFiles } from '../platform/engine.js';
 import { projectFiles } from '../platform/project-listing.js';
 
@@ -22,27 +23,43 @@ interface Place extends Mention {
 const LEFT_OUT = /\.(?:md|txt|rst|map|snap|lock|tsbuildinfo)$|-lock\.[^/]*$/;
 const ENDING = /\.[cm]?[jt]sx?$/;
 
+export interface FolderMention extends Mention {
+  folder: string;
+}
+
 /**
- * Where something names each of these files by its folder and name, as `hash/md4` or `hash/md4.ts`. `isKnown` says that
- * a line leads somewhere already. With `byFolder`, `"user-admin"` can stand for `user-admin/index.ts`.
+ * Where something names each of these files by its folder and name, as `hash/md4` or `hash/md4.ts`, and where one of
+ * these folders, as `server/jobs`, `server/jobs/` or `server/jobs/*`. A folder name of one step says too little.
+ * `isKnown` says that a line leads to a file already, and `isCode` that what a file says of folders is known. With
+ * `byFolder`, `"user-admin"` can stand for `user-admin/index.ts`.
  */
-export function fileMentions(
+export function pathMentions(
   root: string,
-  files: readonly string[],
-  isKnown: (mention: Mention) => boolean,
-  { byFolder = false }: { byFolder?: boolean } = {},
-): Map<string, Mention> {
-  const named = filesByName(files, byFolder);
+  { files, folders, byFolder }: { files: readonly string[]; folders: readonly string[]; byFolder: boolean },
+  { isKnown, isCode }: { isKnown: (mention: Mention) => boolean; isCode: (file: string) => boolean },
+): { files: Map<string, Mention>; folders: FolderMention[] } {
+  const filesNamed = filesByName(files, byFolder);
+  const foldersNamed = groupBy(
+    folders.filter((folder) => folder.includes('/')),
+    (folder) => folder.split('/').slice(-2).join('/'),
+  );
   const own = new Set(files);
-  const found = new Map<string, Mention>();
   const paths = new WrittenPaths(root);
-  for (const place of places(root, named.keys())) {
-    const { file, line, name } = place;
-    if (own.has(file) || isKnown({ file, line })) continue;
-    for (const target of named.get(name)!)
-      if (!found.has(target) && paths.mayLeadTo(place, target)) found.set(target, { file, line });
+  const found = new Map<string, Mention>();
+  const filesAt = (place: Place): string[] =>
+    own.has(place.file) || isKnown(place)
+      ? []
+      : (filesNamed.get(place.name) ?? []).filter((file) => !found.has(file) && paths.mayLeadTo(place, file));
+  const foldersAt = (place: Place): string[] =>
+    isCode(place.file) ? [] : paths.foldersAt(place, foldersNamed.get(place.name) ?? []);
+
+  const foundFolders: FolderMention[] = [];
+  for (const place of places(root, new Set([...filesNamed.keys(), ...foldersNamed.keys()]))) {
+    const { file, line } = place;
+    for (const target of filesAt(place)) found.set(target, { file, line });
+    for (const folder of foldersAt(place)) foundFolders.push({ file, line, folder });
   }
-  return found;
+  return { files: found, folders: foundFolders };
 }
 
 function filesByName(files: readonly string[], byFolder: boolean): Map<string, string[]> {
@@ -64,12 +81,14 @@ function unwrapped(path: string): string {
 
 /** `packages/shop/src/index.ts` ends like the `src/index.ts` of every other package, and names only one of them. */
 class WrittenPaths {
-  readonly #lines = new Map<string, readonly string[]>();
+  /** Places come file by file, so that one is enough to remember. */
+  #lines: { file: string; all: readonly string[] } | undefined;
   readonly #ending = new Map<string, ReadonlySet<string>>();
 
   constructor(private readonly root: string) {}
 
   mayLeadTo(place: Place, target: string): boolean {
+    if (place.name === posix.basename(target)) return this.#isBesides(place, target);
     if (folderName(target).includes(place.name)) return this.#isQuoted(place);
     const path = this.#pathAt(place);
     if (path === null) return false;
@@ -81,6 +100,18 @@ class WrittenPaths {
     return known.size === 0 || known.has(target);
   }
 
+  /** Which of some folders that end in a name a place means. */
+  foldersAt(place: Place, alike: readonly string[]): string[] {
+    const path = alike.length === 0 ? null : this.#pathAt(place);
+    // `/create/custom` is an address.
+    if (path === null || path.startsWith('/')) return [];
+    const exact = [posix.join(posix.dirname(place.file), path), posix.normalize(path)].filter((one) =>
+      alike.includes(one),
+    );
+    const ending = `/${path.replace(/^(?:\.*\/)+/, '')}`;
+    return exact.length > 0 ? exact : alike.filter((folder) => folder.endsWith(ending));
+  }
+
   /** The whole path that a name ends, without the ending of a file. Null when the path goes on to something else. */
   #pathAt({ file, line, column }: Place): string | null {
     const text = this.#line(file, line);
@@ -90,6 +121,15 @@ class WrittenPaths {
     return unwrapped(`${before}${last}`).replace(ENDING, '');
   }
 
+  /** Whether a file is named by one next to it, and not in a comment. */
+  #isBesides({ file, line, column, name, remark }: Place, target: string): boolean {
+    const text = this.#line(file, line);
+    const around = [text[column - 1], text[column + name.length]];
+    return (
+      !remark && posix.dirname(file) === posix.dirname(target) && !around.some((one) => one && /[\w./-]/.test(one))
+    );
+  }
+
   /** Whether a name is all that a string holds. */
   #isQuoted({ file, line, column, name }: Place): boolean {
     const [before, after] = [column - 1, column + name.length].map((at) => this.#line(file, line)[at]);
@@ -97,8 +137,9 @@ class WrittenPaths {
   }
 
   #line(file: string, line: number): string {
-    if (!this.#lines.has(file)) this.#lines.set(file, readFileSync(join(this.root, file), 'utf8').split('\n'));
-    return this.#lines.get(file)![line] ?? '';
+    if (this.#lines?.file !== file)
+      this.#lines = { file, all: readFileSync(join(this.root, file), 'utf8').split('\n') };
+    return this.#lines.all[line] ?? '';
   }
 
   #thatEndIn(path: string): ReadonlySet<string> {
@@ -140,13 +181,14 @@ export function memberMentions(
   return found;
 }
 
-/** The last folder and the name without its ending. A folder can also stand for the `index` in it. */
+/** The whole name, and the last folder with the name without its ending. A folder can also stand for the `index` in it. */
 function shortNames(file: string): string[] {
   const steps = file.split('/');
-  if (steps.length === 1) return [file];
-  const last = steps.at(-1)!.replace(ENDING, '');
-  const name = `${steps.at(-2)!}/${last}`;
-  return last === 'index' && steps.length > 2 ? [name, steps.slice(-3, -1).join('/')] : [name];
+  const whole = steps.at(-1)!;
+  if (steps.length === 1) return [whole];
+  const last = whole.replace(ENDING, '');
+  const names = [whole, `${steps.at(-2)!}/${last}`];
+  return last === 'index' && steps.length > 2 ? [...names, steps.slice(-3, -1).join('/')] : names;
 }
 
 /** The folder that an `index` stands in, when its name says more than a word such as `button` does. */

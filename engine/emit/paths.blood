@@ -40,22 +40,23 @@ fn named_files(p: project.Program, files: FileNames, id: u32) -> Vec<Import> {
             let text = std.text.from_utf8_lossy(u.src[from..at])
             let found = files.find(p, u, text)
             for target in found {
-                if target != id { out.push(Import { lo: from.to_u32(), hi: at.to_u32(), how: NAMES_FILE, types: false, leads: TO_FILE, target, probed: "" }) }
+                if target != id { out.push(Import { lo: from.to_u32(), hi: at.to_u32(), how: NAMES_FILE, types: false, leads: TO_FILE, target, probed: "", folder: "" }) }
             }
             // Kept so that a file that turns up there later is known to be named here.
-            if found.len() == 0 && may_turn_up(text) { out.push(Import { lo: from.to_u32(), hi: at.to_u32(), how: NAMES_FILE, types: false, leads: NOWHERE, target: NO_UNIT, probed: "" }) }
+            if found.len() == 0 && may_turn_up(text) { out.push(Import { lo: from.to_u32(), hi: at.to_u32(), how: NAMES_FILE, types: false, leads: NOWHERE, target: NO_UNIT, probed: "", folder: "" }) }
         }
     }
     for (at, place) in loads.places {
         let target = file_in_view(p, u, place) ?? NO_UNIT
-        if target != id { out.push(Import { lo: nodes[at.to_u64()].lo, hi: nodes[at.to_u64()].hi, how: NAMES_FILE, types: false, leads: PUT_TOGETHER, target, probed: "" }) }
+        // Without an ending it may be a folder just as well.
+        if target != id && (target != NO_UNIT || without_ending(place).len() != 0) { out.push(Import { lo: nodes[at.to_u64()].lo, hi: nodes[at.to_u64()].hi, how: NAMES_FILE, types: false, leads: PUT_TOGETHER, target, probed: "", folder: "" }) }
     }
     for (at, pattern) in loads.told() {
         loads.run.push((nodes[at.to_u64()].lo, nodes[at.to_u64()].hi, GIVES_FILE))
         files.add_fitting(p, id, nodes[at.to_u64()], pattern, mut out)
         add_deeper(p, id, nodes[at.to_u64()], pattern, mut out)
     }
-    if loads.patterns.len() == 0 && loads.lists.len() == 0 { for at in loads.unknown { out.push(Import { lo: nodes[at.to_u64()].lo, hi: nodes[at.to_u64()].hi, how: NAMES_FILE, types: false, leads: UNKNOWN_PATH, target: NO_UNIT, probed: "" }) } }
+    if loads.patterns.len() == 0 && loads.lists.len() == 0 { for at in loads.unknown { out.push(Import { lo: nodes[at.to_u64()].lo, hi: nodes[at.to_u64()].hi, how: NAMES_FILE, types: false, leads: UNKNOWN_PATH, target: NO_UNIT, probed: "", folder: "" }) } }
     for i in 0..out.len() {
         for (from, to, how) in loads.run { if out[i].lo >= from && out[i].lo < to { out[i].how = how } }
     }
@@ -128,7 +129,7 @@ fn Loads.read(mut l: Loads, u: project.Unit, call: u32) {
             let text = path_text(u, call)
             // The folder it starts from may be unknown, but not more than that.
             while text.starts_with("*/") { text = text[2..].clone() }
-            if text.contains("/") && !text.contains("*") && without_ending(text).len() != 0 { l.places.push((call, text)) }
+            if text.contains("/") && !text.contains("*") { l.places.push((call, text)) }
         }
         if !globs && !name.starts_with(b"readdir") && !name.starts_with(b"opendir") { return }
         for one in listed(nodes, arg) {
@@ -182,10 +183,10 @@ fn FileNames.add_fitting(files: FileNames, p: project.Program, id: u32, n: ts.No
         }
     }
     found.sort_by { a, b => p.about(a).path.cmp(p.about(b).path) }
-    let row = Import { lo: n.lo, hi: n.hi, how: NAMES_FILE, types: false, leads: PUT_TOGETHER, target: NO_UNIT, probed: "" }
+    let row = Import { lo: n.lo, hi: n.hi, how: NAMES_FILE, types: false, leads: PUT_TOGETHER, target: NO_UNIT, probed: "", folder: "" }
     // Kept without a file too, so that one that turns up later is known to be meant here.
     if found.len() == 0 { out.push(move row); return }
-    for target in found { out.push(Import { target, probed: "", ..row }) }
+    for target in found { out.push(Import { target, probed: "", folder: "", ..row }) }
 }
 
 /// `*` in a path stands for one step, unless a string of the file names more: `for (const name of ['auth/login']) load(`./${name}.js`)`.
@@ -199,7 +200,7 @@ fn add_deeper(p: project.Program, id: u32, n: ts.Node, pattern: str, mut out: Ve
         let name = ts.unquoted(ts.text(u.src, nodes[i]))
         if !contains(name, b"/") || !all_in_path(name) { continue }
         let target = file_in_view(p, u, "${pattern[0..star]}${std.text.from_utf8_lossy(name)}${pattern[star + 1..]}") ?? continue
-        if target != id { out.push(Import { lo: n.lo, hi: n.hi, how: NAMES_FILE, types: false, leads: PUT_TOGETHER, target, probed: "" }) }
+        if target != id { out.push(Import { lo: n.lo, hi: n.hi, how: NAMES_FILE, types: false, leads: PUT_TOGETHER, target, probed: "", folder: "" }) }
     }
 }
 
@@ -274,7 +275,10 @@ fn put_together(u: project.Unit, id: u32, steps: u32, mut out: Vec<u8>) {
                 if std.slice.eq(last_name(raw), b"href") || std.slice.eq(last_name(raw), b"pathname") { put_together(u, n.first, steps, mut out); return }
             }
             .New => if std.slice.eq(ts.text(u.src, nodes[ts.child(nodes, id, .Expr).to_u64()]), b"URL") && ts.child(nodes, id, .Arg) != 0 { put_together(u, ts.child(nodes, id, .Arg), steps, mut out); return }
-            .Call => if called_path(u, id, steps, mut out) { return }
+            .Call => {
+                if called_path(u, id, steps, mut out) { return }
+                if out.len() != 0 && out[out.len() - 1] == '/' && makes_steps(u, id) { out.push_bytes(b"**/*"); return }
+            }
             _ => {}
         }
     }
@@ -291,7 +295,11 @@ fn called_path(u: project.Unit, call: u32, steps: u32, mut out: Vec<u8>) -> bool
         // `list.join('/')` is something else.
         if nodes[arg.to_u64()].next == 0 { return false }
         while arg != 0 {
-            put_together(u, arg, steps + 1, mut out)
+            let part: Vec<u8> = []
+            put_together(u, arg, steps + 1, mut part)
+            // `join(root, '/jobs')` is `root/jobs`.
+            let from: u64 = if out.len() != 0 && part.len() != 0 && part[0] == '/' { 1 } else { 0 }
+            for c in part[from..] { out.push(c) }
             arg = nodes[arg.to_u64()].next
             if arg != 0 && (out.len() == 0 || out[out.len() - 1] != '/') { out.push('/') }
         }
@@ -306,6 +314,15 @@ fn called_path(u: project.Unit, call: u32, steps: u32, mut out: Vec<u8>) -> bool
     }
     if hands_through(name) { put_together(u, arg, steps + 1, mut out) }
     hands_through(name)
+}
+
+/// `name.replaceAll(':', '/')` and `parts.join('/')` can give several steps of a path.
+fn makes_steps(u: project.Unit, call: u32) -> bool {
+    let nodes = u.tree.nodes
+    if !is_among(["replace", "replaceAll", "join"], last_name(ts.text(u.src, nodes[ts.child(nodes, call, .Expr).to_u64()]))) { return false }
+    let last = ts.child(nodes, call, .Arg)
+    while last != 0 && nodes[last.to_u64()].next != 0 { last = nodes[last.to_u64()].next }
+    last != 0 && nodes[last.to_u64()].kind is .Str && std.slice.eq(ts.unquoted(ts.text(u.src, nodes[last.to_u64()])), b"/")
 }
 
 fn contains(text: [u8], part: [u8]) -> bool {

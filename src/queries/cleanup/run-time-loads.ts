@@ -30,11 +30,12 @@ export function runTimeLoads(db: ScipDatabase): Load[] {
   ].filter(({ from, to }) => from !== to && !isTest(from));
 }
 
-/** Files that do something when they load, by themselves or by making what they declare. */
-export const filesThatRun = (db: ScipDatabase): string[] =>
+/** Files that do something when they load, and whether all of that is making what they declare. */
+export const filesThatRun = (db: ScipDatabase): { file: string; onlyMakes: boolean }[] =>
   db
-    .all<{ file: string }>(
-      `SELECT DISTINCT d.relative_path AS file
-         FROM defn_enclosing_ranges r JOIN documents d ON d.id = r.document_id WHERE r.runs > 0`,
+    .all<{ file: string; acts: number }>(
+      `SELECT d.relative_path AS file, max(r.symbol_id = d.symbol_id) AS acts
+         FROM defn_enclosing_ranges r JOIN documents d ON d.id = r.document_id
+        WHERE r.runs > 0 GROUP BY d.id`,
     )
-    .map(({ file }) => file);
+    .map(({ file, acts }) => ({ file, onlyMakes: acts === 0 }));

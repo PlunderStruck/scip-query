@@ -3,12 +3,13 @@
  * a test runner, a framework that goes by file names, a tool, package.json,
  * a script or a container. The code reachable from them is what runs.
  */
-import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { projectFiles } from '../platform/project-listing.js';
 import type { ScipDatabase } from '../storage/db.js';
 import { entryRoots } from './entry-roots.js';
+import { frameworkFiles } from './frameworks.js';
 import { folderOf, PACKAGE_FILE, type PackageFile, readPackages, withoutOffers } from './package-files.js';
+import { readSmall } from './small-files.js';
 import { SourcePaths } from './source-paths.js';
 
 /**
@@ -24,9 +25,11 @@ const EXAMPLE = /^(?:(?!src\/)[^/]+\/)*?(?:examples?|demos?|samples?|playgrounds
 /** Whether a file is there for people to read and run. */
 export const isExample = (file: string): boolean => EXAMPLE.test(file);
 const TOOL_CONFIG =
-  /(?:^|\/)(?:\.[^/]+|[^/]+\.(?:config|setup|workspace|conf)(?:\.[\w-]+)?|gulpfile|gruntfile|jakefile)\.[cm]?[jt]s$/i;
+  /(?:^|\/)(?:\.[^/]+|[^/]+\.(?:config|setup|workspace|conf)(?:\.[\w-]+)?|gulpfile|gruntfile|jakefile|plopfile|knexfile|dangerfile|ormconfig|codegen|knip|typedoc|newrelic|webpack\.[\w.-]+)\.[cm]?[jt]s$/i;
 /** Compiled JSX imports these by itself. */
 const JSX_RUNTIME = /(?:^|\/)jsx-(?:dev-)?runtime(?:\/index)?\.[cm]?[jt]sx?$/;
+/** Code in a folder such as `.scripts` serves work on the project, unless it is there because nobody wants it. */
+const DOT_FOLDER = /(?:^|\/)\.(?!(?:archive|backup|cache|history|old|te?mp|trash)s?\/)[^/.][^/]*\//;
 /** Dot folders tools and services read. Others hold notes and state. */
 const TOOL_FOLDER =
   /(?:^|\/)\.(?:github|gitlab|circleci|husky|buildkite|vscode|devcontainer|docker|storybook|ladle|vitepress|vuepress|changeset|yarn)\//;
@@ -34,6 +37,9 @@ const TOOL_FOLDER =
 const PROSE = /(?:\.(?:md|txt|rst)|(?:^|\/)CODEOWNERS)$/;
 const LAUNCHES =
   /(?:^|\/)(?:(?:Docker|Container)file[^/]*|Makefile|Procfile|Justfile|Taskfile\.ya?ml|crontab|(?:wrangler|vercel|netlify|serverless|deno|app|project|firebase|turbo|nx|docker-compose[\w.-]*|compose)\.(?:jsonc?|ya?ml)|[^/]+\.(?:sh|bash|zsh|ps1|cmd|bat|toml|tf|hcl|html|vue|svelte|astro|mdx|service|plist|ipynb|py|rb|go|rs))$/i;
+/** `bin/deploy`, which says in its first line what runs it. */
+const MAY_BE_SCRIPT = /(?:^|\/)[^./]+$/;
+const IS_SCRIPT = /^#!/;
 /** Data and settings count as launching only at the root of a package, and not when a tool wrote them down for itself. */
 const PACKAGE_SETTINGS = /(?:^|\/)[^/]+\.(?:json[c5]?|ya?ml)$/;
 /** Settings that say what holds for a file, not that something runs it. */
@@ -42,7 +48,6 @@ const RECORDS =
   /(?:^|[/._-])(?:lock|baseline|snapshot|report|cache|history|results?|coverage|manifest-?lock)s?(?:$|[._-])/i;
 const IS_FILE = /\.[cm]?[jt]sx?$/;
 const COMPONENT = /\.(?:vue|svelte|astro|mdx)$/;
-const MAX_LAUNCH_BYTES = 1_000_000;
 
 const FILE_ENDING = /\.[cm]?[jt]sx?\b/g;
 const IN_PATH = /[\w@./()[\]+-]/;
@@ -53,71 +58,6 @@ const NAMED_FOLDER = /(?<=(?:\$\w+|\$\{[^}\n]*\}|\))["']?\/)[\w@.-]+(?=["'`\s,;)
 /** `${origin}/src/worker` and `"/src/main"`, from the folder a server serves. */
 const NAMED_FROM_ROOT = /(?<=["'`}])\/[\w@.-]+\/[\w@./-]+(?=["'`])/g;
 const COMPONENT_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(["'])([^"'\n]+)\1/g;
-
-const CODE = String.raw`\.[cm]?[jt]sx?$`;
-
-interface Framework {
-  /** Any of these packages in the nearest package.json that has one. */
-  packages: readonly string[];
-  /** Files it loads, from the folder of that package.json. */
-  files?: RegExp;
-  /** Setting of its configuration file that lists files or folders, and what it uses without the setting. */
-  setting?: { config: RegExp; name: string; otherwise: readonly string[] };
-}
-
-const FRAMEWORKS: readonly Framework[] = [
-  {
-    packages: ['next'],
-    files: new RegExp(
-      String.raw`^(?:src/)?(?:app/(?:.*/)?(?:page|layout|template|loading|error|not-found|global-error|global-not-found|forbidden|unauthorized|default|route|head|(?:opengraph|twitter)-image\d*|(?:apple-)?icon\d*|sitemap|robots|manifest)|pages/.+|middleware|proxy|instrumentation|instrumentation-client|mdx-components)${CODE}`,
-    ),
-  },
-  { packages: ['expo-router'], files: new RegExp(`^(?:src/)?app/.+${CODE}`) },
-  {
-    packages: ['@remix-run/react', '@remix-run/dev', '@react-router/dev'],
-    files: new RegExp(String.raw`^app/(?:root|routes|entry\.(?:client|server)|routes/.+)${CODE}`),
-  },
-  {
-    packages: ['@sveltejs/kit'],
-    files: new RegExp(
-      String.raw`^src/(?:routes/(?:.*/)?\+[^/]+|hooks(?:\.(?:client|server))?|params/[^/]+|service-worker|instrumentation\.server)${CODE}`,
-    ),
-  },
-  {
-    packages: ['astro'],
-    files: new RegExp(`^src/(?:pages/.+|content/config|content\\.config|middleware|actions/index)${CODE}`),
-  },
-  {
-    packages: ['nuxt'],
-    files: new RegExp(
-      `^(?:app/|src/)?(?:pages|layouts|middleware|plugins|components|composables|utils|server|modules|app|error)(?:/.+)?${CODE}`,
-    ),
-  },
-  { packages: ['gatsby'], files: new RegExp(`^(?:src/(?:pages|templates|api)/.+|gatsby-[a-z]+)${CODE}`) },
-  {
-    packages: ['@tanstack/react-router', '@tanstack/react-start', '@tanstack/solid-router'],
-    files: new RegExp(`^(?:src|app)/(?:routes/.+|router|client|server|ssr|start)${CODE}`),
-  },
-  {
-    packages: ['@solidjs/start'],
-    files: new RegExp(`^src/(?:routes/.+|entry-(?:client|server)|app|middleware)${CODE}`),
-  },
-  { packages: ['vercel', '@vercel/node', '@vercel/edge'], files: new RegExp(`^api/.+${CODE}`) },
-  {
-    packages: ['@netlify/functions', '@netlify/edge-functions'],
-    files: new RegExp(`^netlify/(?:edge-)?functions/.+${CODE}`),
-  },
-  {
-    packages: ['@trigger.dev/sdk'],
-    setting: { config: /^trigger\.config\.[cm]?[jt]s$/, name: 'dirs', otherwise: ['src/trigger', 'trigger'] },
-  },
-  {
-    packages: ['drizzle-orm', 'drizzle-kit'],
-    setting: { config: /^drizzle[\w.-]*\.config\.[cm]?[jt]s$/, name: 'schema', otherwise: [] },
-  },
-];
-/** Edge functions Supabase deploys by folder, whatever package.json says. */
-const SUPABASE_FUNCTION = new RegExp(`(?:^|/)supabase/functions/[^/]+/index${CODE}`);
 
 /** How a package lets others import a file. */
 export interface Offer {
@@ -172,14 +112,10 @@ export function entryPoints(db: ScipDatabase, files: readonly string[]): Map<str
       commandFiles.push(...found);
     }
   }
-  for (const framework of FRAMEWORKS) add('framework', frameworkFiles(root, framework, packages, files, all));
-  add(
-    'framework',
-    files.filter((file) => SUPABASE_FUNCTION.test(file)),
-  );
+  add('framework', frameworkFiles(root, packages, files, all));
   add(
     'tool',
-    files.filter((file) => TOOL_CONFIG.test(file) || TOOL_FOLDER.test(file) || JSX_RUNTIME.test(file)),
+    files.filter((file) => [TOOL_CONFIG, DOT_FOLDER, JSX_RUNTIME].some((pattern) => pattern.test(file))),
   );
   add('example', files.filter(isExample));
   add('launch', launchedFiles(root, all, packages, paths, new Set(files)));
@@ -201,8 +137,9 @@ function* launchedFiles(
     (TOOL_FOLDER.test(file) && !PROSE.test(file)) ||
     (PACKAGE_SETTINGS.test(file) && packageFolders.has(folderOf(file)) && !RECORDS.test(file) && !POLICIES.test(file));
   for (const file of all) {
-    const text = !code.has(file) && launches(file) ? readSmall(join(root, file)) : null;
-    if (text !== null) yield* leadingFrom(file, PACKAGE_FILE.test(file) ? withoutOffers(text) : text, paths);
+    const text = !code.has(file) && (launches(file) || MAY_BE_SCRIPT.test(file)) ? readSmall(join(root, file)) : null;
+    if (text !== null && (launches(file) || IS_SCRIPT.test(text)))
+      yield* leadingFrom(file, PACKAGE_FILE.test(file) ? withoutOffers(text) : text, paths);
   }
 }
 
@@ -231,59 +168,4 @@ function namedFiles(text: string): string[] {
     if (start < index) ends.set(start, end);
   }
   return [...ends].map(([from, to]) => text.slice(from, to));
-}
-
-function frameworkFiles(
-  root: string,
-  { packages, files: pattern, setting }: Framework,
-  manifests: readonly PackageFile[],
-  files: readonly string[],
-  all: readonly string[],
-): string[] {
-  return manifests
-    .filter(({ dependencies }) => packages.some((name) => dependencies.has(name)))
-    .flatMap(({ folder }) => {
-      const prefix = folder && `${folder}/`;
-      const own = files.filter((file) => file.startsWith(prefix));
-      const listed = setting
-        ? all
-            .filter((file) => folderOf(file) === folder && setting.config.test(file.slice(prefix.length)))
-            .flatMap((file) => listSetting(readSmall(join(root, file)) ?? '', setting.name))
-        : [];
-      const places = listed.length > 0 ? listed : (setting?.otherwise ?? []);
-      return own.filter((file) => {
-        const path = file.slice(prefix.length);
-        return pattern?.test(path) || places.some((place) => isAt(path, place));
-      });
-    });
-}
-
-/** The strings after `name:` in a configuration file, one or a list. */
-function listSetting(text: string, name: string): string[] {
-  const value = new RegExp(String.raw`\b${name}\s*:\s*(\[[^\]]*\]|["'\`][^"'\`]+["'\`])`).exec(text)?.[1] ?? '';
-  return [...value.matchAll(/["'`]([^"'`]+)["'`]/g)].map(([, place]) => place!.replace(/^\.\//, '').replace(/\/$/, ''));
-}
-
-const isAt = (path: string, place: string): boolean =>
-  path === place || path.startsWith(`${place}/`) || (/[*{]/.test(place) && globPattern(place).test(path));
-
-const GLOB: Readonly<Record<string, string>> = {
-  '**/': '(?:.*/)?',
-  '**': '.*',
-  '*': '[^/]*',
-  '?': '[^/]',
-  '{': '(?:',
-  '}': ')',
-  ',': '|',
-};
-
-const globPattern = (glob: string): RegExp =>
-  new RegExp(`^${glob.replace(/\*\*\/|\*\*|[*?{},]|[.+^$()|[\]\\]/g, (part) => GLOB[part] ?? `\\${part}`)}$`);
-
-function readSmall(path: string): string | null {
-  try {
-    return statSync(path).size > MAX_LAUNCH_BYTES ? null : readFileSync(path, 'utf8');
-  } catch {
-    return null;
-  }
 }

@@ -38,8 +38,10 @@ export interface FileImport {
  * as `import()` does with a path that is put together.
  */
 const [NAMES_PATH, RUNS_PATH, GIVES_PATH] = [5, 10, 11];
+/** The same for a folder or a pattern of paths, which a function gets that may look into it, or that is only written down. */
+const [HANDS_FOLDER, NAMES_FOLDER] = [12, 13];
 /** All of them in SQL. */
-export const BY_PATH = `(${NAMES_PATH}, ${RUNS_PATH}, ${GIVES_PATH})`;
+export const BY_PATH = `(${NAMES_PATH}, ${RUNS_PATH}, ${GIVES_PATH}, ${HANDS_FOLDER}, ${NAMES_FOLDER})`;
 /** `imports.leads` of `require(file)` in a file that does not tell what `file` is. */
 const UNKNOWN_PATH = 5;
 /** Position is `imports.form`. */
@@ -121,6 +123,26 @@ export function namedFilePairs(db: ScipDatabase): Array<{ from: string; to: stri
       WHERE i.form IN ${BY_PATH}`,
   );
 }
+
+/** A place that names a folder or a pattern of paths. */
+export interface NamedFolder {
+  file: string;
+  /** Zero-based. */
+  line: number;
+  /** `./src/jobs` from the root of the project, `src/jobs` or `*\/jobs` when nobody knows where it starts, or `./src/*.job.ts`. */
+  path: string;
+  /** Some function gets it that may look into the folder. */
+  isHanded: boolean;
+}
+
+/** Every folder and every pattern of paths that code says. */
+export const namedFolders = (db: ScipDatabase): NamedFolder[] =>
+  db
+    .all<{ file: string; line: number; path: string; form: number }>(
+      `SELECT d.relative_path AS file, i.line, i.specifier AS path, i.form
+         FROM imports i JOIN documents d ON d.id = i.document_id WHERE i.form IN (${HANDS_FOLDER}, ${NAMES_FOLDER})`,
+    )
+    .map(({ form, ...one }) => ({ ...one, isHanded: form === HANDS_FOLDER }));
 
 /** Where a file loads another by a path that only running it tells. Zero-based. */
 export function unknownLoads(db: ScipDatabase): Array<{ file: string; line: number }> {

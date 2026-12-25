@@ -35,7 +35,7 @@ const TEST_PATH_PATTERNS = [
   /(?:^|\/)[^/]+_tests\.rs$/i,
   /(?:^|\/)tests\.rs$/i,
   /(?:^|\/)[^/]+_spec\.[a-z0-9]+$/i,
-  /(?:^|\/)__(?:tests|fixtures|mocks|benchmarks)__\//i,
+  /(?:^|\/)__(?:tests|tests_dts|testfixtures|fixtures|mocks|stories|benchmarks)__\//i,
   /(?:^|\/)test\//i,
   /(?:^|\/)tests\//i,
   /(?:^|\/)test-support\//i,

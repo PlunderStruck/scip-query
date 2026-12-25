@@ -13,6 +13,13 @@ pub struct Import {
     target: u32
     /// What decided that it leads nowhere or to an asset: what the disk had there.
     probed: str
+    /// The folder it names, from the root of the project where that is known.
+    folder: str
+}
+
+/// What it says where it leads.
+pub fn Import.says(i: Import, u: project.Unit) -> Vec<u8> {
+    if i.leads == TO_FOLDER { std.bytes.of_str(i.folder) } else { u.src[i.lo.to_u64()..i.hi.to_u64()].to_vec() }
 }
 
 const STATIC_IMPORT: u32 = 0
@@ -33,6 +40,9 @@ const BARE_REQUIRE: u32 = 9
 const RUNS_FILE: u32 = 10
 /// The same, given to something that hands on what the file holds: `import()` with a path that is put together.
 const GIVES_FILE: u32 = 11
+/// Not a file but a folder or a pattern of paths, which some function gets that may look into it, or that is only written down.
+const HANDS_FOLDER: u32 = 12
+const NAMES_FOLDER: u32 = 13
 fn is_by_path(how: u32) -> bool { how == NAMES_FILE || how >= RUNS_FILE }
 
 /// Where an import leads.
@@ -45,6 +55,8 @@ const NOWHERE: u32 = 3
 const PUT_TOGETHER: u32 = 4
 /// By a path that only running the program tells.
 const UNKNOWN_PATH: u32 = 5
+/// Where a folder is, which no file of the project changes.
+const TO_FOLDER: u32 = 6
 
 const NO_UNIT: u32 = 0xFFFFFFFF
 
@@ -89,7 +101,7 @@ pub fn imports(p: project.Program, id: u32) -> Vec<Import> needs { std.sys.Fs } 
             if probe.there { leads = TO_ASSET }
             probed = probe.paths
         }
-        out.push(Import { lo: nodes[i].lo + 1, hi: nodes[i].lo + 1 + ts.unquoted(raw).len().to_u32(), how, types, leads, target, probed: move probed })
+        out.push(Import { lo: nodes[i].lo + 1, hi: nodes[i].lo + 1 + ts.unquoted(raw).len().to_u32(), how, types, leads, target, probed: move probed, folder: "" })
     }
     out
 }

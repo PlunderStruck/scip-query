@@ -35,8 +35,8 @@ interface Module {
   folder: string;
   name: string;
   declarations: Declaration[];
-  /** Printed when it loads. */
-  greets: boolean;
+  /** What it prints when it loads. */
+  greets: string | null;
   imports: Map<string, string[]>;
   uses: string[];
 }
@@ -69,6 +69,21 @@ const LOUD: readonly { text: string; use: string }[] = [
   { text: 'class $ extends below("made $") {}', use: 'new it()' },
   { text: 'class $ {\n  [say("made $")]() {}\n}', use: 'new it()' },
 ];
+/** Ways to say something when a file loads. */
+const GREETINGS = [
+  'say($);',
+  'void say($);',
+  '!say($);',
+  'typeof say($);',
+  'let greeting;\ngreeting = say($);',
+  "say($) === '';",
+  "'a' in { a: say($) };",
+  'if (say) say($);',
+  'if (say) {\n  void say($);\n}',
+  'say && say($);',
+  'for (const one of [$]) say(one);',
+  '(() => say($))();',
+];
 const KIT = {
   names: ['say', 'Loud', 'tagged', 'below'],
   text: `function say(text) {
@@ -87,6 +102,7 @@ const below = (text) => {
 };
 `,
 };
+const LOAD_ALL = 'src/load-all.js';
 const FOLDERS = ['parts', 'plugins', 'jobs', 'views'];
 
 export const loadingPrograms: fc.Arbitrary<LoadingProgram> = fc
@@ -106,6 +122,8 @@ class Writer {
   /** Files that load those around them, with their lines. */
   readonly #loaders = new Map<string, string[]>();
   readonly #idle = new Set<string>();
+  /** Files in a folder below one that something lists. */
+  readonly #overlooked = new Set<string>();
   /** Modules of which only the names that some code writes down can be used. */
   readonly #closed = new Set<Module>();
 
@@ -142,6 +160,7 @@ class Writer {
       ...Object.fromEntries(
         [...this.#loaders].map(([file, lines]) => [file, this.#loaderText(file, lines, new Map())]),
       ),
+      ...(this.#mainImports.has(LOAD_ALL) ? { [LOAD_ALL]: this.#loadAllText() } : {}),
       [START]: this.#loaderText(START, [...this.#main, "console.log('end');"], this.#mainImports),
     };
     return {
@@ -150,14 +169,14 @@ class Writer {
           .map(([path, text]) => `\n// ${path}\n${text}`)
           .join(''),
       files,
-      alone: [...this.#idle],
+      alone: [...this.#idle, ...this.#overlooked],
       idle: this.#modules
         .filter(({ file, greets, uses }) => this.#idle.has(file) && !greets && uses.length === 0)
         .filter(({ declarations }) => declarations.some(({ exported }) => exported))
         .filter(({ declarations }) => !declarations.some(({ runs }) => runs))
         .map(({ file }) => file),
       spare: this.#modules
-        .filter(({ file }) => !this.#idle.has(file))
+        .filter(({ file }) => !this.#idle.has(file) && !this.#overlooked.has(file))
         .flatMap((one) =>
           one.declarations
             .filter(({ name, exported, runs }) => !runs && !needed.has(name) && (!exported || this.#closed.has(one)))
@@ -181,7 +200,7 @@ class Writer {
       folder,
       name: isIndex ? `${name}/index` : name,
       declarations,
-      greets: this.#choose(4) === 3,
+      greets: this.#choose(4) === 3 ? this.#one(GREETINGS) : null,
       imports: new Map(),
       uses: [],
     };
@@ -205,13 +224,18 @@ class Writer {
     const names = modules.map(({ name }) => name);
     const listed = JSON.stringify(names);
     const flat = modules.filter(({ name }) => !name.includes('/'));
+    /** A listing of a folder does not look into the folders below. */
+    const overlook = (): void => {
+      for (const one of modules) if (!flat.includes(one) && !this.#isImported(one.file)) this.#overlooked.add(one.file);
+    };
     const ways: Array<() => string[]> = [
       () => modules.flatMap((one) => this.#import(one)),
       () => modules.flatMap(({ name }) => this.#take(`'./${folder}/${name}.js'`)),
       () => ['', `for (const name of ${listed}) {`, ...this.#take(`\`./${folder}/\${name}.js\``), '}'],
       () => ['', `for (const name of ${listed}) {`, ...this.#take(`'./${folder}/' + name + '.js'`), '}'],
-      () => this.#listing(folder),
-      () => this.#lookAround(folder),
+      () => (overlook(), this.#listing(folder)),
+      () => (overlook(), this.#lookAround(folder)),
+      () => (overlook(), this.#hand(folder, flat)),
       () => modules.flatMap(({ name }) => this.#take(this.#joined(`'${folder}', '${name}.js'`))),
       () => ['', `for (const name of ${listed}) {`, ...this.#take(this.#joined(`'${folder}', name + '.js'`)), '}'],
       () => {
@@ -240,10 +264,7 @@ class Writer {
         return [];
       },
     ];
-    const lines = this.#one(ways)();
-    // A listing of a folder does not look into the folders below.
-    if (lines === undefined || flat.length === 0) return;
-    this.#main.push(...lines);
+    this.#main.push(...this.#one(ways)());
   }
 
   readonly #isImported = (file: string): boolean => this.#modules.some(({ imports }) => imports.has(file));
@@ -302,6 +323,49 @@ class Writer {
     return [];
   }
 
+  /** Tells a function in another file about the folder, which loads all that is in there. */
+  #hand(folder: string, flat: readonly Module[]): string[] {
+    const place = this.#one([
+      `join(here, '${folder}')`,
+      `resolve(here, './${folder}')`,
+      `\`\${here}/${folder}\``,
+      `here + '/${folder}'`,
+      ...(this.format === 'module' ? [`fileURLToPath(new URL('./${folder}', import.meta.url))`] : []),
+    ]);
+    const imported = flat.filter(({ file }) => this.#isImported(file)).length;
+    const wait = this.format === 'module' ? 'await ' : '';
+    this.#mainImports.set(LOAD_ALL, ['loadAll']);
+    return this.#one([
+      () => [`${wait}loadAll(${place});`],
+      () => [`const ${folder} = ${place};`, `${wait}loadAll(${folder});`],
+      // Where most of the folder is in use anyway, only a function that gets it can be the one that loads the rest.
+      ...(flat.length > 2 * imported
+        ? [
+            () => [`${wait}loadAll({ folder: ${place} }.folder);`],
+            () => [`for (const one of [${place}]) ${wait}loadAll(one);`],
+            () => [`${wait}loadAll(resolve(here, '${folder}/*.js').slice(0, -5));`],
+          ]
+        : []),
+    ])();
+  }
+
+  #loadAllText(): string {
+    const isModule = this.format === 'module';
+    return [
+      isModule ? "import { readdirSync } from 'node:fs';" : "const { readdirSync } = require('node:fs');",
+      ...(isModule ? ["import { pathToFileURL } from 'node:url';"] : []),
+      `${isModule ? 'async ' : ''}function loadAll(folder) {`,
+      "  for (const name of readdirSync(folder).filter((one) => one.endsWith('.js')).sort()) {",
+      '    const path = `${folder}/${name}`;',
+      `    const { run } = ${isModule ? 'await import(pathToFileURL(path).href)' : 'require(path)'};`,
+      // A file that has nothing left may go too.
+      '    if (run) console.log(name, typeof run);',
+      '  }',
+      '}',
+      this.#exporting(['loadAll']),
+    ].join('\n');
+  }
+
   #exporting(names: readonly string[]): string {
     if (names.length === 0) return '';
     return this.format === 'module'
@@ -322,7 +386,7 @@ class Writer {
     const isModule = this.format === 'module';
     const body = [
       ...declarations.map(({ text, exported }) => (exported && isModule ? `export ${text}` : text)),
-      ...(greets ? [`say('hello from ${file}');`] : []),
+      ...(greets === null ? [] : [greets.replace('$', `'hello from ${file}'`)]),
       ...uses.map((use) => use.replace(/^export_later\(\(\) => (.*)\);$/, '$1;')),
     ];
     const kit = KIT.names.filter((name) => new RegExp(`\\b${name}\\b`).test(body.join('\n')));

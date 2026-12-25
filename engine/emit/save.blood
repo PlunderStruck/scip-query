@@ -531,7 +531,7 @@ fn fill(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, disk
             row.int(if m.types { 1 } else { 0 })
             row.int(m.leads.to_u64())
             if target == 0 { row.none() } else { row.int(target); by_target.push(target << 32 | import_) }
-            row.text(u.src[m.lo.to_u64()..m.hi.to_u64()])
+            row.text(m.says(u))
             if m.probed.len() == 0 { row.none() } else { row.text(std.bytes.of_str(m.probed)) }
             row.into(mut out)
             imported.add(mut w, disk, import_, out)

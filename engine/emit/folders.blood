@@ -1,0 +1,134 @@
+namespace emit
+
+// Folders that the code of a file names. Whoever gets such a path may load all that is in the folder, whatever that is.
+
+/// Functions that make a path of others. What they give is told where it goes.
+const PATH_MAKERS: [str; 7] = ["join", "resolve", "dirname", "normalize", "fileURLToPath", "pathToFileURL", "URL"]
+/// Functions that load nothing of a folder they get.
+const ONLY_LOOK: [str; 92] = [
+    "readdir", "readdirSync", "opendir", "opendirSync", "glob", "globSync", "globby", "globbySync", "fg", "sync", "stream", "walk", "watch",
+    "exists", "existsSync", "access", "accessSync", "stat", "statSync", "lstat", "lstatSync", "mkdir", "mkdirSync", "mkdirp", "ensureDir", "ensureDirSync", "makeDirectory",
+    "rm", "rmSync", "rmdir", "rmdirSync", "rimraf", "remove", "removeSync", "unlink", "unlinkSync", "emptyDir", "emptyDirSync", "rename", "renameSync", "symlink", "symlinkSync",
+    "readFile", "readFileSync", "writeFile", "writeFileSync", "appendFile", "appendFileSync", "outputFile", "outputFileSync", "createReadStream", "createWriteStream",
+    "cp", "cpSync", "copy", "copySync", "copyFile", "copyFileSync", "copyRecursive", "copyRecursiveSync", "relative", "basename", "extname", "isAbsolute", "chdir", "fetch",
+    "startsWith", "endsWith", "includes", "indexOf", "lastIndexOf", "replace", "replaceAll", "split", "slice", "match", "test", "concat", "trim", "push", "unshift", "set", "get", "has", "add", "delete",
+    "log", "info", "warn", "error", "debug", "Error",
+]
+
+/// Every folder and every pattern of paths that the file says.
+fn named_folders(u: project.Unit) -> Vec<Import> {
+    let nodes = u.tree.nodes
+    let out: Vec<Import> = []
+    for i in 1..nodes.len() {
+        let id = i.to_u32()
+        if !may_say_folder(u, id) { continue }
+        let handed = is_handed(u, id)
+        let said = path_text(u, id)
+        // Its own folder is what many paths start with. That alone says nothing.
+        if !handed && (said == "." || said == "./" || said == "./.") { continue }
+        let text = folder_path(u, said)
+        if text.len() == 0 || names_other_kind(text) { continue }
+        out.push(Import { lo: nodes[i].lo, hi: nodes[i].hi, how: if handed { HANDS_FOLDER } else { NAMES_FOLDER }, types: false, leads: TO_FOLDER, target: NO_UNIT, probed: "", folder: text })
+    }
+    out
+}
+
+/// Whether an expression gives a path that says more than a name, and is not itself part of one.
+fn may_say_folder(u: project.Unit, id: u32) -> bool {
+    let nodes = u.tree.nodes
+    let n = nodes[id.to_u64()]
+    let says = match n.kind {
+        .Call => makes_path(u, id),
+        .New => makes_path(u, id),
+        .Binary => n.flags == ts.OP_PLUS && starts_here(u, id),
+        .Template => starts_here(u, id) || contains(ts.text(u.src, n), b"/*"),
+        .Str | .TemplateFull => contains(ts.text(u.src, n), b"/*") && !ts.is_module_path(u.source(), u.bound, id),
+        .Access => std.slice.eq(ts.text(u.src, n), b"import.meta.dirname"),
+        .Ident => n.role is .Arg && (std.slice.eq(ts.text(u.src, n), b"__dirname") || says_folder(u, constant(u, id))),
+        _ => false,
+    }
+    says && !is_part_of_path(u, id) && !is_left_out(u, id)
+}
+
+/// Settings with a list of what a tool is to leave alone.
+const LEAVE_OUT: [str; 6] = ["exclude", "excludes", "excluded", "ignore", "ignores", "ignored"]
+
+/// Whether it stands in a list such as `exclude: ['src/old/**']`.
+fn is_left_out(u: project.Unit, id: u32) -> bool {
+    let nodes = u.tree.nodes
+    let up = u.bound.parent[id.to_u64()]
+    while nodes[up.to_u64()].kind is .Array | .Paren | .As | .Satisfies { up = u.bound.parent[up.to_u64()] }
+    nodes[up.to_u64()].kind is .PropertyAssignment && is_among(LEAVE_OUT, ts.unquoted(ts.text(u.src, nodes[ts.child(nodes, up, .Name).to_u64()])))
+}
+
+/// Whether a variable starts as such a path.
+fn says_folder(u: project.Unit, id: u32) -> bool {
+    if id == 0 { return false }
+    let n = u.tree.nodes[id.to_u64()]
+    match n.kind {
+        .Call | .New => makes_path(u, id),
+        .Binary | .Template => starts_here(u, id),
+        .Str | .TemplateFull => contains(ts.text(u.src, n), b"/"),
+        .Access => std.slice.eq(ts.text(u.src, n), b"import.meta.dirname"),
+        _ => false,
+    }
+}
+
+/// `path.join(…)`, `new URL(…)` and the like, but not `list.join('/')`.
+fn makes_path(u: project.Unit, id: u32) -> bool {
+    let nodes = u.tree.nodes
+    if !is_among(PATH_MAKERS, last_name(ts.text(u.src, nodes[ts.child(nodes, id, .Expr).to_u64()]))) { return false }
+    let text: Vec<u8> = []
+    // `new URL(path)` without a second part is an address.
+    if nodes[id.to_u64()].kind is .New { nodes[ts.child(nodes, id, .Arg).to_u64()].next != 0 } else { called_path(u, id, 0, mut text) }
+}
+
+/// Whether a path that is put together starts in the folder of the file.
+fn starts_here(u: project.Unit, id: u32) -> bool {
+    let text = path_text(u, id)
+    text.starts_with("./") || text.starts_with("../")
+}
+
+fn is_part_of_path(u: project.Unit, id: u32) -> bool {
+    let nodes = u.tree.nodes
+    let up = u.bound.parent[id.to_u64()]
+    let parent = nodes[up.to_u64()]
+    match parent.kind {
+        .Paren | .As | .Satisfies | .NonNull => is_part_of_path(u, up),
+        .Call | .New => nodes[id.to_u64()].role is .Expr || (nodes[id.to_u64()].role is .Arg && makes_path(u, up)),
+        .Template => true,
+        .Binary => parent.flags == ts.OP_PLUS,
+        _ => false,
+    }
+}
+
+/// Whether some function gets it that may load what is in the folder.
+fn is_handed(u: project.Unit, id: u32) -> bool {
+    let nodes = u.tree.nodes
+    let at = id
+    while nodes[u.bound.parent[at.to_u64()].to_u64()].kind is .Paren | .As | .Satisfies | .NonNull { at = u.bound.parent[at.to_u64()] }
+    let up = u.bound.parent[at.to_u64()]
+    if !(nodes[at.to_u64()].role is .Arg) || !(nodes[up.to_u64()].kind is .Call | .New) { return false }
+    !is_among(ONLY_LOOK, last_name(ts.text(u.src, nodes[ts.child(nodes, up, .Expr).to_u64()])))
+}
+
+/// Whether it ends like a file that holds no code.
+fn names_other_kind(path: str) -> bool {
+    let bytes = std.bytes.of_str(path)
+    let at = bytes.len()
+    while at > 0 && std.text.is_ascii_alnum(bytes[at - 1]) { at -= 1 }
+    if at == bytes.len() || at < 2 || bytes[at - 1] != '.' || bytes[at - 2] == '/' || std.text.is_ascii_digit(bytes[at]) { return false }
+    without_ending(path).len() == 0
+}
+
+/// `./src/jobs` for a folder seen from the root of the project, `*/jobs` or `src/jobs` for one that starts nobody knows
+/// where. Nothing for what is no folder and no pattern.
+fn folder_path(u: project.Unit, text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    for c in bytes { if !(in_path(c) || c is '*' | '{' | '}' | ',' | '!') { return "" } }
+    // `/api/users/*` is an address.
+    if text.starts_with("/") || text.contains("node_modules") || text.contains("//") || text.ends_with("..") || text.ends_with("../") { return "" }
+    if !(text == "." || text.starts_with("./") || text.starts_with("../")) { return if says_nothing(text) || !text.contains("/") { "" } else { text.clone() } }
+    let path = project.normalize(project.join(project.folder_of(u.path), text))
+    if path.starts_with("..") { "" } else { "./$path" }
+}

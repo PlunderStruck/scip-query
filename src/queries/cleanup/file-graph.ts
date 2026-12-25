@@ -3,12 +3,16 @@ import { reach } from '../../domain/reach.js';
 import type { FileImport } from '../../storage/file-imports.js';
 
 const CODE_FILE = /\.[cm]?[jt]sx?$/;
+/** `button.d.ts` says what is in `button.js`, and imports lead to it. */
+const DECLARATIONS = /\.d\.([cm]?)ts$/;
 const PLATFORM = /\.(?:web|native|ios|android|macos|windows|electron|browser|node|server|client)(?=\.[cm]?[jt]sx?$)/;
 
 export class FileGraph {
   readonly #targets = new Map<string, string[]>();
   readonly #importers = new Map<string, Set<string>>();
   readonly #variants = new Map<string, readonly string[]>();
+  /** Code with its declarations in a file beside it. No import of that code shows in what uses it. */
+  readonly describedApart: readonly string[];
 
   constructor(
     files: readonly string[],
@@ -17,6 +21,9 @@ export class FileGraph {
   ) {
     for (const { file, target } of imports) if (target !== null && file !== target) this.addUse(file, target);
     for (const { from, to } of named) this.#lead(from, to);
+    const described = codeWithDeclarations(files);
+    for (const { declarations, code } of described) this.#lead(declarations, code);
+    this.describedApart = described.map(({ code }) => code);
     for (const family of platformFamilies(files))
       for (const member of family) {
         const others = family.filter((other) => other !== member);
@@ -51,6 +58,18 @@ export class FileGraph {
     if (targets) targets.push(to);
     else this.#targets.set(from, [to]);
   }
+}
+
+function codeWithDeclarations(files: readonly string[]): { declarations: string; code: string }[] {
+  const known = new Set(files);
+  return files
+    .filter((file) => DECLARATIONS.test(file))
+    .flatMap((declarations) =>
+      ['.$1js', '.$1jsx']
+        .map((ending) => declarations.replace(DECLARATIONS, ending))
+        .filter((code) => known.has(code))
+        .map((code) => ({ declarations, code })),
+    );
 }
 
 /** Variants of one module for several platforms, of which an import names one or none. */

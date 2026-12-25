@@ -18,6 +18,32 @@ const LINES: Record<Edit, readonly string[]> = {
   tangle: TANGLE,
 };
 
+test('review names the tests that use what changed, but for those that changed too', async () => {
+  const states = fc.uniqueArray(fc.constantFrom('same', 'edited', 'new'), { minLength: 1 });
+  const text = "import { total } from './total';\ntotal();\n";
+  await fc.assert(
+    fc.asyncProperty(states, async (all) => {
+      const fileOf = (state: string): string => `src/${state}.test.ts`;
+      const before = all.filter((state) => state !== 'new').map((state) => [fileOf(state), text]);
+      await withProject(
+        { 'src/total.ts': 'export const total = () => 1;\n', ...Object.fromEntries(before) },
+        (db) =>
+          expect(review(db).affected.map(({ file }) => file)).toEqual(all.includes('same') ? [fileOf('same')] : []),
+        (project) => {
+          project.commitAll();
+          project.write({
+            'src/total.ts': 'export const total = () => 2;\n',
+            ...Object.fromEntries(
+              all.filter((state) => state !== 'same').map((state) => [fileOf(state), `${text}// new\n`]),
+            ),
+          });
+        },
+      );
+    }),
+    { numRuns: 7 },
+  );
+});
+
 /** Edits some units of a committed program and gives the changed project to look at. */
 async function checkEdits(
   check: (db: ScipDatabase, program: IndexedProgram, edits: ReadonlyMap<Unit, Edit>) => void,
