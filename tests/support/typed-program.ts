@@ -414,6 +414,8 @@ class Writer {
         if (pick === 3 && depth === 0) {
           add(`if (!${name}) return;`);
           known.push({ text: name, type: type.of });
+          // What the test says about a constant, it says about the name in it too.
+          if (/^\w+$/.test(value.text)) known.push({ text: value.text, type: type.of });
         }
       } else if (type.is === 'choice') {
         const name = this.#name('choice');
@@ -714,6 +716,10 @@ class Writer {
       },
       () => ({ text: text.includes('await ') ? `(${text})` : `(() => ${text})()`, type }),
       () => ({ text: `(${text} satisfies unknown)`, type }),
+      // The second value stands there for nothing, unless the first can be undefined.
+      ...(type.is === 'maybe' || type.is === 'partial'
+        ? []
+        : [() => ({ text: `(${text} ?? (${this.#value(known, 1).text}))`, type })]),
     ];
   }
 }

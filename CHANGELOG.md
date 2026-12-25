@@ -26,6 +26,7 @@ This version replaces most of the tool. It has 13 commands instead of 81, one fo
 - Broken, cut off and extremely nested files no longer stop the indexing.
 - Projects with very large types, such as unions made from a registry of a hundred kinds, take no longer than others. A type between angle brackets that takes long is only worked out when somebody asks for it. Minified and bundled files, and names that are declared in a thousand files, take no longer than their size.
 - A value of type `'a' | 'b'` keeps that type on its way through functions, variables and objects. `'a'` becomes `string` only where the compiler does that too.
+- A constant that stands for a test counts as that test: after `const isText = typeof value === 'string'`, `if (isText)` says what `value` is. What stands behind `??` or `||` is left out where the first value can never be missing, unless `strictNullChecks` is off.
 - The index holds each name once, and is a quarter smaller for that.
 - A file that somebody writes while it is being indexed or read is taken as it is afterwards, also when it changed and changed back.
 - A process that is killed at any moment leaves the old index whole. Several processes can index and ask at once. On Windows, a new index now takes its place while others still read the old one.

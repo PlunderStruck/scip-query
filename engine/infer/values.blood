@@ -754,6 +754,7 @@ fn Checker.binary_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n
         }
         ts.OP_OR => {
             let a0 = c.type_of(p, unit, left)
+            if p.checks_null(p.unit(unit)) && !c.may_be_nothing(p, a0, true) { return a0 }
             let a1 = c.force(p, a0)
             let a = c.truthy(a1)
             let b = c.type_of(p, unit, right)
@@ -761,6 +762,7 @@ fn Checker.binary_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n
         }
         ts.OP_NULLISH => {
             let a0 = c.type_of(p, unit, left)
+            if p.checks_null(p.unit(unit)) && !c.may_be_nothing(p, a0, false) { return a0 }
             let a1 = c.force(p, a0)
             let a = c.present(a1)
             let b = c.type_of(p, unit, right)
@@ -778,6 +780,36 @@ fn Checker.binary_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n
         }
         _ => { let a = c.type_of(p, unit, left); if a == BIGINT { BIGINT } else { NUMBER } }
     }
+}
+
+/// Whether a value can be `undefined` or `null`, or with `falsy` anything that counts as false. Without that,
+/// what stands behind `??` or `||` never happens. What is not known may be anything.
+fn Checker.may_be_nothing(mut c: Checker, p: project.Program, t0: u32, falsy: bool) -> bool {
+    if !c.enter() { return true }
+    let out = c.may_be_nothing_here(p, c.force(p, t0), falsy)
+    c.leave()
+    out
+}
+fn Checker.may_be_nothing_here(mut c: Checker, p: project.Program, t: u32, falsy: bool) -> bool {
+    let n = c.at(t)
+    match n.is_ {
+        .Union => { let options = c.taken(n.a); for i in 0..options.len() { if c.may_be_nothing(p, options[i], falsy) { return true } }; false }
+        // `string & { brand: 'id' }` is as empty as the string.
+        .Both => { let parts = c.taken(n.a); for i in 0..parts.len() { if !(c.at(parts[i]).is_ is .Shape | .Named) && c.may_be_nothing(p, parts[i], falsy) { return true } }; false }
+        .Param => { let b = c.bound(p, t); b is UNSURE | UNKNOWN || c.may_be_nothing(p, b, falsy) }
+        .Boolean | .False | .String | .Number | .BigInt | .Pattern | .EnumMember => falsy,
+        .Text => falsy && c.letters_of(n.a).len() == 0,
+        .Digits => falsy && std.slice.eq(c.letters_of(n.a), b"0"),
+        .Named => falsy && p.is_enum(n.a, n.b),
+        .Shape => falsy && c.is_blank(p, t),
+        .True | .Tuple | .Value | .EsSymbol | .Unique | .NonPrimitive | .Self_ | .Globals => false,
+        _ => true,
+    }
+}
+/// `{}`, which a string is too.
+fn Checker.is_blank(mut c: Checker, p: project.Program, t: u32) -> bool {
+    let names = c.names_of(p, t)
+    names == MISSING || c.size(names) == 0 && c.signatures(p, t, false).len() == 0 && c.signatures(p, t, true).len() == 0
 }
 
 /// What is left of a type when the value is falsy.

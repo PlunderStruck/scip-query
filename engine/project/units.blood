@@ -212,6 +212,15 @@ pub fn Program.spoken(p: Program) -> Vec<Speaker> {
     out
 }
 
+/// Whether what is `null` or `undefined` has a type of its own in a file. Without settings, editors have it so.
+pub fn Program.checks_null(p: Program, u: Unit) -> bool {
+    let c = p.configs[u.config.to_u64()]
+    if c.sources.len() == 0 { return true }
+    if c.null_checks is .Some(checked) { return checked }
+    if c.strict is .Some(strict) { return strict }
+    p.compiler.0 >= 6
+}
+
 /// What the compiler does with imports that only types need.
 pub enum Unneeded { Drops, Keeps, KeepsMarked, KeepsForDecorators }
 

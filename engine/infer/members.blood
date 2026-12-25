@@ -952,11 +952,12 @@ pub fn Checker.names_of(mut c: Checker, p: project.Program, t0: u32) -> u32 {
 
 fn add(mut out: Vec<u32>, id: u32) { if !out.contains(id) { out.push(id) } }
 
-fn Checker.table_names(mut c: Checker, p: project.Program, unit: u32, table: u32, mut out: Vec<u32>) {
+fn Checker.table_names(mut c: Checker, p: project.Program, unit: u32, table: u32, on_class: bool, mut out: Vec<u32>) {
+    if table == 0 { return }
     let s = p.unit(unit).bound.tables[table.to_u64()].first
     while s != 0 {
         let q = p.unit(unit).bound.symbols[s.to_u64()]
-        if q.name > 0xFF && (q.flags & ts.ON_CLASS) == 0 {
+        if q.name > 0xFF && ((q.flags & ts.ON_CLASS) != 0) == on_class {
             let d = decl_of(p, unit, q.first)
             if d.name != 0 && !(node_of(p, unit, d.name).kind is .PrivateIdent) { let id = c.key_text(p, unit, d.name); if id != MISSING { add(mut out, id) } }
         }
@@ -984,7 +985,7 @@ fn Checker.gather_names(mut c: Checker, p: project.Program, t: u32, mut out: Vec
                 let at = symbol_of(p, r).first
                 while at != 0 {
                     let d = decl_of(p, r.unit, at)
-                    if d.members != 0 && !(node_of(p, r.unit, d.node).kind is .Module | .Enum) { c.table_names(p, r.unit, d.members, mut out); c.computed_names(p, r.unit, d.node, mut out) }
+                    if d.members != 0 && !(node_of(p, r.unit, d.node).kind is .Module | .Enum) { c.table_names(p, r.unit, d.members, false, mut out); c.computed_names(p, r.unit, d.node, mut out) }
                     at = d.next
                 }
             }
@@ -1018,7 +1019,7 @@ fn Checker.gather_names(mut c: Checker, p: project.Program, t: u32, mut out: Vec
         .Reversed => { let list = c.names_of(p, n.a); if list == MISSING { return false }; for k in 0..c.size(list) { out.push(c.item(list, k)) } }
         .Shape => {
             match node_of(p, n.a, n.b).kind {
-                .TypeLiteral => { c.table_names(p, n.a, p.unit(n.a).bound.of[n.b.to_u64()], mut out); c.computed_names(p, n.a, n.b, mut out) }
+                .TypeLiteral => { c.table_names(p, n.a, p.unit(n.a).bound.of[n.b.to_u64()], false, mut out); c.computed_names(p, n.a, n.b, mut out) }
                 .MappedType => {
                     let list = c.mapped_keys(p, n)
                     if list == MISSING { return false }
@@ -1033,7 +1034,7 @@ fn Checker.gather_names(mut c: Checker, p: project.Program, t: u32, mut out: Vec
                     }
                 }
                 .Object => {
-                    c.table_names(p, n.a, p.unit(n.a).bound.of[n.b.to_u64()], mut out)
+                    c.table_names(p, n.a, p.unit(n.a).bound.of[n.b.to_u64()], false, mut out)
                     for id in kids(p, n.a, n.b, .Member) {
                         let k = node_of(p, n.a, id)
                         if k.kind is .SpreadAssignment {
@@ -1061,19 +1062,30 @@ fn Checker.gather_names(mut c: Checker, p: project.Program, t: u32, mut out: Vec
                 for f in found { let id = c.key_text(p, f.0, f.1); if id != MISSING { out.push(id) } }
                 return true
             }
-            let at = symbol_of(p, r).first
-            while at != 0 {
-                let d = decl_of(p, n.a, at)
-                if d.members != 0 && node_of(p, n.a, d.node).kind is .Enum {
-                    let s = p.unit(n.a).bound.tables[d.members.to_u64()].first
-                    while s != 0 {
-                        let q = p.unit(n.a).bound.symbols[s.to_u64()]
-                        let id = c.key_text(p, n.a, decl_of(p, n.a, q.first).name)
-                        if id != MISSING { add(mut out, id) }
-                        s = q.sibling
+            for r in c.each_place(p, n.a, n.b) {
+                let at = symbol_of(p, r).first
+                while at != 0 {
+                    let d = decl_of(p, r.unit, at)
+                    at = d.next
+                    match node_of(p, r.unit, d.node).kind {
+                        .Enum => c.table_names(p, r.unit, d.members, false, mut out),
+                        .Module => {
+                            let found: Vec<(u32, u32)> = []
+                            if d.members != 0 { p.exported_names(project.Module { unit: r.unit, table: d.members }, mut found) }
+                            for f in found { let id = c.key_text(p, f.0, f.1); if id != MISSING { add(mut out, id) } }
+                        }
+                        .Interface => {}
+                        _ => {
+                            c.table_names(p, r.unit, d.members, true, mut out)
+                            for h in kids(p, r.unit, d.node, .Heritage) {
+                                if (node_of(p, r.unit, h).flags & ts.GLOBAL) != 0 { continue }
+                                let list = c.names_of(p, c.type_of(p, r.unit, kid(p, r.unit, node_of(p, r.unit, h).first, .Expr)))
+                                if list == MISSING { return false }
+                                for k in 0..c.size(list) { add(mut out, c.item(list, k)) }
+                            }
+                        }
                     }
                 }
-                at = d.next
             }
         }
         _ => {}

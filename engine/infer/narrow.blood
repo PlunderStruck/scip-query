@@ -25,6 +25,8 @@ fn Checker.facts_of(mut c: Checker, p: project.Program, unit: u32) -> u64 {
     let known = c.fact_ids.get(key)
     if known != MISSING { return known.to_u64() }
     let u = p.unit(unit)
+    // `const ok = …`, which says about what is in it whatever is found out about `ok`.
+    let named: Vec<u32> = []
     let f = Facts { unit, marks: Vec.filled(u.bound.symbols.len(), 0), this_tested: false, assigned: [], grown: [], fields: [] }
     for i in 1..u.tree.nodes.len() {
         let n = u.tree.nodes[i]
@@ -35,6 +37,7 @@ fn Checker.facts_of(mut c: Checker, p: project.Program, unit: u32) -> u64 {
             }
             .Binary => { if n.flags is ts.OP_AND | ts.OP_OR { note_names(u, n.first, mut f) } }
             .CaseClause => note_names(u, n.first, mut f),
+            .VarDecl => { if tells(u, i.to_u32()) != 0 { named.push(i.to_u32()) } }
             .Assignment => {
                 let left = u.tree.nodes[n.first.to_u64()]
                 if left.kind is .Ident {
@@ -59,10 +62,27 @@ fn Checker.facts_of(mut c: Checker, p: project.Program, unit: u32) -> u64 {
             _ => {}
         }
     }
+    // The last ones first, because `const b = !a` comes after `const a = …`.
+    let i = named.len()
+    while i > 0 {
+        i -= 1
+        if (f.marks[u.bound.decls[u.bound.of[named[i].to_u64()].to_u64()].symbol.to_u64()] & 1) != 0 { note_names(u, tells(u, named[i]), mut f) }
+    }
     let at = c.facts.len()
     c.facts.push(move f)
     c.fact_ids.put(key, at.to_u32())
     at
+}
+
+/// The value of a constant without a type of its own when a test of that name tests what is in the value, or 0.
+fn tells(u: view project.Unit, id: u32) -> u32 {
+    let nodes = u.tree.nodes
+    if !(nodes[ts.child(nodes, id, .Name).to_u64()].kind is .Ident) || ts.child(nodes, id, .Type) != 0 { return 0 }
+    if (u.bound.symbols[u.bound.decls[u.bound.of[id.to_u64()].to_u64()].symbol.to_u64()].flags & ts.FIXED) == 0 { return 0 }
+    let init = ts.child(nodes, id, .Init)
+    let at = init
+    while nodes[at.to_u64()].kind is .Paren | .NonNull { at = nodes[at.to_u64()].first }
+    if nodes[at.to_u64()].kind is .Binary | .Unary | .Call | .Ident | .Access { init } else { 0 }
 }
 
 /// Whether a method name is one that puts its arguments into a list.
@@ -471,8 +491,8 @@ fn Checker.assume(mut c: Checker, p: project.Program, unit: u32, test0: u32, sen
         let s = p.unit(unit).bound.of[cond_.to_u64()]
         if s != 0 && (symbol_of(p, project.Ref { unit, symbol: s }).flags & ts.FIXED) != 0 {
             let d = decl_of(p, unit, symbol_of(p, project.Ref { unit, symbol: s }).first)
-            let init = kid(p, unit, d.node, .Init)
-            if init != 0 && kid(p, unit, d.node, .Type) == 0 && node_of(p, unit, bare(p, unit, init)).kind is .Binary | .Unary | .Call && touches(p, unit, init, place) {
+            let init = if node_of(p, unit, d.node).kind is .VarDecl { tells(p.unit(unit), d.node) } else { 0 }
+            if init != 0 && touches(p, unit, init, place) && !c.is_changed(p, unit, place) {
                 if c.named_tests == 0 { c.tests_from = c.depth + 1 }
                 if c.named_tests >= 5 { c.rest_on(c.tests_from); return t }
                 c.named_tests += 1
@@ -483,6 +503,15 @@ fn Checker.assume(mut c: Checker, p: project.Program, unit: u32, test0: u32, sen
         }
     }
     t
+}
+
+/// Whether the name a place starts with gets another value somewhere.
+fn Checker.is_changed(mut c: Checker, p: project.Program, unit: u32, place: u32) -> bool {
+    let root = bare(p, unit, place)
+    while node_of(p, unit, root).kind is .Access | .ElementAccess { root = bare(p, unit, node_of(p, unit, root).first) }
+    let s = p.unit(unit).bound.of[root.to_u64()]
+    let facts = c.facts_of(p, unit)
+    s != 0 && (c.facts[facts].marks[s.to_u64()] & 2) != 0
 }
 
 /// Members that could still be falsy.

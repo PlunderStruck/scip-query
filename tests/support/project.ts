@@ -11,19 +11,22 @@ import { ScipDatabase } from '../../src/storage/db.js';
 /** Text of each file, by its path in the project. */
 export type Files = Readonly<Record<string, string>>;
 
-const TSCONFIG = JSON.stringify({
-  compilerOptions: {
-    target: 'es2022',
-    module: 'esnext',
-    moduleResolution: 'bundler',
-    moduleDetection: 'force',
-    jsx: 'preserve',
-    allowJs: true,
-    strict: true,
-    noEmit: true,
-    types: [],
-  },
-});
+/** The settings of a test project, with others in place of the usual ones. */
+export const tsconfig = (options: object = {}): string =>
+  JSON.stringify({
+    compilerOptions: {
+      target: 'es2022',
+      module: 'esnext',
+      moduleResolution: 'bundler',
+      moduleDetection: 'force',
+      jsx: 'preserve',
+      allowJs: true,
+      strict: true,
+      noEmit: true,
+      types: [],
+      ...options,
+    },
+  });
 
 /** A project in a folder of its own, with its index beside it. */
 export class TestProject {
@@ -43,7 +46,7 @@ export class TestProject {
     } else mkdirSync(this.root);
     mkdirSync(this.cache, { recursive: true });
     mkdirSync(this.home);
-    this.write({ 'tsconfig.json': TSCONFIG, 'package.json': '{"name":"example","type":"module"}', ...files });
+    this.write({ 'tsconfig.json': tsconfig(), 'package.json': '{"name":"example","type":"module"}', ...files });
   }
 
   write(files: Files): void {

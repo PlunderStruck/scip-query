@@ -23,6 +23,9 @@ pub struct Config {
     allow_js: Option<bool> = .None
     /// Whether it does when `allowJs` says nothing.
     takes_js: bool = false
+    /// Whether `null` and `undefined` are types of their own, as `strictNullChecks` and `strict` have it.
+    null_checks: Option<bool> = .None
+    strict: Option<bool> = .None
     /// Every file is a module, even without imports.
     force_modules: bool = false
     /// Packages are found as node finds them, with `import` and `require` leading to different files.
@@ -154,6 +157,8 @@ fn Config.apply(mut c: Config, root: str, older: str, path: str, owner: str, dep
         if texts(options, "lib") is .Some(list) { c.libs = list }
         if (options.opt_str("target") ?? .None) is .Some(target) { c.target = target }
         if texts(options, "types") is .Some(list) { c.every_type = list.contains("*"); c.types = list }
+        if (options.opt_bool("strict") ?? .None) is .Some(strict) { c.strict = .Some(strict) }
+        if (options.opt_bool("strictNullChecks") ?? .None) is .Some(checked) { c.null_checks = .Some(checked) }
         if (options.opt_bool("allowJs") ?? .None) is .Some(allowed) { c.allow_js = .Some(allowed) }
         if (options.opt_bool("checkJs") ?? .None) is .Some(checked) { c.takes_js = checked }
         if (options.opt_str("module") ?? .None) is .Some(kind) {
