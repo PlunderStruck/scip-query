@@ -280,11 +280,16 @@ function without(all: readonly string[], those: readonly string[]): string[] {
 }
 
 async function withSprawl(size: Sizes, look: (project: TestProject, files: ReadonlySet<string>) => Promise<void>) {
-  const project = new TestProject(sprawl(size));
+  const project = new TestProject({});
   try {
-    // Writing thousands of files takes Windows so long that vitest would take the process for dead.
-    await setImmediate();
+    // Writing thousands of files at once takes Windows so long that vitest would take the process for dead.
+    const all = Object.entries(sprawl(size));
+    for (let from = 0; from < all.length; from += 200) {
+      project.write(Object.fromEntries(all.slice(from, from + 200)));
+      await setImmediate();
+    }
     project.commitAll();
+    await setImmediate();
     const files = project.files();
     for (const at of [1, 2, 3, 4]) {
       const touched = Object.keys(files).filter((file) => /copy\d|far\d*7/.test(file) && at < 4);
