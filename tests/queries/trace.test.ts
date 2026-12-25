@@ -504,6 +504,33 @@ test('super runs the method above and nothing else, and any other call may run w
   );
 });
 
+test('a class that calls super leads to no other class, however many call the method above', async () => {
+  await fc.assert(
+    fc.asyncProperty(fc.integer({ min: 1, max: 40 }), async (crowd) => {
+      const lines = [
+        'class Base { run() {} }',
+        'export class First extends Base { run() { super.run(); } }',
+        'export class Second extends Base { run() {} }',
+        'export function begin(one: First) { one.run(); }',
+        ...Array.from({ length: crowd }, (_, at) => `export function user${at}(any: Base) { any.run(); }`),
+      ];
+      await withProject({ 'src/main.ts': `${lines.join('\n')}\n` }, (db) => {
+        const users = Array.from({ length: crowd }, (_, at) => `user${at}()`);
+        // With more than twenty calls, the method above is a step on the way to all that stand for it.
+        const above = (target: string) => new Set(namesIn(trace(db, target)!.callers));
+        const through = crowd > 20 ? ['Base.run()'] : [];
+        expect(above('Second.run')).toEqual(new Set([...users, ...through]));
+        // Whoever calls the method above may also run the first class, and so come back to it.
+        expect(above('Base.run')).toEqual(new Set([...users, 'First.run()', 'begin()', ...through]));
+        expect(wayTo(db, 'begin', 'Second.run')[0]).toBe('none');
+        expect(wayTo(db, 'begin', 'Base.run')).toEqual(['leads', 'First.run() > Base.run()']);
+        expect(wayTo(db, 'user0', 'Second.run')).toEqual(['leads', 'Second.run()']);
+      });
+    }),
+    { numRuns: RUNS },
+  );
+});
+
 test('ways lead through tests only from a test', async () => {
   await fc.assert(
     fc.asyncProperty(fc.array(fc.boolean(), { minLength: 2, maxLength: 7 }), async (inTests) => {
@@ -524,6 +551,8 @@ test('ways lead through tests only from a test', async () => {
     { numRuns: RUNS },
   );
 });
+
+const namesIn = (nodes: readonly TraceNode[]): string[] => nodes.flatMap(({ name, next }) => [name, ...namesIn(next)]);
 
 const sizeOf = (nodes: readonly TraceNode[]): number => nodes.reduce((sum, { next }) => sum + 1 + sizeOf(next), 0);
 /** Where the ways of a tree end, but for those that go on elsewhere in it. */
