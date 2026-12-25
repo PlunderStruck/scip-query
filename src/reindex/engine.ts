@@ -42,6 +42,8 @@ export interface EngineSummary {
   speakers: GlobalSpeaker[];
   /** The part cannot be told without the whole project. Nothing was written. */
   beyond: boolean;
+  /** Milliseconds. */
+  took: number;
 }
 
 /** Parse, resolve and write a project into a new index database. */

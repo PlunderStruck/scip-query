@@ -24,7 +24,7 @@ This version replaces most of the tool. It has 13 commands instead of 81, one fo
 - Constructor functions, methods on a prototype, and members that an object or function gets by assignment are declarations with uses of their own.
 - In JavaScript, types written in JSDoc comments count as they do for the compiler: `@type`, `@param`, `@returns`, `@this`, `@template`, `@typedef`, `@callback`, `@overload`, `@extends`, `@import` and casts.
 - Broken, cut off and extremely nested files no longer stop the indexing.
-- Projects with very large types, such as unions made from a registry of a hundred kinds, take no longer than others. A type between angle brackets that takes long is only worked out when somebody asks for it. Minified and bundled files, and names that are declared in a thousand files, take no longer than their size.
+- Projects with very large types, such as unions made from a registry of a hundred kinds, take no longer than others. A type between angle brackets that takes long is only worked out when somebody asks for it. Minified files, bundles such as the one that Yarn keeps in a project, files with thousands of conditions or exports, and names that are declared in a thousand files take no longer than their size.
 - A value of type `'a' | 'b'` keeps that type on its way through functions, variables and objects. `'a'` becomes `string` only where the compiler does that too.
 - A constant that stands for a test counts as that test: after `const isText = typeof value === 'string'`, `if (isText)` says what `value` is. What stands behind `??` or `||` is left out where the first value can never be missing, unless `strictNullChecks` is off.
 - The index holds each name once, and is a quarter smaller for that.

@@ -5,7 +5,11 @@ import fc from 'fast-check';
 const ROOT = join(import.meta.dirname, '../..');
 
 /** Real source to damage: this project's own, and a library's compiled JavaScript and declarations. */
-const SOURCES: ReadonlyArray<{ ending: string; text: string }> = ['src', 'tests', 'node_modules/fast-check/lib']
+export const realSources: ReadonlyArray<{ ending: string; text: string }> = [
+  'src',
+  'tests',
+  'node_modules/fast-check/lib',
+]
   .flatMap((folder) =>
     readdirSync(join(ROOT, folder), { recursive: true, encoding: 'utf8' }).map((path) => join(ROOT, folder, path)),
   )
@@ -42,8 +46,8 @@ interface Mutation {
 export const damagedSources = fc
   .array(
     fc.record({
-      source: fc.constantFrom(...SOURCES),
-      other: fc.constantFrom(...SOURCES),
+      source: fc.constantFrom(...realSources),
+      other: fc.constantFrom(...realSources),
       mutations: fc.array(
         fc.record<Mutation>({
           how: fc.constantFrom('delete', 'repeat', 'insert', 'insert', 'cut short', 'mix', 'rename', 'rename'),

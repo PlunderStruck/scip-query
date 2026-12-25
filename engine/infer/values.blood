@@ -106,7 +106,7 @@ fn Checker.is_empty_array(c: Checker, t: u32) -> bool {
 fn Checker.grown_type(mut c: Checker, p: project.Program, r: project.Ref, start: u32) -> u32 {
     let facts = c.facts_of(p, r.unit)
     let values: Vec<u32> = []
-    for i in 0..c.facts[facts].grown.len() { let a = c.facts[facts].grown[i]; if a.symbol == r.symbol { values.push(a.value) } }
+    values_for(c.facts[facts].grown, r.symbol, mut values)
     let whole = if c.facts[facts].marks[r.symbol.to_u64()] & 2 != 0 { c.assigned_type(p, r, start) } else { start }
     if values.len() == 0 || whole == UNSURE { return whole }
     let held: Vec<u32> = []
@@ -125,7 +125,7 @@ fn Checker.assigned_type(mut c: Checker, p: project.Program, r: project.Ref, sta
     if !c.is_empty_array(start) { out.push(start) }
     let facts = c.facts_of(p, r.unit)
     let values: Vec<u32> = []
-    for i in 0..c.facts[facts].assigned.len() { let a = c.facts[facts].assigned[i]; if a.symbol == r.symbol { values.push(a.value) } }
+    values_for(c.facts[facts].assigned, r.symbol, mut values)
     if values.len() == 0 { return if c.is_empty_array(start) { start } else { UNSURE } }
     let unknown = false
     for i in 0..values.len() {
@@ -422,7 +422,12 @@ pub fn Checker.member_type(mut c: Checker, p: project.Program, unit: u32, symbol
 fn Checker.given_later(mut c: Checker, p: project.Program, unit: u32, symbol: u32) -> u32 {
     let values: Vec<OwnField> = []
     let u = p.unit(unit)
-    for g in u.bound.given { if g.symbol == symbol { values.push(OwnField { name: 0, class: 0, value: ts.last_value(u.source(), g.node), made: g.made }) } }
+    let at = u.bound.first_given(symbol)
+    while at < u.bound.given.len() && u.bound.given[at].symbol == symbol {
+        let g = u.bound.given[at]
+        values.push(OwnField { name: 0, class: 0, value: ts.last_value(u.source(), g.node), made: g.made })
+        at += 1
+    }
     if values.len() == 0 { MISSING } else { c.set_by(p, unit, values) }
 }
 
@@ -431,7 +436,13 @@ fn Checker.set_in_class(mut c: Checker, p: project.Program, unit: u32, symbol: u
     let name = symbol_of(p, project.Ref { unit, symbol }).name
     let facts = c.facts_of(p, unit)
     let values: Vec<OwnField> = []
-    for i in 0..c.facts[facts].fields.len() { let f = c.facts[facts].fields[i]; if f.name == name && f.class == class { values.push(f) } }
+    let at = first_field(c.facts[facts].fields, name, class)
+    while at < c.facts[facts].fields.len() {
+        let f = c.facts[facts].fields[at]
+        if f.name != name || f.class != class { break }
+        values.push(f)
+        at += 1
+    }
     c.set_by(p, unit, values)
 }
 

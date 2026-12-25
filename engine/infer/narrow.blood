@@ -17,7 +17,16 @@ pub struct Facts {
     /// What `list.push(value)` and `list[i] = value` put into a list that starts out as `[]`.
     grown: Vec<Assigned>
     fields: Vec<OwnField>
+    /// By block with many statements: which of them say something about which name.
+    long_blocks: Map<u32, u64>
+    telling: Vec<Vec<Telling>>
 }
+
+/// A statement that code after it can learn something from about a name. `symbol` is 0 for `this`.
+@derive(Copy, Eq, Ord)
+struct Telling { symbol: u32, lo: u32, statement: u32 }
+/// Blocks with more statements than this are looked through once instead of for every name in them.
+const LONG_BLOCK: u64 = 64
 
 /// Index of a file's facts in `facts`.
 fn Checker.facts_of(mut c: Checker, p: project.Program, unit: u32) -> u64 {
@@ -27,7 +36,7 @@ fn Checker.facts_of(mut c: Checker, p: project.Program, unit: u32) -> u64 {
     let u = p.unit(unit)
     // `const ok = …`, which says about what is in it whatever is found out about `ok`.
     let named: Vec<u32> = []
-    let f = Facts { unit, marks: Vec.filled(u.bound.symbols.len(), 0), this_tested: false, assigned: [], grown: [], fields: [] }
+    let f = Facts { unit, marks: Vec.filled(u.bound.symbols.len(), 0), this_tested: false, assigned: [], grown: [], fields: [], long_blocks: Map.new(), telling: [] }
     for i in 1..u.tree.nodes.len() {
         let n = u.tree.nodes[i]
         match n.kind {
@@ -35,7 +44,7 @@ fn Checker.facts_of(mut c: Checker, p: project.Program, unit: u32) -> u64 {
                 let cond_ = ts.child(u.tree.nodes, i.to_u32(), .Cond)
                 if cond_ != 0 { note_names(u, cond_, mut f) }
             }
-            .Binary => { if n.flags is ts.OP_AND | ts.OP_OR { note_names(u, n.first, mut f) } }
+            .Binary => { if n.flags is ts.OP_AND | ts.OP_OR || (n.flags == ts.OP_NULLISH && p.checks_null(u)) { note_names(u, n.first, mut f) } }
             .CaseClause => note_names(u, n.first, mut f),
             .VarDecl => { if tells(u, i.to_u32()) != 0 { named.push(i.to_u32()) } }
             .Assignment => {
@@ -68,10 +77,29 @@ fn Checker.facts_of(mut c: Checker, p: project.Program, unit: u32) -> u64 {
         i -= 1
         if (f.marks[u.bound.decls[u.bound.of[named[i].to_u64()].to_u64()].symbol.to_u64()] & 1) != 0 { note_names(u, tells(u, named[i]), mut f) }
     }
+    // In the order they stand in the file for each name.
+    f.assigned.sort_by { a, b => a.symbol.cmp(b.symbol) }
+    f.grown.sort_by { a, b => a.symbol.cmp(b.symbol) }
+    f.fields.sort_by { a, b => if a.name == b.name { a.class.cmp(b.class) } else { a.name.cmp(b.name) } }
     let at = c.facts.len()
     c.facts.push(move f)
     c.fact_ids.put(key, at.to_u32())
     at
+}
+
+/// What a sorted list gives a name.
+fn values_for(list: Vec<Assigned>, symbol: u32, mut out: Vec<u32>) {
+    let lo: u64 = 0
+    let hi = list.len()
+    while lo < hi { let mid = (lo + hi) / 2; if list[mid].symbol < symbol { lo = mid + 1 } else { hi = mid } }
+    while lo < list.len() && list[lo].symbol == symbol { out.push(list[lo].value); lo += 1 }
+}
+
+fn first_field(list: Vec<OwnField>, name: u64, class: u32) -> u64 {
+    let lo: u64 = 0
+    let hi = list.len()
+    while lo < hi { let mid = (lo + hi) / 2; if list[mid].name < name || (list[mid].name == name && list[mid].class < class) { lo = mid + 1 } else { hi = mid } }
+    lo
 }
 
 /// The value of a constant without a type of its own when a test of that name tests what is in the value, or 0.
@@ -217,14 +245,14 @@ fn Checker.walk_up(mut c: Checker, p: project.Program, unit: u32, id: u32, symbo
                 if role is .Right {
                     if n.flags == ts.OP_AND { t = c.assume(p, unit, n.first, true, id, t) }
                     else if n.flags == ts.OP_OR { t = c.assume(p, unit, n.first, false, id, t) }
+                    // In `a ?? make(a)` the second `a` is `undefined` or `null`, and nothing at all when the first cannot be.
+                    else if n.flags == ts.OP_NULLISH && p.checks_null(p.unit(unit)) && same_place(p, unit, n.first, id) { t = c.nothing_of(p, t) }
                 }
             }
             .While | .For => { if role is .Body { let cond_ = kid(p, unit, at, .Cond); if cond_ != 0 { t = c.assume(p, unit, cond_, true, id, t) } } }
             .Block | .SourceFile | .ModuleBlock | .CaseClause | .DefaultClause => {
                 if role is .Statement {
-                    let before: Vec<u32> = []
-                    let s = n.first
-                    while s != 0 && s != from { if node_of(p, unit, s).role is .Statement { before.push(s) }; s = node_of(p, unit, s).next }
+                    let before = c.telling_before(p, unit, facts, at, from, symbol)
                     let i = before.len()
                     while i > 0 {
                         i -= 1
@@ -247,6 +275,101 @@ fn Checker.walk_up(mut c: Checker, p: project.Program, unit: u32, id: u32, symbo
         at = up(p, unit, at)
     }
     t
+}
+
+/// The statements of a block before `from` that may say something about a name.
+fn Checker.telling_before(mut c: Checker, p: project.Program, unit: u32, facts: u64, block: u32, from: u32, symbol: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let at = node_of(p, unit, block).first
+    while at != 0 && at != from && out.len() < LONG_BLOCK { if node_of(p, unit, at).role is .Statement { out.push(at) }; at = node_of(p, unit, at).next }
+    if at == 0 || at == from { return out }
+    if !c.facts[facts].long_blocks.contains(block) {
+        c.facts[facts].long_blocks.insert(block, c.facts[facts].telling.len())
+        c.facts[facts].telling.push(all_telling(p.unit(unit), p, unit, block))
+    }
+    out.clear()
+    let which = c.facts[facts].long_blocks.get_cloned(block) ?? 0
+    let count = c.facts[facts].telling[which].len()
+    let lo: u64 = 0
+    let hi = count
+    while lo < hi { let mid = (lo + hi) / 2; if c.facts[facts].telling[which][mid].symbol < symbol { lo = mid + 1 } else { hi = mid } }
+    let end = node_of(p, unit, from).lo
+    while lo < count {
+        let one = c.facts[facts].telling[which][lo]
+        if one.symbol != symbol || one.lo >= end { break }
+        out.push(one.statement)
+        lo += 1
+    }
+    out
+}
+
+fn all_telling(u: view project.Unit, p: project.Program, unit: u32, block: u32) -> Vec<Telling> {
+    let nodes = u.tree.nodes
+    let out: Vec<Telling> = []
+    let at = nodes[block.to_u64()].first
+    while at != 0 {
+        let n = nodes[at.to_u64()]
+        if n.role is .Statement {
+            let names: Vec<u32> = []
+            match n.kind {
+                .If => {
+                    let then = ts.child(nodes, at, .Then)
+                    let other = ts.child(nodes, at, .Else)
+                    if leaves(p, unit, then) || leaves(p, unit, other) { names_within(u, ts.child(nodes, at, .Cond), 0, mut names) }
+                    targets_within(u, then, mut names)
+                    if other != 0 { targets_within(u, other, mut names) }
+                }
+                .ExpressionStatement => {
+                    let e = nodes[n.first.to_u64()]
+                    if e.kind is .Assignment { target_of(u, e.first, mut names) }
+                    if e.kind is .Call { let arg = e.first; while arg != 0 { if nodes[arg.to_u64()].role is .Arg { names_within(u, arg, 0, mut names) }; arg = nodes[arg.to_u64()].next } }
+                }
+                .Try | .Switch | .For | .ForOf | .ForIn | .While | .Do | .Block | .Labeled => targets_within(u, at, mut names),
+                _ => {}
+            }
+            names.sort()
+            names.dedup()
+            for symbol in names { out.push(Telling { symbol, lo: n.lo, statement: at }) }
+        }
+        at = n.next
+    }
+    out.sort()
+    out
+}
+
+/// Every name in an expression, and in the constants that stand for a test in it.
+fn names_within(u: view project.Unit, id: u32, steps: u32, mut out: Vec<u32>) {
+    let nodes = u.tree.nodes
+    let n = nodes[id.to_u64()]
+    if n.kind is .This { out.push(0) }
+    if n.kind is .Ident {
+        let s = u.bound.of[id.to_u64()]
+        if s == 0 || out.contains(s) { return }
+        out.push(s)
+        let d = u.bound.decls[u.bound.symbols[s.to_u64()].first.to_u64()].node
+        if steps < DEEPEST && nodes[d.to_u64()].kind is .VarDecl { let init = tells(u, d); if init != 0 { names_within(u, init, steps + 1, mut out) } }
+        return
+    }
+    let at = n.first
+    while at != 0 { names_within(u, at, steps, mut out); at = nodes[at.to_u64()].next }
+}
+
+/// What the assignments in some code change, unless a function in it does that.
+fn targets_within(u: view project.Unit, id: u32, mut out: Vec<u32>) {
+    let nodes = u.tree.nodes
+    let n = nodes[id.to_u64()]
+    if n.kind is .Assignment { target_of(u, n.first, mut out) }
+    if n.kind is .Function | .FunctionExpression | .Arrow | .Class { return }
+    let at = n.first
+    while at != 0 { targets_within(u, at, mut out); at = nodes[at.to_u64()].next }
+}
+
+fn target_of(u: view project.Unit, id: u32, mut out: Vec<u32>) {
+    let nodes = u.tree.nodes
+    let at = id
+    while nodes[at.to_u64()].kind is .Access | .ElementAccess | .NonNull | .Paren { at = nodes[at.to_u64()].first }
+    if nodes[at.to_u64()].kind is .This { out.push(0) }
+    if nodes[at.to_u64()].kind is .Ident && u.bound.of[at.to_u64()] != 0 { out.push(u.bound.of[at.to_u64()]) }
 }
 
 /// Whether control never gets past a statement.
@@ -512,6 +635,14 @@ fn Checker.is_changed(mut c: Checker, p: project.Program, unit: u32, place: u32)
     let s = p.unit(unit).bound.of[root.to_u64()]
     let facts = c.facts_of(p, unit)
     s != 0 && (c.facts[facts].marks[s.to_u64()] & 2) != 0
+}
+
+/// What is left of a type when the value is `undefined` or `null`.
+fn Checker.nothing_of(mut c: Checker, p: project.Program, t: u32) -> u32 {
+    let options = c.options(t)
+    let out: Vec<u32> = []
+    for i in 0..options.len() { if c.may_be_nothing(p, options[i], false) { out.push(options[i]) } }
+    if out.len() == 0 { NEVER } else { c.union(out) }
 }
 
 /// Members that could still be falsy.

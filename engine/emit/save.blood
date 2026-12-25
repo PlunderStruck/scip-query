@@ -583,8 +583,7 @@ const ROLE_IDLE: u64 = 2
 /// Whether a declaration names itself, as a recursive function does.
 fn within_itself(u: project.Unit, unit: u32, s: Spot) -> bool {
     if s.unit != unit || s.decl == 0 { return false }
-    let own = body_of(u, u.bound.decls[s.decl.to_u64()])
-    s.lo >= own.0 && s.lo < own.1
+    has_inside(u, s.decl, s.lo)
 }
 
 /// The names of a chunk, each as distance from the one before, length with how it is used, and symbol.
@@ -606,8 +605,10 @@ fn encode(d: Doc, u: project.Unit, names: Names, from: u64, to: u64, mut locals:
         else { store.push_varint(mut out, z.column.to_u64() << 5 | mark); store.push_varint(mut out, (z.line - a.line).to_u64()) }
         let n = names.of(s.unit, s.decl)
         if n == 0 {
-            let local = locals.get_cloned(s.decl) ?? 0xFFFFFFFF
-            if local == 0xFFFFFFFF { local = locals.len().to_u32(); locals.insert(s.decl, local) }
+            // All declarations of a variable are the same one.
+            let first = u.bound.symbols[u.bound.decls[s.decl.to_u64()].symbol.to_u64()].first
+            let local = locals.get_cloned(first) ?? 0xFFFFFFFF
+            if local == 0xFFFFFFFF { local = locals.len().to_u32(); locals.insert(first, local) }
             store.push_varint(mut out, local.to_u64() << 1 | 1)
         } else {
             store.push_varint(mut out, n.to_u64() << 1)

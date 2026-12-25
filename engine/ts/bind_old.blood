@@ -66,6 +66,15 @@ fn Binder.old_members(mut b: Binder, s: Source) {
         for id in sets { if s.nodes[id.to_u64()].kind is .Assignment { b.fill_in(s, id) } }
         b.b.owners.sort_by { x, y => x.node.cmp(y.node) }
     }
+    b.b.given.sort_by { x, y => x.symbol.cmp(y.symbol) }
+}
+
+/// Where the assignments to a member start in `given`.
+pub fn Bound.first_given(b: Bound, symbol: u32) -> u64 {
+    let lo: u64 = 0
+    let hi = b.given.len()
+    while lo < hi { let mid = (lo + hi) / 2; if b.given[mid].symbol < symbol { lo = mid + 1 } else { hi = mid } }
+    lo
 }
 
 fn is_function_value(k: Kind) -> bool { k is .Arrow | .FunctionExpression }

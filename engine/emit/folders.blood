@@ -40,7 +40,7 @@ fn may_say_folder(u: project.Unit, id: u32) -> bool {
     let says = match n.kind {
         .Call => makes_path(u, id),
         .New => makes_path(u, id),
-        .Binary => n.flags == ts.OP_PLUS && starts_here(u, id),
+        .Binary => n.flags == ts.OP_PLUS && !is_part_of_path(u, id) && starts_here(u, id),
         .Template => starts_here(u, id) || contains(ts.text(u.src, n), b"/*"),
         .Str | .TemplateFull => contains(ts.text(u.src, n), b"/*") && !ts.is_module_path(u.source(), u.bound, id),
         .Access => std.slice.eq(ts.text(u.src, n), b"import.meta.dirname"),

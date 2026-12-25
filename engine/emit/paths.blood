@@ -22,7 +22,7 @@ fn named_files(p: project.Program, files: FileNames, id: u32) -> Vec<Import> {
     let u = p.unit(id)
     let nodes = u.tree.nodes
     let out: Vec<Import> = []
-    let loads = Loads { patterns: [], places: [], lists: [], unknown: [], run: [] }
+    let loads = Loads { patterns: [], places: [], lists: [], unknown: [], run: [], noted: Map.new(), sets: .None }
     for i in 1..nodes.len() {
         let n = nodes[i]
         if n.kind is .New { loads.read_run(u, i.to_u32()); continue }
@@ -51,16 +51,42 @@ fn named_files(p: project.Program, files: FileNames, id: u32) -> Vec<Import> {
         // Without an ending it may be a folder just as well.
         if target != id && (target != NO_UNIT || without_ending(place).len() != 0) { out.push(Import { lo: nodes[at.to_u64()].lo, hi: nodes[at.to_u64()].hi, how: NAMES_FILE, types: false, leads: PUT_TOGETHER, target, probed: "", folder: "" }) }
     }
+    let given: Vec<(u32, u32)> = []
+    let deeper = Deeper { texts: [], read: false }
+    // Where the rows of a pattern stand in `out`: a bundle may say the same one a thousand times.
+    let made: Map<str, (u64, u64)> = Map.new()
     for (at, pattern) in loads.told() {
-        loads.run.push((nodes[at.to_u64()].lo, nodes[at.to_u64()].hi, GIVES_FILE))
-        files.add_fitting(p, id, nodes[at.to_u64()], pattern, mut out)
-        add_deeper(p, id, nodes[at.to_u64()], pattern, mut out)
+        let n = nodes[at.to_u64()]
+        given.push((n.lo, n.hi))
+        let from = out.len()
+        if made.get_cloned(pattern) is .Some(rows) {
+            for i in rows.0..rows.1 { out.push(Import { lo: n.lo, hi: n.hi, ..out[i].clone() }) }
+            continue
+        }
+        files.add_fitting(p, id, n, pattern, mut out)
+        deeper.add(p, id, n, pattern, mut out)
+        made.insert(pattern.clone(), (from, out.len()))
     }
     if loads.patterns.len() == 0 && loads.lists.len() == 0 { for at in loads.unknown { out.push(Import { lo: nodes[at.to_u64()].lo, hi: nodes[at.to_u64()].hi, how: NAMES_FILE, types: false, leads: UNKNOWN_PATH, target: NO_UNIT, probed: "", folder: "" }) } }
-    for i in 0..out.len() {
-        for (from, to, how) in loads.run { if out[i].lo >= from && out[i].lo < to { out[i].how = how } }
-    }
+    let run = reaching(loads.run)
+    let gives = reaching(given)
+    for i in 0..out.len() { if is_within(gives, out[i].lo) { out[i].how = GIVES_FILE } else if is_within(run, out[i].lo) { out[i].how = RUNS_FILE } }
     out
+}
+
+/// Stretches of a source by where they start, each with the furthest end of those up to it.
+fn reaching(spans: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+    let out = spans.clone()
+    out.sort()
+    for i in 1..out.len() { if out[i].1 < out[i - 1].1 { out[i].1 = out[i - 1].1 } }
+    out
+}
+
+fn is_within(spans: Vec<(u32, u32)>, at: u32) -> bool {
+    let low: u64 = 0
+    let high = spans.len()
+    while low < high { let middle = (low + high) / 2; if spans[middle].0 <= at { low = middle + 1 } else { high = middle } }
+    low != 0 && spans[low - 1].1 > at
 }
 
 /// What the calls of a file say about files it loads by a path it puts together, each with the node that says so.
@@ -74,8 +100,12 @@ struct Loads {
     places: Vec<(u32, str)>
     /// `require(file)` where nothing in the file tells what `file` is.
     unknown: Vec<u32>
-    /// Where the path of what something loads is written, from and to, and how it does: `RUNS_FILE` or `GIVES_FILE`.
-    run: Vec<(u32, u32, u32)>
+    /// Where the path of what something runs is written, from and to.
+    run: Vec<(u32, u32)>
+    /// Expressions in `run`, with how many variables led to them.
+    noted: Map<u32, u32>
+    /// What each variable is set to later on, once somebody asked.
+    sets: Option<Map<u32, Vec<u32>>>
 }
 
 /// Functions and classes that run the file whose path they get.
@@ -96,15 +126,22 @@ fn Loads.read_run(mut l: Loads, u: project.Unit, call: u32) {
 
 /// Note an expression, and what the variables in it start as.
 fn Loads.note_run(mut l: Loads, u: project.Unit, id: u32, steps: u32) {
+    // Every `pattern.exec(text)` comes by here, so that the same `text` may do so a thousand times.
+    if (l.noted.get_cloned(id) ?? MOST_STEPS + 1) <= steps { return }
+    l.noted.insert(id, steps)
+    let n = u.tree.nodes[id.to_u64()]
+    l.run.push((n.lo, n.hi))
+    if steps != MOST_STEPS { l.note_variables(u, id, steps) }
+}
+
+fn Loads.note_variables(mut l: Loads, u: project.Unit, id: u32, steps: u32) {
     let nodes = u.tree.nodes
-    let n = nodes[id.to_u64()]
-    l.run.push((n.lo, n.hi, RUNS_FILE))
-    if steps == MOST_STEPS { return }
-    for i in 1..nodes.len() {
-        if !(nodes[i].kind is .Ident) || nodes[i].lo < n.lo || nodes[i].hi > n.hi { continue }
-        let set = constant(u, i.to_u32())
+    if nodes[id.to_u64()].kind is .Ident {
+        let set = constant(u, id)
         if set != 0 && !(nodes[set.to_u64()].kind is .Arrow | .FunctionExpression) { l.note_run(u, set, steps + 1) }
     }
+    let kid = nodes[id.to_u64()].first
+    while kid != 0 { l.note_variables(u, kid, steps); kid = nodes[kid.to_u64()].next }
 }
 
 fn Loads.read(mut l: Loads, u: project.Unit, call: u32) {
@@ -116,7 +153,10 @@ fn Loads.read(mut l: Loads, u: project.Unit, call: u32) {
     if std.slice.eq(callee, b"import") || std.slice.eq(callee, b"require") {
         if n.kind is .Str | .TemplateFull { return }
         let known = l.patterns.len()
-        for one in sources(u, arg, 0) { let text = path_text(u, one); if !says_nothing(text) { l.patterns.push((arg, text)) } }
+        let from: Vec<u32> = []
+        let seen: Map<u32, u32> = Map.new()
+        l.sources(u, arg, 0, mut seen, mut from)
+        for one in from { let text = path_text(u, one); if !says_nothing(text) { l.patterns.push((arg, text)) } }
         if l.patterns.len() == known { l.unknown.push(arg) }
     } else if std.slice.eq(callee, b"require.context") || std.slice.eq(callee, b"import.meta.webpackContext") {
         if n.kind is .Str { l.patterns.push((arg, "${path_text(u, arg)}/**/*")) }
@@ -189,19 +229,32 @@ fn FileNames.add_fitting(files: FileNames, p: project.Program, id: u32, n: ts.No
     for target in found { out.push(Import { target, probed: "", folder: "", ..row }) }
 }
 
+/// Strings of a file that may be several steps of a path, once somebody asked.
+struct Deeper { texts: Vec<str>, read: bool }
+
 /// `*` in a path stands for one step, unless a string of the file names more: `for (const name of ['auth/login']) load(`./${name}.js`)`.
-fn add_deeper(p: project.Program, id: u32, n: ts.Node, pattern: str, mut out: Vec<Import>) {
+fn Deeper.add(mut d: Deeper, p: project.Program, id: u32, n: ts.Node, pattern: str, mut out: Vec<Import>) {
     let u = p.unit(id)
     let star = (try pattern.find("*")).ok() ?? return
     if pattern[star + 1..].contains("*") { return }
-    let nodes = u.tree.nodes
-    for i in 1..nodes.len() {
-        if !(nodes[i].kind is .Str | .TemplateFull) || nodes[i].hi - nodes[i].lo > 200 || ts.is_module_path(u.source(), u.bound, i.to_u32()) { continue }
-        let name = ts.unquoted(ts.text(u.src, nodes[i]))
-        if !contains(name, b"/") || !all_in_path(name) { continue }
-        let target = file_in_view(p, u, "${pattern[0..star]}${std.text.from_utf8_lossy(name)}${pattern[star + 1..]}") ?? continue
+    if !d.read { d.read = true; d.texts = steps_said(u) }
+    for text in d.texts {
+        let target = file_in_view(p, u, "${pattern[0..star]}$text${pattern[star + 1..]}") ?? continue
         if target != id { out.push(Import { lo: n.lo, hi: n.hi, how: NAMES_FILE, types: false, leads: PUT_TOGETHER, target, probed: "", folder: "" }) }
     }
+}
+
+fn steps_said(u: project.Unit) -> Vec<str> {
+    let nodes = u.tree.nodes
+    let out: Vec<str> = []
+    for i in 1..nodes.len() {
+        if !(nodes[i].kind is .Str | .TemplateFull) || nodes[i].hi - nodes[i].lo > 200 || ts.is_module_path(u.source(), u.bound, i.to_u32()) { continue }
+        let text = ts.unquoted(ts.text(u.src, nodes[i]))
+        if contains(text, b"/") && all_in_path(text) { out.push(std.text.from_utf8_lossy(text)) }
+    }
+    out.sort()
+    out.dedup()
+    out
 }
 
 fn all_in_path(name: [u8]) -> bool {
@@ -330,8 +383,12 @@ fn contains(text: [u8], part: [u8]) -> bool {
     false
 }
 
-/// The expressions a path may come from: the branches of a condition, and all that a variable is set to.
-fn sources(u: project.Unit, id: u32, steps: u32) -> Vec<u32> {
+/// The expressions a path may come from: the branches of a condition, and all that a variable is set to. `seen` holds
+/// those looked at, with how many steps it took to get there.
+fn Loads.sources(mut l: Loads, u: project.Unit, id: u32, steps: u32, mut seen: Map<u32, u32>, mut out: Vec<u32>) {
+    if (seen.get_cloned(id) ?? MOST_STEPS + 1) <= steps { return }
+    let is_new = !seen.contains(id)
+    seen.insert(id, steps)
     let nodes = u.tree.nodes
     let n = nodes[id.to_u64()]
     let from: Vec<u32> = []
@@ -341,27 +398,31 @@ fn sources(u: project.Unit, id: u32, steps: u32) -> Vec<u32> {
             .Conditional => { from.push(ts.child(nodes, id, .Then)); from.push(ts.child(nodes, id, .Else)) }
             .Binary if n.flags is ts.OP_OR | ts.OP_NULLISH => { from.push(n.first); from.push(ts.child(nodes, id, .Right)) }
             .Call => { let name = last_name(ts.text(u.src, nodes[ts.child(nodes, id, .Expr).to_u64()])); let arg = ts.child(nodes, id, .Arg); if arg != 0 && nodes[arg.to_u64()].next == 0 && hands_through(name) { from.push(arg) } }
-            .Ident => if constant(u, id) == 0 { from = all_set(u, id) }
+            .Ident => if constant(u, id) == 0 { from = l.all_set(u, u.bound.of[id.to_u64()]); if from.len() > MOST_SET { from.clear() } }
             _ => {}
         }
     }
-    if from.len() == 0 { return [id] }
-    let out: Vec<u32> = []
-    for one in from { for source in sources(u, one, steps + 1) { out.push(source) } }
-    out
+    if from.len() == 0 && is_new { out.push(id) }
+    for one in from { l.sources(u, one, steps + 1, mut seen, mut out) }
 }
 
+/// A variable that is set in more places than this may hold anything.
+const MOST_SET: u64 = 50
+
 /// What `let file` is set to later on.
-fn all_set(u: project.Unit, name: u32) -> Vec<u32> {
-    let nodes = u.tree.nodes
-    let s = u.bound.of[name.to_u64()]
-    let out: Vec<u32> = []
-    if s == 0 { return out }
-    for i in 1..nodes.len() {
-        if !(nodes[i].kind is .Assignment) || !(nodes[nodes[i].first.to_u64()].kind is .Ident) || u.bound.of[nodes[i].first.to_u64()] != s { continue }
-        out.push(ts.child(nodes, i.to_u32(), .Right))
+fn Loads.all_set(mut l: Loads, u: project.Unit, symbol: u32) -> Vec<u32> {
+    if symbol == 0 { return [] }
+    if l.sets is .None {
+        let nodes = u.tree.nodes
+        let sets: Map<u32, Vec<u32>> = Map.new()
+        for i in 1..nodes.len() {
+            if !(nodes[i].kind is .Assignment) || !(nodes[nodes[i].first.to_u64()].kind is .Ident) { continue }
+            let s = u.bound.of[nodes[i].first.to_u64()]
+            if s != 0 { sets.push_entry(s, ts.child(nodes, i.to_u32(), .Right)) }
+        }
+        l.sets = .Some(move sets)
     }
-    out
+    if l.sets is .Some(sets) { sets.get_cloned(symbol) ?? [] } else { [] }
 }
 
 /// Whether a function gives the same place as the path or address it gets.

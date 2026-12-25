@@ -72,14 +72,15 @@ pub fn gather(p: project.Program, files: FileNames, told: infer.Told) -> Doc nee
     spots.push(Spot { lo: 0, hi: 0, use_: DECLARES, unit: id, decl: 0 })
     // Keys that follow something declared elsewhere declare nothing themselves.
     let follows: Vec<u32> = []
-    for m in told.mentions { if !p.about(m.target.unit).library { mention(p, mut spots, id, m, use_of(u, m.node)) } }
+    let twins = Twins { at: Map.new(), groups: [] }
+    for m in told.mentions { if !p.about(m.target.unit).library { mention(p, mut spots, mut twins, id, m, use_of(u, m.node)) } }
     for m in told.keys {
         if nodes[m.node.to_u64()].role is .Name && nodes[b.parent[b.parent[m.node.to_u64()].to_u64()].to_u64()].kind is .Object && !told.kept.contains(m.node) { follows.push(m.node) }
-        if !p.about(m.target.unit).library { mention(p, mut spots, id, m, NAMES_KEY) }
+        if !p.about(m.target.unit).library { mention(p, mut spots, mut twins, id, m, NAMES_KEY) }
     }
     for name in told.taken { follows.push(name) }
     follows.sort()
-    for m in plain { mention(p, mut spots, id, m, use_of(u, m.node)) }
+    for m in plain { mention(p, mut spots, mut twins, id, m, use_of(u, m.node)) }
     // Data files declare only themselves: their keys number in the thousands and nobody asks for one.
     let count: u64 = if u.path.ends_with(".json") { 1 } else { b.decls.len() }
     for i in 1..count {
@@ -301,8 +302,8 @@ fn find(src: [u8], lo: u32, hi: u32, word: [u8]) -> u32 {
     hi
 }
 
-/// Note every declaration a name stands for. One is enough for a library's.
-fn mention(p: project.Program, mut spots: Vec<Spot>, id: u32, m: project.Mention, use_: u32) {
+/// Note everything a name stands for. One declaration is enough for a library's.
+fn mention(p: project.Program, mut spots: Vec<Spot>, mut twins: Twins, id: u32, m: project.Mention, use_: u32) {
     let n = p.unit(id).tree.nodes[m.node.to_u64()]
     let target = m.target
     // Loading a module is not worth a mention of its own.
@@ -318,11 +319,11 @@ fn mention(p: project.Program, mut spots: Vec<Spot>, id: u32, m: project.Mention
     }
     let flags = p.unit(target.unit).bound.symbols[target.symbol.to_u64()].flags
     if (flags & ts.SHARED) != 0 {
-        for r in p.places(target) { if !p.about(r.unit).library { every(p, mut spots, id, n, use_, r) } }
+        for r in p.places(target) { if !p.about(r.unit).library { every(p, mut spots, mut twins, id, n, use_, r) } }
         if p.about(target.unit).library { first(p, mut spots, n, use_, p.home(target)) }
         return
     }
-    if p.about(target.unit).library { first(p, mut spots, n, use_, target) } else { every(p, mut spots, id, n, use_, target) }
+    if p.about(target.unit).library { first(p, mut spots, n, use_, target) } else { every(p, mut spots, mut twins, id, n, use_, target) }
 }
 
 fn first(p: project.Program, mut spots: Vec<Spot>, n: ts.Node, use_: u32, r: project.Ref) {
@@ -331,18 +332,63 @@ fn first(p: project.Program, mut spots: Vec<Spot>, n: ts.Node, use_: u32, r: pro
     if b.decls[decl.to_u64()].text.exists() { spots.push(Spot { lo: n.lo, hi: n.hi, use_, unit: r.unit, decl }) }
 }
 
-fn every(p: project.Program, mut spots: Vec<Spot>, id: u32, n: ts.Node, use_: u32, r: project.Ref) {
-    let b = p.unit(r.unit).bound
-    let decl = b.symbols[r.symbol.to_u64()].first
-    while decl != 0 {
-        let d = b.decls[decl.to_u64()]
-        // `A.prototype.run = …` declares `run`, which is no use of it.
-        let itself = r.unit == id && d.name != 0 && p.unit(id).tree.nodes[d.name.to_u64()].lo == n.lo
-        if !itself && (r.unit == id || d.text.exists()) { spots.push(Spot { lo: n.lo, hi: n.hi, use_, unit: r.unit, decl }) }
-        decl = d.next
+fn every(p: project.Program, mut spots: Vec<Spot>, mut twins: Twins, id: u32, n: ts.Node, use_: u32, r: project.Ref) {
+    let u = p.unit(r.unit)
+    let s = u.bound.symbols[r.symbol.to_u64()]
+    if s.first == s.last {
+        if stands_for(u, id, r.unit, n, s.first) { spots.push(Spot { lo: n.lo, hi: n.hi, use_, unit: r.unit, decl: s.first }) }
+        return
+    }
+    let at = twins.of(u, r)
+    for group in twins.groups[at] {
+        let best: u32 = 0
+        for decl in group {
+            // Rather a declaration that the use is no part of.
+            if stands_for(u, id, r.unit, n, decl) && (best == 0 || (r.unit == id && has_inside(u, best, n.lo))) { best = decl }
+        }
+        if best != 0 { spots.push(Spot { lo: n.lo, hi: n.hi, use_, unit: r.unit, decl: best }) }
     }
 }
 
+/// Declarations of a symbol that share one name in the index, as those of overloads do. Each group holds as many as it takes
+/// to find one that a use neither is nor is part of.
+struct Twins { at: Map<u64, u64>, groups: Vec<Vec<Vec<u32>>> }
+const MOST_TWINS: u64 = 3
+
+fn Twins.of(mut t: Twins, u: project.Unit, r: project.Ref) -> u64 {
+    let key = r.unit.to_u64() << 32 | r.symbol.to_u64()
+    if t.at.get_cloned(key) is .Some(known) { return known }
+    let out: Vec<Vec<u32>> = []
+    let decl = u.bound.symbols[r.symbol.to_u64()].first
+    while decl != 0 {
+        let at: u64 = 0
+        while at < out.len() && !std.slice.eq(name_in_index(u, out[at][0]), name_in_index(u, decl)) { at += 1 }
+        if at == out.len() { out.push([decl]) } else if out[at].len() < MOST_TWINS { out[at].push(decl) }
+        decl = u.bound.decls[decl.to_u64()].next
+    }
+    t.groups.push(move out)
+    t.at.insert(key, t.groups.len() - 1)
+    t.groups.len() - 1
+}
+
+/// Nothing for what only its own file can name.
+fn name_in_index(u: project.Unit, decl: u32) -> [u8] {
+    let t = u.bound.decls[decl.to_u64()].text
+    if !t.exists() { return [] }
+    u.bound.names[t.at.to_u64()..t.at.to_u64() + t.len.to_u64()]
+}
+
+fn has_inside(u: project.Unit, decl: u32, at: u32) -> bool {
+    let body = body_of(u, u.bound.decls[decl.to_u64()])
+    at >= body.0 && at < body.1
+}
+
+/// `A.prototype.run = …` declares `run`, which is no use of it.
+fn stands_for(u: project.Unit, id: u32, unit: u32, n: ts.Node, decl: u32) -> bool {
+    let d = u.bound.decls[decl.to_u64()]
+    let itself = unit == id && d.name != 0 && u.tree.nodes[d.name.to_u64()].lo == n.lo
+    !itself && (unit == id || d.text.exists())
+}
 /// Whether a name is what `new` runs.
 fn built(p: project.Program, id: u32, node: u32) -> bool {
     let u = p.unit(id)
@@ -416,8 +462,8 @@ pub fn lasts(u: project.Unit, d: ts.Decl) -> bool { d.text.exists() && u.bound.n
 fn holds_one(nodes: Vec<ts.Node>, first: u32) -> bool {
     let count: u64 = 0
     let at = first
-    while at != 0 { if !(nodes[at.to_u64()].kind is .Omitted) { count += 1 }; at = nodes[at.to_u64()].next }
-    count <= 1
+    while at != 0 && count < 2 { if !(nodes[at.to_u64()].kind is .Omitted) { count += 1 }; at = nodes[at.to_u64()].next }
+    count < 2
 }
 /// `const a = 1` is all about `a`; of `const a = 1, b = 2` only `a = 1` is.
 fn variable_body(u: project.Unit, node: u32) -> (u32, u32) {
