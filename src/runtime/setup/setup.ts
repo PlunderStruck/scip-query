@@ -134,5 +134,7 @@ function toolNameForTarget(targetDir: string): string {
 
 /** What npm shows after installing the package. */
 export function postinstall(): void {
-  console.log("scip-query is installed. Run 'scip-query setup' in a repository to tell its agents about it.");
+  console.log(
+    "scip-query is installed. Run 'scip-query setup' in a repository to index it and tell your agents about it.",
+  );
 }

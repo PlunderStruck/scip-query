@@ -5,7 +5,7 @@ import type { ReindexResult } from '../../reindex/index.js';
 import { getIndexerConfig } from '../../reindex/indexers.js';
 import { isEngineLanguage } from '../../reindex/engine.js';
 import { tryInstallIndexer } from '../../reindex/install.js';
-import { setupAgent, type SetupAgentResult } from './agent-setup.js';
+import { filesWithOldNote, installArchitectureStopHooks, type HookSetupResult } from './agent-setup.js';
 import { resolveCliProjectContext, type CliProjectContext } from '../project/cli-context.js';
 import { configureProjectLanguages, validateProjectConfig, type ConfigDiagnostic } from '../project/config.js';
 import { describeIndexer, getProjectReadiness, type ProjectReadiness } from './project-readiness.js';
@@ -16,16 +16,17 @@ import type { SetupWizardChoice } from './setup-wizard.js';
 export interface ProjectSetupOptions {
   /** Index only these languages from now on. */
   languages?: readonly SupportedLanguage[];
-  agentGuidance?: boolean;
-  /** Also install the skill, which reaches projects without the guidance. */
+  /** Link the skill for the agents of this user, unless it is `false`. */
   skills?: boolean;
+  /** Have agents check the architecture rules of the project when they finish, unless it is `false`. */
+  architectureHook?: boolean;
   /** Install missing language indexers. */
   installIndexers?: boolean;
   onStatus?: (message: string) => void;
 }
 
 interface ProjectSetupStep {
-  id: 'config' | 'skills' | 'indexers' | 'index' | 'agent-guidance';
+  id: 'config' | 'skills' | 'indexers' | 'index' | 'architecture-hook';
   label: string;
   status: 'ok' | 'warn' | 'skipped' | 'failed';
   message: string;
@@ -37,14 +38,14 @@ interface ProjectSetupReport {
   dbPath: string;
   verdict: 'ready' | 'partial' | 'blocked';
   steps: ProjectSetupStep[];
-  /** What setup changed, by who shares it. */
-  changes: { repository: string[]; user: string[] };
+  /** What setup changed, by who shares it. Git does not see what is `local`. */
+  changes: { repository: string[]; local: string[]; user: string[] };
   readiness: ProjectReadiness;
   reindex: ReindexResult | null;
 }
 
 /** What an interactive setup asks about. */
-export function setupChoices(readiness: ProjectReadiness, hasGuidance: boolean): SetupWizardChoice[] {
+export function setupChoices(readiness: ProjectReadiness, hasRules: boolean): SetupWizardChoice[] {
   const missing = readiness.indexers.filter((indexer) => !indexer.runnable);
   return [
     ...readiness.languages.map((language) => ({
@@ -53,13 +54,17 @@ export function setupChoices(readiness: ProjectReadiness, hasGuidance: boolean):
       label: `Index ${language}`,
       selected: true,
     })),
-    {
-      id: 'agent-guidance',
-      scope: 'project',
-      label: `${hasGuidance ? 'Update' : 'Create'} agent guidance in AGENTS.md and CLAUDE.md`,
-      selected: true,
-    },
-    { id: 'skills', scope: 'user', label: 'Install a skill, for projects without agent guidance', selected: false },
+    { id: 'skills', scope: 'user', label: 'Install the skill that tells your agents about scip-query', selected: true },
+    ...(hasRules
+      ? [
+          {
+            id: 'architecture-hook',
+            scope: 'project' as const,
+            label: 'Have agents check the architecture rules when they finish, in settings that git ignores',
+            selected: true,
+          },
+        ]
+      : []),
     ...(missing.length
       ? [
           {
@@ -76,8 +81,8 @@ export function setupChoices(readiness: ProjectReadiness, hasGuidance: boolean):
 export function chosenSetupOptions(readiness: ProjectReadiness, selected: ReadonlySet<string>): ProjectSetupOptions {
   return {
     languages: readiness.languages.filter((language) => selected.has(`language:${language}`)),
-    agentGuidance: selected.has('agent-guidance'),
     skills: selected.has('skills'),
+    architectureHook: selected.has('architecture-hook'),
     installIndexers: selected.has('install-indexers'),
   };
 }
@@ -93,7 +98,7 @@ export async function runProjectSetup(options: ProjectSetupOptions = {}): Promis
   setup.indexers(readiness);
   if (options.installIndexers) readiness = getProjectReadiness(projectRoot, config);
   const reindex = await setup.index(config, readiness.languages);
-  await setup.agentGuidance();
+  await setup.architectureHook();
   return {
     projectRoot,
     dbPath: context.paths.dbPath,
@@ -107,7 +112,7 @@ export async function runProjectSetup(options: ProjectSetupOptions = {}): Promis
 
 class Setup {
   readonly steps: ProjectSetupStep[] = [];
-  readonly changes: ProjectSetupReport['changes'] = { repository: [], user: [] };
+  readonly changes: ProjectSetupReport['changes'] = { repository: [], local: [], user: [] };
 
   constructor(
     private readonly context: CliProjectContext,
@@ -140,14 +145,21 @@ class Setup {
   }
 
   skills(): void {
-    if (!this.options.skills) return;
-    const result = installSkills();
-    this.changes.user.push(...result.installed);
-    this.step('skills', 'Agent skill', {
-      status: result.skipped.length ? 'warn' : 'ok',
-      message: `${result.installed.length} installed, ${result.alreadyLinked.length} already there.`,
-      details: describeSkills(result),
-    });
+    if (this.options.skills === false) return this.skip('skills', 'Agent skill', 'Not wanted.');
+    const old = filesWithOldNote(this.context.projectRoot).map(
+      (name) => `${name} has a note of an older version, with commands that are gone: scip-query uninstall --project`,
+    );
+    try {
+      const result = installSkills();
+      this.changes.user.push(...result.installed);
+      this.step('skills', 'Agent skill', {
+        status: result.skipped.length + old.length ? 'warn' : 'ok',
+        message: `${result.installed.length} installed, ${result.alreadyLinked.length} already there.`,
+        details: [...describeSkills(result), ...old],
+      });
+    } catch (error) {
+      this.step('skills', 'Agent skill', { status: 'warn', message: errorMessage(error), details: old });
+    }
   }
 
   indexers({ languages, indexers }: ProjectReadiness): void {
@@ -196,19 +208,22 @@ class Setup {
     }
   }
 
-  async agentGuidance(): Promise<void> {
-    if (this.options.agentGuidance === false) return this.skip('agent-guidance', 'Agent guidance', 'Not wanted.');
-    let result: SetupAgentResult;
+  async architectureHook(): Promise<void> {
+    if (this.options.architectureHook === false) return;
+    let result: HookSetupResult;
     try {
-      result = await setupAgent(this.context.projectRoot);
+      result = await installArchitectureStopHooks(this.context.projectRoot);
     } catch (error) {
-      return this.step('agent-guidance', 'Agent guidance', { status: 'failed', message: errorMessage(error) });
+      return this.step('architecture-hook', 'Architecture hook', { status: 'failed', message: errorMessage(error) });
     }
-    this.changes.repository.push(...result.written);
-    this.step('agent-guidance', 'Agent guidance', {
-      status: result.skipped.length ? 'warn' : 'ok',
-      message: `${result.written.length} written, ${result.unchanged.length} already there.`,
-      details: result.skipped.map(({ target, reason }) => `Skipped ${target}: ${reason}`),
+    const { written, unchanged, skipped } = result;
+    // A project without rules has nothing to check.
+    if (written.length + unchanged.length + skipped.length === 0) return;
+    this.changes.local.push(...written);
+    this.step('architecture-hook', 'Architecture hook', {
+      status: skipped.length ? 'warn' : 'ok',
+      message: `${written.length} written, ${unchanged.length} already there.`,
+      details: skipped.map(({ target, reason }) => `Skipped ${target}: ${reason}`),
     });
   }
 
@@ -246,6 +261,7 @@ export function renderProjectSetupReport({ projectRoot, verdict, steps, changes 
   }
   if (changes.repository.length)
     console.log(`\nChanged in the repository (commit these): ${changes.repository.join(', ')}`);
+  if (changes.local.length) console.log(`\nChanged in this folder only: ${changes.local.join(', ')}`);
   if (changes.user.length) console.log(`\nInstalled for your user: ${changes.user.join(', ')}`);
 }
 

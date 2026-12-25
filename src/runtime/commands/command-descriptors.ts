@@ -29,11 +29,11 @@ export const commandDescriptors: readonly CommandDescriptor[] = [
     id: 'setup',
     command: 'setup',
     group: 'Index and setup',
-    description: 'Tell the agents of this project about scip-query, build the index, and say what is missing',
+    description: 'Tell your agents about scip-query, build the index of this project, and say what is missing',
     options: withJsonOptions([
       option('--yes', 'Do what is recommended without asking, which it also does outside a terminal'),
       option('--install-missing', 'Also install missing indexers of other languages, at reviewed versions'),
-      option('--global', 'Instead install a skill, which tells your agents about it in every project'),
+      option('--global', 'Only install the skill, which tells your agents about it in every project'),
     ]),
     examples: ['scip-query setup', 'scip-query setup --yes', 'scip-query setup --global'],
     handler: handlers.handleSetup,
@@ -80,7 +80,7 @@ export const commandDescriptors: readonly CommandDescriptor[] = [
     description: 'Remove the skill, or what setup wrote into this project',
     options: withJsonOptions([
       option('--global', 'Remove the skill'),
-      option('--project', 'Remove what it wrote into AGENTS.md and CLAUDE.md'),
+      option('--project', 'Remove its hooks, and the notes that older versions wrote into AGENTS.md and CLAUDE.md'),
       option('--dry-run', 'Only say what would be removed'),
       option('--verbose', 'Also list the skills of others that stay'),
     ]),

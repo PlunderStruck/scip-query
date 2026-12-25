@@ -166,13 +166,13 @@ scip-query architecture
 
 ### `setup`
 
-Tell the agents of this project about scip-query, build the index, and say what is missing.
+Tell your agents about scip-query, build the index of this project, and say what is missing.
 
 | Option              | What it does                                                                 |
 | ------------------- | ---------------------------------------------------------------------------- |
 | `--yes`             | Do what is recommended without asking, which it also does outside a terminal |
 | `--install-missing` | Also install missing indexers of other languages, at reviewed versions       |
-| `--global`          | Instead install a skill, which tells your agents about it in every project   |
+| `--global`          | Only install the skill, which tells your agents about it in every project    |
 
 ```bash
 scip-query setup
@@ -215,12 +215,12 @@ scip-query suppress complexity:src/parse.ts:parse --reason "One branch per token
 
 Remove the skill, or what setup wrote into this project.
 
-| Option      | What it does                                      |
-| ----------- | ------------------------------------------------- |
-| `--global`  | Remove the skill                                  |
-| `--project` | Remove what it wrote into AGENTS.md and CLAUDE.md |
-| `--dry-run` | Only say what would be removed                    |
-| `--verbose` | Also list the skills of others that stay          |
+| Option      | What it does                                                                           |
+| ----------- | -------------------------------------------------------------------------------------- |
+| `--global`  | Remove the skill                                                                       |
+| `--project` | Remove its hooks, and the notes that older versions wrote into AGENTS.md and CLAUDE.md |
+| `--dry-run` | Only say what would be removed                                                         |
+| `--verbose` | Also list the skills of others that stay                                               |
 
 ```bash
 scip-query uninstall --dry-run

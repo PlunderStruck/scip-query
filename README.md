@@ -58,7 +58,7 @@ cd your-project
 scip-query setup
 ```
 
-`setup` builds the index and writes a short note into `AGENTS.md` that says when to use which command. From then on the agents in this project know what to do. `scip-query uninstall` takes it out again.
+`setup` builds the index and links a [skill](skills/scip-query/SKILL.md) for Claude Code, Codex and other agents, which tells them when to use which command. Your `AGENTS.md` stays as it is. `scip-query uninstall --global` takes the skill out again.
 
 There is nothing to configure and nothing to keep running. Every command first brings the index up to date with the files as they are.
 

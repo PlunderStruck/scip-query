@@ -1,4 +1,3 @@
-<!-- scip-query:agent-setup:begin -->
 ## scip-query
 
 `scip-query` knows how the TypeScript and JavaScript here fits together: it resolves names and types as the compiler does. It answers in one call what takes many searches and opened files. Every command brings the index up to date first, so just ask. Use your usual tools to read files and to search for text.
@@ -22,7 +21,6 @@ To clean up:
 - Fix a finding or accept it with `scip-query suppress` and the reason, and commit the record it writes. Do not raise limits or widen architecture rules to silence one.
 
 What an answer lists was resolved, so it needs no text search to confirm it. A `?` marks what may run through an interface or a base class. Name a symbol as `name`, `Class.method`, `src/file.ts/name` or `src/file.ts:42`. `--json` prints any result for a program, and `scip-query <command> --help` explains a command.
-<!-- scip-query:agent-setup:end -->
 
 ## Git workflow
 

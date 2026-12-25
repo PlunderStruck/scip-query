@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
-import { setupAgent } from '../../src/runtime/setup/agent-setup.js';
+import { installArchitectureStopHooks } from '../../src/runtime/setup/agent-setup.js';
 import { BUILTIN_SKILLS } from '../../src/runtime/setup/setup.js';
 import { runUninstall } from '../../src/runtime/setup/uninstall.js';
 import { RUNS } from '../support/runs.js';
@@ -35,6 +35,20 @@ const LINES = [
   '<!-- a note -->',
   '\t',
 ];
+
+/** What versions before 0.27 wrote into such a file, behind an empty line. */
+const NOTE = [
+  '<!-- scip-query:agent-setup:begin -->',
+  '## scip-query',
+  '',
+  'Run `scip-query status`.',
+  '<!-- scip-query:agent-setup:end -->',
+];
+const withNote = (text: string): string => {
+  const newline = text.includes('\r\n') ? '\r\n' : '\n';
+  const gap = ['', newline, newline + newline].find((one) => text === '' || (text + one).endsWith(newline + newline))!;
+  return text + gap + NOTE.join(newline) + newline;
+};
 
 const texts = fc
   .record({
@@ -75,6 +89,8 @@ const projects = fc.record({
   agents: maybe(texts),
   claude: maybe(texts),
   link: fc.constantFrom('none', 'none', 'CLAUDE.md', 'AGENTS.md'),
+  /** An older version was there. */
+  hasNote: fc.boolean(),
   claudeSettings: maybe(fc.oneof({ weight: 5, arbitrary: settings }, fc.constantFrom('', '{broken', '[]'))),
   codexHooks: maybe(settings),
   excludes: maybe(texts),
@@ -129,12 +145,13 @@ test('setup and uninstall leave everything that is not theirs as it was', async 
         };
         mkdirSync(root, { recursive: true });
         const linked = given.link !== 'none';
-        const instructions = { 'AGENTS.md': given.agents, 'CLAUDE.md': given.claude };
         const kept = given.link === 'AGENTS.md' ? 'CLAUDE.md' : 'AGENTS.md';
-        if (linked) {
-          write(kept, given.agents ?? '');
-          symlinkSync(kept, at(given.link));
-        } else for (const [name, text] of Object.entries(instructions)) write(name, text);
+        const { before, after } = given.later;
+        // Somebody wrote on both sides of the note since.
+        const agents = given.hasNote ? before + withNote(given.agents ?? '') + after : given.agents;
+        write(kept, linked ? (agents ?? '') : agents);
+        if (linked) symlinkSync(kept, at(given.link));
+        else write('CLAUDE.md', given.hasNote ? withNote(given.claude ?? '') : given.claude);
         const hooks = { [CLAUDE_SETTINGS]: given.claudeSettings, [CODEX_HOOKS]: given.codexHooks };
         for (const [name, text] of Object.entries(hooks)) write(name, text);
         const excludePlace =
@@ -157,26 +174,15 @@ test('setup and uninstall leave everything that is not theirs as it was', async 
           readExcludes(),
         ];
 
-        const first = await setupAgent(root, { architectureHook });
+        const instructions = ['AGENTS.md', 'CLAUDE.md'].map(read);
+        const first = await installArchitectureStopHooks(root, architectureHook);
         const afterFirst = state();
-        const second = await setupAgent(root, { architectureHook });
+        expect(['AGENTS.md', 'CLAUDE.md'].map(read)).toEqual(instructions);
+        const second = await installArchitectureStopHooks(root, architectureHook);
         expect(second.written).toEqual([]);
         expect(second.skipped).toEqual(first.skipped);
         expect(state()).toEqual(afterFirst);
 
-        // What was not theirs is still there, and an agent finds the instructions once.
-        const agents = read('AGENTS.md')!;
-        const [before, after] = [
-          agents.split('<!-- scip-query:agent-setup:begin')[0]!,
-          agents.split('agent-setup:end -->')[1]!,
-        ];
-        expect(before.startsWith(withoutLastLineBreaks(given.agents))).toBe(true);
-        expect(after.trim()).toBe('');
-        expect(agents.split('## scip-query')).toHaveLength(2);
-        expect(agents.includes('\r\n')).toBe((given.agents ?? '').includes('\r\n'));
-        if (agents.includes('\r\n')) expect(agents).not.toMatch(/[^\r]\n/);
-        expect(read('CLAUDE.md')).toContain(linked ? '## scip-query' : '@AGENTS.md');
-        if (linked) expect(lstatSync(at(given.link)).isSymbolicLink()).toBe(true);
         const broken = given.claudeSettings !== undefined && !/^\{(?!broken)/.test(given.claudeSettings);
         expect(first.skipped.length > 0).toBe(broken || tracked);
         for (const name of [CLAUDE_SETTINGS, CODEX_HOOKS]) {
@@ -186,10 +192,6 @@ test('setup and uninstall leave everything that is not theirs as it was', async 
         if (given.git !== 'none')
           expect(inRoot('status', '--porcelain', '-uall', '.')).not.toMatch(/\?\? .*(?:settings\.local|hooks)\.json/);
 
-        // Somebody writes on both sides of it.
-        const extended = given.later.before + agents + given.later.after;
-        writeFileSync(at('AGENTS.md'), extended);
-
         const asked = { projectRoot: root, project: true, homeDir: folder };
         const beforeDryRun = state();
         const dry = runUninstall({ ...asked, dryRun: true });
@@ -198,18 +200,21 @@ test('setup and uninstall leave everything that is not theirs as it was', async 
         expect(dry.project!.agentSetup.removed).toEqual(real.project!.agentSetup.removed);
         expect(runUninstall(asked).project!.agentSetup.removed).toEqual([]);
 
-        const [left, right] = [given.later.before + before, after + given.later.after];
-        const rest = read('AGENTS.md') ?? '';
-        expect(rest).not.toContain('scip-query:');
-        expect(rest.split(/\r?\n/).filter((line) => line.trim())).toEqual(
-          (left + right).split(/\r?\n/).filter((line) => line.trim()),
-        );
-        if ((left + right).trim()) expect(rest.startsWith(withoutLastLineBreaks(left))).toBe(true);
-        if (right.trim()) expect(rest.endsWith(right.replace(/^(?:\r?\n)+/, ''))).toBe(true);
-        if (!linked)
-          expect(withoutLastLineBreaks(read('CLAUDE.md'))).toBe(
-            withoutLastLineBreaks(given.claude?.trim() ? given.claude : ''),
+        if (!given.hasNote) expect(['AGENTS.md', 'CLAUDE.md'].map(read)).toEqual(instructions);
+        else {
+          const [left, right] = [agents!.split(NOTE[0]!)[0]!, agents!.split(NOTE.at(-1)!)[1]!];
+          const rest = read(kept) ?? '';
+          expect(rest).not.toContain('scip-query:');
+          expect(rest.split(/\r?\n/).filter((line) => line.trim())).toEqual(
+            (left + right).split(/\r?\n/).filter((line) => line.trim()),
           );
+          if ((left + right).trim()) expect(rest.startsWith(withoutLastLineBreaks(left))).toBe(true);
+          if (right.trim()) expect(rest.endsWith(right.replace(/^(?:\r?\n)+/, ''))).toBe(true);
+          if (!linked)
+            expect(withoutLastLineBreaks(read('CLAUDE.md'))).toBe(
+              withoutLastLineBreaks(given.claude?.trim() ? given.claude : ''),
+            );
+        }
         for (const name of [CLAUDE_SETTINGS, CODEX_HOOKS]) expect(said(read(name))).toEqual(said(hooks[name]));
         expect(withoutLastLineBreaks(readExcludes())).toBe(withoutLastLineBreaks(excludesBefore));
       } finally {
@@ -331,13 +336,21 @@ test('setup prepares a project once, and its stop hook sends an agent back once'
 
     const first = await runCli(project, ['setup', '--yes', '--json']);
     expect(first.code, first.err).toBe(0);
-    const { result } = JSON.parse(first.out) as { result: { verdict: string; changes: { repository: string[] } } };
+    const { result } = JSON.parse(first.out) as { result: { verdict: string; changes: Record<string, string[]> } };
     expect(result.verdict).toBe('ready');
-    expect(result.changes.repository.sort()).toEqual([CLAUDE_SETTINGS, CODEX_HOOKS, 'AGENTS.md', 'CLAUDE.md']);
-    expect(project.git('status', '--porcelain')).toBe('?? AGENTS.md\n?? CLAUDE.md\n');
+    expect(result.changes).toEqual({
+      repository: [],
+      local: [CODEX_HOOKS, CLAUDE_SETTINGS],
+      user: ['Claude/scip-query'],
+    });
+    expect(project.git('status', '--porcelain')).toBe('');
     const before = fingerprint(project.root);
     const second = await runCli(project, ['setup', '--yes', '--json']);
-    expect((JSON.parse(second.out) as { result: typeof result }).result.changes).toEqual({ repository: [], user: [] });
+    expect((JSON.parse(second.out) as { result: typeof result }).result.changes).toEqual({
+      repository: [],
+      local: [],
+      user: [],
+    });
     expect(fingerprint(project.root)).toEqual(before);
 
     expect(await say('{}')).toEqual({});

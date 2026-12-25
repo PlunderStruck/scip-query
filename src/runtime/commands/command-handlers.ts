@@ -1,5 +1,3 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { findingWithId } from '../../queries/health/find-finding.js';
 import {
   booleanOptionValue,
@@ -100,8 +98,8 @@ function setUpForUser(opts: ReturnType<typeof commandOptions>): void {
 async function askForSetupOptions(): Promise<ProjectSetupOptions> {
   const { projectRoot, config } = resolveCliProjectContext();
   const readiness = getProjectReadiness(projectRoot, config);
-  const hasGuidance = ['AGENTS.md', 'CLAUDE.md'].some((name) => existsSync(join(projectRoot, name)));
-  return chosenSetupOptions(readiness, await promptSetupChecklist(setupChoices(readiness, hasGuidance)));
+  const hasRules = Boolean(config.architecture?.boundaries.length);
+  return chosenSetupOptions(readiness, await promptSetupChecklist(setupChoices(readiness, hasRules)));
 }
 
 export function handleUninstall(rawOpts: unknown): void {

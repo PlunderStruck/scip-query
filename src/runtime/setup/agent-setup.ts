@@ -29,7 +29,7 @@ interface SkippedTarget {
   reason: string;
 }
 
-export interface SetupAgentResult {
+export interface HookSetupResult {
   written: string[];
   unchanged: string[];
   skipped: SkippedTarget[];
@@ -41,16 +41,17 @@ export interface RemoveAgentSetupResult {
   skipped: SkippedTarget[];
 }
 
-export async function setupAgent(
-  projectRoot: string,
-  opts: { architectureHook?: ArchitectureHookSetupOptions | false } = {},
-): Promise<SetupAgentResult> {
-  const result: SetupAgentResult = { written: [], unchanged: [], skipped: [] };
-  writeInstructionsBlock(projectRoot, result);
-  if (opts.architectureHook !== false) await installArchitectureStopHooks(projectRoot, result, opts.architectureHook);
-  return result;
-}
+/** Files of the project in which an older version left a note for agents. It names commands that are gone. */
+export const filesWithOldNote = (projectRoot: string): string[] =>
+  ['AGENTS.md', 'CLAUDE.md'].filter((name) => {
+    try {
+      return readSmallArtifactText(join(projectRoot, name), 'agent instruction file').includes(MD_BLOCK_BEGIN);
+    } catch {
+      return false;
+    }
+  });
 
+/** Takes out what setup wrote into a project, among it the notes in AGENTS.md and CLAUDE.md that older versions made. */
 export function removeAgentSetup(projectRoot: string, opts: { dryRun?: boolean } = {}): RemoveAgentSetupResult {
   const result: RemoveAgentSetupResult = { removed: [], unchanged: [], skipped: [] };
   removeManagedBlock(projectRoot, 'AGENTS.md', opts, result);
@@ -61,46 +62,6 @@ export function removeAgentSetup(projectRoot: string, opts: { dryRun?: boolean }
   return result;
 }
 
-/** What an agent has to know without being asked. The skill and `--help` hold the rest. */
-const AGENT_INSTRUCTIONS = `## scip-query
-
-\`scip-query\` knows how the TypeScript and JavaScript here fits together: it resolves names and types as the compiler does. It answers in one call what takes many searches and opened files. Every command brings the index up to date first, so just ask. Use your usual tools to read files and to search for text.
-
-To find your way:
-
-- \`scip-query map\` shows the parts of the project, how they depend on each other and where it starts. \`map <folder>\` does the same inside a folder, and \`map <file>\` shows what a file declares, who uses that and what the file needs.
-- \`scip-query trace <target>\` shows what leads to some code and what it sets off, step by step across files, also from a request to its route and from an event or a job to its handler. \`trace <from> <to>\` shows the way from one to the other. A route or a job goes by its text: \`trace 'POST /api/pay'\`.
-- \`scip-query refs <symbol>\` lists every line that uses it, with the code. For a member of a class or interface it also names the other types that declare it, which a rename has to change too.
-- \`scip-query code <target>\` prints one declaration instead of the whole file.
-
-When you change something:
-
-- Before, \`trace\` or \`refs\` it to see who depends on it. Before you write a helper, look for one that exists.
-- After, \`scip-query review\` says what the change did to complexity, repeated code and imports, and which other files use what you changed. Add \`--base <commit>\` for committed changes. \`similar <file>\` shows whether it repeats something, and \`architecture\` whether files may depend on each other in this new way.
-
-To clean up:
-
-- \`scip-query health\` says where the code is a mess and what to fix first. \`health <folder>\` keeps to a folder. \`health --only dependency-cycle --full\` has every step that ends a circle of imports: which declarations to move where, by name and lines.
-- \`scip-query dead\` lists what nothing uses, and \`scip-query dead --patch | git apply\` takes it out once the compiler finds nothing missing.
-- Fix a finding or accept it with \`scip-query suppress\` and the reason, and commit the record it writes. Do not raise limits or widen architecture rules to silence one.
-
-What an answer lists was resolved, so it needs no text search to confirm it. A \`?\` marks what may run through an interface or a base class. Name a symbol as \`name\`, \`Class.method\`, \`src/file.ts/name\` or \`src/file.ts:42\`. \`--json\` prints any result for a program, and \`scip-query <command> --help\` explains a command.`;
-
-function writeInstructionsBlock(projectRoot: string, result: SetupAgentResult): void {
-  const block = [MD_BLOCK_BEGIN, AGENT_INSTRUCTIONS, MD_BLOCK_END].join('\n');
-  upsertManagedBlock(projectRoot, 'AGENTS.md', block, result);
-
-  // A file that links to the other has the block already. Writing the import through the link would replace it.
-  if (aliasesAgentsFile(projectRoot, 'CLAUDE.md')) {
-    result.unchanged.push('CLAUDE.md');
-    return;
-  }
-  const shim = [MD_BLOCK_BEGIN, '@AGENTS.md', MD_BLOCK_END].join('\n');
-  upsertManagedBlock(projectRoot, 'CLAUDE.md', shim, result, (current) => {
-    return current.includes('@AGENTS.md') && !current.includes(MD_BLOCK_BEGIN);
-  });
-}
-
 /** Whether this name leads to the project's AGENTS.md, by a link from either to the other. */
 function aliasesAgentsFile(projectRoot: string, name: string): boolean {
   try {
@@ -108,30 +69,6 @@ function aliasesAgentsFile(projectRoot: string, name: string): boolean {
   } catch {
     return false;
   }
-}
-
-function upsertManagedBlock(
-  projectRoot: string,
-  name: string,
-  block: string,
-  result: SetupAgentResult,
-  preserveCurrent?: (current: string) => boolean,
-): void {
-  const path = join(projectRoot, name);
-  let preserved = false;
-  const mutation = mutateManagedFile(path, name, result, (snapshot) => {
-    if (preserveCurrent?.(snapshot.text)) {
-      preserved = true;
-      return { kind: 'unchanged' };
-    }
-    const next = upsertManagedBlockText(snapshot.text, block);
-    return next === snapshot.text
-      ? { kind: 'unchanged' }
-      : { kind: 'write', text: next, ...(!snapshot.revision.exists ? { mode: 0o644 } : {}) };
-  });
-  if (!mutation) return;
-  if (!mutation.changed || preserved) result.unchanged.push(name);
-  else result.written.push(name);
 }
 
 function removeManagedBlock(
@@ -168,22 +105,6 @@ function removeManagedBlock(
   else result.unchanged.push(name);
 }
 
-function upsertManagedBlockText(current: string, block: string): string {
-  const newline = current.includes('\r\n') ? '\r\n' : '\n';
-  const text = block.replaceAll('\n', newline);
-  if (assertManagedMarkerShape(current) === 'present') {
-    const [before, after] = aroundManagedBlock(current);
-    return `${before}${text}${after}`;
-  }
-  const gap =
-    current === '' || current.endsWith(newline + newline)
-      ? ''
-      : current.endsWith(newline)
-        ? newline
-        : newline + newline;
-  return `${current}${gap}${text}${newline}`;
-}
-
 /** The file without the block, and otherwise as its owner wrote it. */
 function removeManagedBlockText(current: string): string {
   assertManagedMarkerShape(current);
@@ -211,7 +132,7 @@ function assertManagedMarkerShape(current: string): 'absent' | 'present' {
 function mutateManagedFile(
   path: string,
   label: string,
-  result: SetupAgentResult | RemoveAgentSetupResult,
+  result: HookSetupResult | RemoveAgentSetupResult,
   transform: (snapshot: RevisionedTextSnapshot) => RevisionedTextMutation,
 ): ReturnType<typeof mutateTextFileRevisionAware> | undefined {
   try {
@@ -273,16 +194,17 @@ interface ArchitectureHookSetupOptions {
   inspectReadiness?: (projectRoot: string) => Promise<ArchitectureHookReadiness>;
 }
 
-async function installArchitectureStopHooks(
+/** Has the agents of a project check its architecture rules when they finish, where it has some and keeps them. */
+export async function installArchitectureStopHooks(
   projectRoot: string,
-  result: SetupAgentResult,
   options: ArchitectureHookSetupOptions = {},
-): Promise<void> {
+): Promise<HookSetupResult> {
+  const result: HookSetupResult = { written: [], unchanged: [], skipped: [] };
   const readiness = await (options.inspectReadiness ?? inspectArchitectureHookReadiness)(projectRoot);
-  if (readiness.state === 'not-configured') return;
+  if (readiness.state === 'not-configured') return result;
   if (readiness.state === 'blocked') {
     result.skipped.push({ target: 'architecture Stop hook', reason: readiness.reason });
-    return;
+    return result;
   }
 
   const commandPrefix = options.commandPrefix ?? 'scip-query';
@@ -299,6 +221,7 @@ async function installArchitectureStopHooks(
     );
   }
   ensureLocalHookExcludes(projectRoot, result);
+  return result;
 }
 
 function removeArchitectureStopHooks(
@@ -429,7 +352,7 @@ function isOwnedHook(hook: unknown): hook is CommandHook {
 function mutateHookFile(
   path: string,
   label: string,
-  result: SetupAgentResult | RemoveAgentSetupResult,
+  result: HookSetupResult | RemoveAgentSetupResult,
   transform: (current: AgentHookConfig) => AgentHookConfig,
   removing = false,
 ): void {
@@ -509,7 +432,7 @@ function withExcludes(text: string, change: (patterns: string[]) => string[]): s
 
 function changeLocalExcludes(
   projectRoot: string,
-  result: SetupAgentResult | RemoveAgentSetupResult,
+  result: HookSetupResult | RemoveAgentSetupResult,
   change: (now: string[], own: string[]) => string[],
   dryRun = false,
 ): boolean {
@@ -527,7 +450,7 @@ function changeLocalExcludes(
   return mutation?.changed === true;
 }
 
-function ensureLocalHookExcludes(projectRoot: string, result: SetupAgentResult): void {
+function ensureLocalHookExcludes(projectRoot: string, result: HookSetupResult): void {
   changeLocalExcludes(projectRoot, result, (now, own) => [...new Set([...now, ...own])]);
 }
 

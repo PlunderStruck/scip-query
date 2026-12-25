@@ -2,27 +2,22 @@
 
 Queries need no setup. The first one builds the index, every later one updates it, and nothing runs in the background. Setting up is about the agents: it tells them that the tool exists and when to use it.
 
-## For one project
-
 ```bash
 scip-query setup
 ```
 
-This builds the index and writes a short block into the project's `AGENTS.md`, and a line into `CLAUDE.md` that points to it. It keeps everything else in those files. Run it again after an update of `scip-query`, and it replaces the block with the current one.
+This does two things:
 
-In a terminal it first asks which of its steps you want. `--yes` takes the recommended ones without asking.
+- It links one [skill](../skills/scip-query/SKILL.md) into the folders of Claude Code (`~/.claude/skills`), Codex (`~/.codex/skills`) and other agents (`~/.agents/skills`), where those exist. The skill holds for all your projects. An update of the package updates it, because it is a link.
+- It builds the index of this project and says what is missing for it.
 
-If the project declares [architecture rules](CONFIGURATION.md#architecture) and keeps them already, it also adds a hook for Claude Code and Codex. When an agent finishes, the hook checks the rules, and the agent hears about one it broke. The hook goes into `.claude/settings.local.json` and `.codex/hooks.json`, and `setup` keeps both out of git. If git tracks one of them, it leaves that one alone.
+In a terminal it first asks which of its steps you want. `--yes` takes the recommended ones without asking. `scip-query setup --global` only links the skill, and works in any folder.
 
-## For all your projects
+It leaves alone any skill of the same name that it did not make, and removes links to skills that this package no longer has. It writes nothing into `AGENTS.md` or `CLAUDE.md`. Versions before 0.27 did. Their note names commands that are gone, and `scip-query uninstall --project` takes it out.
 
-```bash
-scip-query setup --global
-```
+### Rules for the architecture
 
-This links one [skill](../skills/scip-query/SKILL.md) into the folders of Claude Code (`~/.claude/skills`), Codex (`~/.codex/skills`) and other agents (`~/.agents/skills`), where those exist. It says the same as the block in `AGENTS.md` and more, and is there for projects that have no such block. An agent that already has the block does not need to read it. An update of the package updates the skill, because it is a link.
-
-The command leaves alone any skill of the same name that it did not make, and removes links to skills that this package no longer has.
+If the project declares [architecture rules](CONFIGURATION.md#architecture) and keeps them already, `setup` also adds a hook for Claude Code and Codex. When an agent finishes, the hook checks the rules, and the agent hears about one it broke. The hook goes into `.claude/settings.local.json` and `.codex/hooks.json`, and `setup` keeps both out of git. If git tracks one of them, it leaves that one alone.
 
 ## When something is wrong
 
@@ -42,4 +37,4 @@ The command leaves alone any skill of the same name that it did not make, and re
 scip-query uninstall --dry-run
 ```
 
-`--project` removes what it wrote into `AGENTS.md`, `CLAUDE.md` and the hook files, and `--global` the skill. Anything that somebody else wrote stays. The index is in `~/.cache/scip-query`, and you can delete it whenever you like.
+`--global` removes the skill. `--project` removes the hook for the architecture, and the notes that older versions wrote into `AGENTS.md` and `CLAUDE.md`. Anything that somebody else wrote stays. The index is in `~/.cache/scip-query`, and you can delete it whenever you like.

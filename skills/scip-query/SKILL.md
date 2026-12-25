@@ -1,6 +1,6 @@
 ---
 name: scip-query
-description: Answer questions about how TypeScript and JavaScript code fits together - what the parts of a system are, how something works from start to effect, who uses a symbol, what a change can break, where the code is a mess and what can go. Use before and after a change that reaches other files, and when text search returns too much or cannot tell two names apart. Not needed when AGENTS.md or CLAUDE.md has a section about scip-query already, unless an answer looks wrong or that section leaves a question open.
+description: Use before exploring, changing or cleaning up TypeScript or JavaScript that spans files. One scip-query command shows what leads to some code and what it sets off, every use of a symbol, the parts of a system, what a change affects, and where code is messy, repeated or dead. More exact than a text search for how code connects, and cheaper than opening files.
 ---
 
 # scip-query

@@ -129,7 +129,7 @@ Times of whole commands in a project with 17,000 files, before and after: a full
 
 **Configuration.** `watch`, `semantic`, `locality`, `coverageContracts` and `docs` do nothing anymore. `doctor` names them. `SCIP_QUERY_PROFILE` and `SCIP_QUERY_SESSION` are gone. The baseline file and the couplings of `architecture` are gone: `declaredCouplings` tells `health` which files change together on purpose.
 
-**Agents.** `setup` writes a new, shorter block into `AGENTS.md`. Run it once after the update. It does not install a skill anymore, because an agent that reads both pays twice for the same. `setup --global` installs the one skill that is left, `scip-query`, for projects without that block, and removes the links to the old ones. They mostly described how to think and not how to use the tool. The hook that checks the architecture when an agent stops is only installed where the project keeps its rules already, and stays silent when the index is not up to date.
+**Agents.** `setup` writes nothing into `AGENTS.md` and `CLAUDE.md` anymore. The note that older versions left there names commands that are gone: take it out with `scip-query uninstall --project`. `setup` links the one skill that is left, `scip-query`, and removes the links to the old ones. `setup --global` does only that. The old skills mostly described how to think and not how to use the tool. The hook that checks the architecture when an agent stops is only installed where the project keeps its rules already, and stays silent when the index is not up to date.
 
 **The TypeScript API.** It has one function for each command, under the names of the new commands. `scope` is `paths` now, a list. A definition has no `kind` anymore, which was always empty for TypeScript. `affected`, `callGraph`, `coChange`, `cycles`, `deps`, `rdeps`, `diffImpact`, `diffImpactPlan`, `repositoryContext`, `system`, `codeBatch`, `initProjectConfig`, `readBaseContents`, `createBaseContentReader`, `ProjectIndex`, `symbols`, `graphEvidence`, `testQuality`, `stats`, `dependenceSlice`, `createGitignoreFilter`, `checkArchitectureBaseline`, `ScipDatabase.db` and the types for receipts, claims, bindings and sessions are gone. [TypeScript API](docs/API.md) shows how to use the rest.
 
@@ -139,7 +139,7 @@ Times of whole commands in a project with 17,000 files, before and after: a full
 - Commands give the same answer in every folder of a project, and take paths from that folder as well as from the root. The project is the nearest folder with a `.scipquery.json` or a repository. A folder that the repository ignores is a project of its own.
 - The daily check for a new version runs in the background and can be turned off with `SCIP_QUERY_UPDATE_CHECK=0`.
 - `suppress` refuses a finding that does not exist and records the reason in a file of its own.
-- `uninstall` removes exactly what `setup` wrote.
+- `uninstall` removes exactly what `setup` wrote, and what older versions wrote into `AGENTS.md`.
 - `dead --patch` takes `clj-kondo` from the `PATH` only, never from the project.
 - Coverage reports in the usual formats work as they are. The coverage recorder is gone.
 - The tests are new. They generate programs, projects, edits and command lines, and compare the answers with the TypeScript compiler. A TLA+ model covers the protocol for sharing the index.
