@@ -122,7 +122,7 @@ class Below {
   #isRunByFile = ({ form }: DocumentUse, to: Place, from: Place): boolean =>
     !this.whole && from.kind === 'file' && (to.isFunction || isInvocation(form));
 
-  #call({ symbol, line, form }: DocumentUse, match: SymbolMatch, to: Place, from: Place, found: Found): void {
+  #call({ line, form }: DocumentUse, match: SymbolMatch, to: Place, from: Place, found: Found): void {
     found.called.push(to);
     const site = { file: from.file, line };
     if (form === 'super-call') found.steps.add({ to, relationship: 'call', site, isAbove: true });

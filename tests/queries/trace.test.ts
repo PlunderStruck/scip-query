@@ -364,8 +364,9 @@ test('a way that goes through a member of many classes only counts when there is
 test('however many call an interface and stand behind it, the shortest ways through it are found', async () => {
   const shapes = fc.record({
     classes: fc.integer({ min: 1, max: 14 }),
-    callers: fc.integer({ min: 1, max: 4 }),
-    room: fc.integer({ min: 2, max: 80 }),
+    /** With more than twenty, the interface is a step of its own. */
+    callers: fc.constantFrom(1, 2, 3, 4, 21, 25),
+    room: fc.integer({ min: 2, max: 500 }),
   });
   await fc.assert(
     fc.asyncProperty(shapes, async ({ classes, callers, room }) => {
@@ -387,7 +388,8 @@ test('however many call an interface and stand behind it, the shortest ways thro
         expect([relation, complete]).toEqual(['leads', size === all]);
         // What stands elsewhere has a row there with what comes next.
         for (const ends of endsOf(ways)) expect(ends).toBe('end()');
-        expect(size).toBeGreaterThanOrEqual(Math.min(classes <= 10 ? all : 3, room, 3));
+        if (classes <= 10 && room >= all) expect(size).toBe(all);
+        expect(size).toBeGreaterThanOrEqual(3);
         expect(size).toBeLessThanOrEqual(Math.max(room, 3));
       });
     }),
@@ -506,25 +508,34 @@ test('super runs the method above and nothing else, and any other call may run w
 
 test('a class that calls super leads to no other class, however many call the method above', async () => {
   await fc.assert(
-    fc.asyncProperty(fc.integer({ min: 1, max: 40 }), async (crowd) => {
+    fc.asyncProperty(fc.integer({ min: 1, max: 40 }), fc.constantFrom('', 'before', 'after'), async (crowd, other) => {
+      // The same function may also call it on something else.
+      const calls = { '': '', before: 'any.run(); super.run();', after: 'super.run(); any.run();' }[other];
       const lines = [
-        'class Base { run() {} }',
-        'export class First extends Base { run() { super.run(); } }',
+        'class Base { run(any?: Base) {} }',
+        `export class First extends Base { run(any: Base) { ${calls || 'super.run();'} } }`,
         'export class Second extends Base { run() {} }',
-        'export function begin(one: First) { one.run(); }',
+        'export function begin(one: First) { one.run(one); }',
         ...Array.from({ length: crowd }, (_, at) => `export function user${at}(any: Base) { any.run(); }`),
       ];
       await withProject({ 'src/main.ts': `${lines.join('\n')}\n` }, (db) => {
         const users = Array.from({ length: crowd }, (_, at) => `user${at}()`);
         // With more than twenty calls, the method above is a step on the way to all that stand for it.
         const above = (target: string) => new Set(namesIn(trace(db, target)!.callers));
-        const through = crowd > 20 ? ['Base.run()'] : [];
-        expect(above('Second.run')).toEqual(new Set([...users, ...through]));
+        const through = crowd + (other ? 1 : 0) > 20 ? ['Base.run()'] : [];
+        const first = ['First.run()', 'begin()'];
+        expect(above('Second.run')).toEqual(new Set([...users, ...through, ...(other ? first : [])]));
         // Whoever calls the method above may also run the first class, and so come back to it.
-        expect(above('Base.run')).toEqual(new Set([...users, 'First.run()', 'begin()', ...through]));
-        expect(wayTo(db, 'begin', 'Second.run')[0]).toBe('none');
+        expect(above('Base.run')).toEqual(new Set([...users, ...first, ...through]));
+        expect(wayTo(db, 'begin', 'Second.run')).toEqual(
+          other ? ['leads', 'First.run() > Second.run()'] : ['none', ''],
+        );
         expect(wayTo(db, 'begin', 'Base.run')).toEqual(['leads', 'First.run() > Base.run()']);
-        expect(wayTo(db, 'user0', 'Second.run')).toEqual(['leads', 'Second.run()']);
+        const [relation, ways] = wayTo(db, 'user0', 'Second.run');
+        expect([relation, ways.split(', ').sort()]).toEqual([
+          'leads',
+          [...(other ? ['First.run() > Second.run()'] : []), 'Second.run()'],
+        ]);
       });
     }),
     { numRuns: RUNS },
@@ -549,6 +560,79 @@ test('ways lead through tests only from a test', async () => {
       });
     }),
     { numRuns: RUNS },
+  );
+});
+
+test('a trace that says it shows all the ways does, however much else leads there', async () => {
+  const shapes = fc.record({
+    crowd: fc.integer({ min: 0, max: 120 }),
+    steps: fc.integer({ min: 1, max: 9 }),
+    room: fc.integer({ min: 1, max: 12 }),
+  });
+  await fc.assert(
+    fc.asyncProperty(shapes, async ({ crowd, steps, room }) => {
+      const lines = [
+        'function end() {}',
+        ...Array.from({ length: crowd }, (_, at) => `export function user${at}() { end(); }`),
+        ...Array.from(
+          { length: steps },
+          (_, at) => `function step${at}() { ${at + 1 < steps ? `step${at + 1}` : 'end'}(); }`,
+        ),
+        'export function begin() { end(); step0(); }',
+      ];
+      await withProject({ 'src/main.ts': `${lines.join('\n')}\n` }, (db) => {
+        const { relation, complete, ways } = traceBetween(db, 'begin', 'end', { room })!;
+        const all = 1 + steps + 1;
+        expect([relation, namesIn(ways)[0]]).toEqual(['leads', 'end()']);
+        if (complete) expect(sizeOf(ways)).toBe(all);
+        // So little leads there that it looks at everything.
+        if (crowd + steps + 2 <= 25 * room) expect(complete).toBe(sizeOf(ways) === all);
+      });
+    }),
+    { numRuns: RUNS },
+  );
+});
+
+test('a trace the other way around says when it only looked for the asked one nearby', async () => {
+  const shapes = fc.record({
+    crowd: fc.integer({ min: 1, max: 300 }),
+    deep: fc.integer({ min: 0, max: 5 }),
+    room: fc.integer({ min: 1, max: 2 }),
+  });
+  await fc.assert(
+    fc.asyncProperty(shapes, async ({ crowd, deep, room }) => {
+      const lines = [
+        'function end() {}',
+        'function begin() { end(); }',
+        ...Array.from({ length: crowd }, (_, at) => `export function user${at}() { begin(); }`),
+        ...Array.from(
+          { length: deep },
+          (_, at) => `export function deep${at}() { ${at > 0 ? `deep${at - 1}` : 'user0'}(); }`,
+        ),
+      ];
+      await withProject({ 'src/main.ts': `${lines.join('\n')}\n` }, (db) => {
+        // Four steps up from `begin` are always looked at, and more as long as that is not too much.
+        const isMore = deep >= 3 && 1 + crowd + deep > room * 125;
+        const { relation, isNear, start } = traceBetween(db, 'end', 'begin', { room })!;
+        expect([relation, isNear, start?.name]).toEqual(['led', isMore, 'begin()']);
+      });
+    }),
+    { numRuns: RUNS },
+  );
+});
+
+test('a method leads to its own class when it makes or uses one', async () => {
+  const BODIES = { 'return new Box();': true, 'return Box.make();': false, 'return 1;': false };
+  await fc.assert(
+    fc.asyncProperty(fc.constantFrom(...Object.keys(BODIES)), fc.boolean(), async (body, isStatic) => {
+      const text = `export class Box { ${isStatic ? 'static ' : ''}ask() { ${body} } static make() { return new Box(); } }\n`;
+      await withProject({ 'src/main.ts': text }, (db) => {
+        const leads = body !== 'return 1;';
+        expect(traceBetween(db, 'Box.ask', 'Box')!.relation).toBe(leads ? 'leads' : 'none');
+        expect(traceBetween(db, 'Box.make', 'Box')!.relation).toBe('leads');
+      });
+    }),
+    { numRuns: Math.ceil(RUNS / 6) },
   );
 });
 

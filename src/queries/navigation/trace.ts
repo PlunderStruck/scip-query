@@ -455,7 +455,7 @@ class Ways {
     private readonly room: number,
   ) {
     // Ways to a file or a class end at what they use of it.
-    let level = [end, ...(end.isFunction ? [] : placesIn(db, end))];
+    let level = [end, ...(end.isFunction ? [] : placesIn(db, end))].filter(({ id }) => id !== goal.id);
     for (const place of level) this.reached.set(place.id, { place, distance: 0, steps: [] });
     for (let distance = 1; level.length > 0 && this.#goesOn(distance); distance++) {
       const found = this.#oneFurther(level, distance);
@@ -509,7 +509,7 @@ class Ways {
     return targets.flatMap((target) =>
       above
         .get(target.called.id)!
-        .steps.filter((step) => this.#counts(step, target.called) && !(step.isAbove && target.called !== target.place))
+        .steps.filter((step) => this.#counts(step, target.called) && mayRun(step, target))
         .map((step) => ({ ...target, step })),
     );
   }
@@ -633,6 +633,10 @@ class Ways {
 
 const placesIn = (db: ScipDatabase, place: Place): Place[] =>
   placesOf(db, place.documentId, place.file).inside.filter((one) => one.id !== place.id && isWithin(one, place));
+
+/** A call of a member of a base runs the one behind it, unless it goes by `super`. That something calls itself says nothing. */
+const mayRun = ({ to, isAbove }: Step, { place, called }: Target): boolean =>
+  called === place || (!isAbove && to.id !== place.id);
 
 /** How a step is called that goes by a member of an interface or a base class. */
 const through = ({ name }: Place): Pick<Step, 'relationship' | 'through'> => ({
