@@ -17,7 +17,12 @@ export function engineVersion(): string {
 /** What the engine prints, once it is done. */
 export function runEngineCommand(args: readonly string[], signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(engineFile(), args, { stdio: ['ignore', 'pipe', 'pipe'], signal, killSignal: 'SIGKILL' });
+    const child = spawn(engineFile(), args, {
+      env: engineEnvironment(),
+      stdio: ['ignore', 'pipe', 'pipe'],
+      signal,
+      killSignal: 'SIGKILL',
+    });
     let output = '';
     let errors = '';
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => (output += chunk));
@@ -44,6 +49,7 @@ export function runEngineOnFiles(
     }
     return execFileSync(engineFile(), args(folder), {
       encoding: 'utf8',
+      env: engineEnvironment(),
       maxBuffer: 1024 ** 3,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -55,6 +61,17 @@ export function runEngineOnFiles(
 /** A list the engine reads. A path with a line break in it cannot be handed over. */
 export const pathPerLine = (paths: Iterable<string>): string =>
   [...paths].filter((path) => !path.includes('\n')).join('\n');
+
+/**
+ * Asks the C library of Linux for memory in large pieces. It takes 4 KB at a time otherwise, and all threads wait
+ * while one of them does. That is a tenth of the time of a large index. What somebody set themselves comes last and wins.
+ */
+const engineEnvironment = (): NodeJS.ProcessEnv => ({
+  ...process.env,
+  GLIBC_TUNABLES: ['glibc.malloc.hugetlb=1', 'glibc.malloc.top_pad=67108864', process.env['GLIBC_TUNABLES']]
+    .filter(Boolean)
+    .join(':'),
+});
 
 const PLATFORMS = ['linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64', 'win32-x64'];
 
