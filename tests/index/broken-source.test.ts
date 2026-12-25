@@ -34,8 +34,17 @@ test('damaged source is indexed as far as it makes sense, and spoils nothing aro
   await fc.assert(fc.asyncProperty(damagedSources, (files) => survives(files)));
 });
 
+/** Far more than any of them takes, but less than one takes whose cost grows with the cube of its length. */
+const MOST_MS = 60_000;
+
 test('no depth of nesting and no length of a chain stops the index', async () => {
-  await fc.assert(fc.asyncProperty(deepSources, (files) => survives(files)));
+  await fc.assert(
+    fc.asyncProperty(deepSources, async (files) => {
+      const started = performance.now();
+      await survives(files);
+      expect(performance.now() - started).toBeLessThan(MOST_MS);
+    }),
+  );
 });
 
 test('a file may hold any bytes', async () => {

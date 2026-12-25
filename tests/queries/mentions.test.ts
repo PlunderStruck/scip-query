@@ -12,6 +12,9 @@ const all = [
   ...PLUGINS.map((folder) => `plugins/${folder}/index.ts`),
 ];
 
+/** What stands before and after. */
+type Around = [before: string, after: string];
+
 interface Mentioning {
   /** Where it is written. */
   from: string;
@@ -24,7 +27,7 @@ interface Mentioning {
 const plugInArb: fc.Arbitrary<Mentioning> = fc
   .record({
     folder: fc.constantFrom(...PLUGINS),
-    around: fc.constantFrom(["'", "'"], ['"', '"'], ['', ''], ['"the ', '"']),
+    around: fc.constantFrom<Around[]>(["'", "'"], ['"', '"'], ['', ''], ['"the ', '"']),
   })
   .map(({ folder, around: [before, after] }) => ({
     from: 'tool.yml',
@@ -37,7 +40,7 @@ const pathArb: fc.Arbitrary<Mentioning> = fc
     folder: fc.constantFrom(...PACKAGES),
     name: fc.constantFrom(...NAMES),
     ending: fc.constantFrom('.ts', ''),
-    around: fc.constantFrom(['"', '"'], ['run ', ' now'], ['(', ')'], ['', '.'], ['path: ', '']),
+    around: fc.constantFrom<Around[]>(['"', '"'], ['run ', ' now'], ['(', ')'], ['', '.'], ['path: ', '']),
     style: fc.constantFrom('root', 'own', 'dotted', 'up', 'absolute', 'end', 'alias', 'anywhere', 'gone'),
   })
   .map(({ folder, name, ending, around: [before, after], style }) => {

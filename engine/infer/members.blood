@@ -558,14 +558,33 @@ fn Checker.bases(mut c: Checker, p: project.Program, unit: u32, symbol: u32, arg
 /// Whether a class or interface is built on itself, through whatever stands between. It is an error, but one that
 /// `declare module 'x' { interface A extends A {} }` makes easily.
 fn Checker.is_looped(mut c: Checker, p: project.Program, r: project.Ref) -> bool {
-    let key = mix(pair(r.unit, r.symbol), 0x100B)
-    let known = c.symbol_types.get(key)
-    if known != MISSING { return known == 1 }
-    let looped = false
-    for e in heritage_of(p, r) { if leads_to(p, e.unit, e.node, r) { looped = true; break } }
-    c.symbol_types.put(key, if looped { 1 } else { 0 })
-    looped
+    let known = c.symbol_types.get(loop_key(r))
+    if known != MISSING { return known == LOOPED }
+    let open: Vec<(project.Ref, bool)> = [(r, false)]
+    while (try open.pop()).ok() is .Some(top) {
+        let (one, is_done) = top
+        let key = loop_key(one)
+        if !is_done {
+            if c.symbol_types.get(key) != MISSING { continue }
+            c.symbol_types.put(key, LOOKING)
+            open.push((one, true))
+            for e in heritage_of(p, one) { if named_base(p, e) is .Some(b) { open.push((b, false)) } }
+            continue
+        }
+        // In a circle every class has a base that is in it as well.
+        let looped = false
+        for e in heritage_of(p, one) {
+            if named_base(p, e) is .Some(b) { if c.symbol_types.get(loop_key(b)) != FREE && leads_to(p, e.unit, e.node, one) { looped = true; break } }
+        }
+        c.symbol_types.put(key, if looped { LOOPED } else { FREE })
+    }
+    c.symbol_types.get(loop_key(r)) == LOOPED
 }
+const FREE: u32 = 0
+const LOOPED: u32 = 1
+const LOOKING: u32 = 2
+
+fn loop_key(r: project.Ref) -> u64 { mix(pair(r.unit, r.symbol), 0x100B) }
 
 @derive(Copy)
 struct Named { unit: u32, node: u32 }
@@ -590,20 +609,23 @@ fn heritage_of(p: project.Program, r: project.Ref) -> Vec<Named> {
     out
 }
 
+/// The class or interface that a name after `extends` stands for.
+fn named_base(p: project.Program, e: Named) -> Option<project.Ref> {
+    let name = kid(p, e.unit, e.node, .Name)
+    if name == 0 { name = kid(p, e.unit, e.node, .Expr) }
+    if name == 0 { return .None }
+    if p.path(e.unit, name) is .Some(r) { if r.symbol != 0 { return .Some(p.home(r)) } }
+    .None
+}
+
 /// Whether what a name after `extends` stands for is `target`, or is built on it.
 fn leads_to(p: project.Program, unit: u32, node: u32, target: project.Ref) -> bool {
-    let seen: Vec<project.Ref> = []
+    let seen: Set<u64> = Set.new()
     let open: Vec<Named> = [Named { unit, node }]
     while (try open.pop()).ok() is .Some(e) {
-        let name = kid(p, e.unit, e.node, .Name)
-        if name == 0 { name = kid(p, e.unit, e.node, .Expr) }
-        if name == 0 { continue }
-        if p.path(e.unit, name) is .Some(r) {
-            if r.symbol == 0 { continue }
-            let whole = p.home(r)
+        if named_base(p, e) is .Some(whole) {
             if whole == target { return true }
-            if seen.contains(whole) { continue }
-            seen.push(whole)
+            if !seen.insert(pair(whole.unit, whole.symbol)) { continue }
             for next in heritage_of(p, whole) { open.push(next) }
         }
     }
