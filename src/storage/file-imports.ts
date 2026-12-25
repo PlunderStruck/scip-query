@@ -28,6 +28,8 @@ export interface FileImport {
   /** The indexed file it leads to, for `destination: 'file'`. */
   target: string | null;
   specifier: string;
+  /** Where that file could be, for `destination: 'nowhere'`. */
+  missing?: readonly string[];
 }
 
 /** `imports.form` of a string that holds the path of a file, or of a path that is put together. It imports nothing. */
@@ -74,7 +76,7 @@ export function projectImports(db: ScipDatabase): FileImport[] {
   const modules = new Map(documents.map(({ symbol, path }) => [symbol, path]));
   // Joining the names in SQL would copy each path once per import.
   const rows = db.all<Omit<ImportRow, 'file' | 'target'> & { document: number; target: number | null }>(
-    `SELECT document_id AS document, line, form, types_only AS typesOnly, leads, target_id AS target, specifier
+    `SELECT document_id AS document, line, form, types_only AS typesOnly, leads, target_id AS target, specifier, probed
        FROM imports WHERE form != ${PATH_STRING} ORDER BY id`,
   );
   return rows.flatMap(({ document, target, ...row }) => {
@@ -123,13 +125,15 @@ interface ImportRow {
   leads: number;
   target: string | null;
   specifier: string;
+  /** Paths looked at, one on each line: after `+` those that are there, after `-` those that are not. */
+  probed: string | null;
 }
 
 function readImports(db: ScipDatabase, where: string, parameters: readonly string[]): FileImport[] {
   return db
     .all<ImportRow>(
       `SELECT d.relative_path AS file, i.line, i.form, i.types_only AS typesOnly, i.leads,
-              t.relative_path AS target, i.specifier
+              t.relative_path AS target, i.specifier, i.probed
          FROM imports i
          JOIN documents d ON d.id = i.document_id
          LEFT JOIN documents t ON t.symbol_id = i.target_id
@@ -140,12 +144,19 @@ function readImports(db: ScipDatabase, where: string, parameters: readonly strin
     .map(importOf);
 }
 
-export const importOf = ({ file, line, form, typesOnly, leads, target, specifier }: ImportRow): FileImport => ({
-  file,
-  line,
-  form: FORMS[form]!,
-  typesOnly: typesOnly === 1,
-  destination: DESTINATIONS[leads]!,
-  target,
-  specifier,
-});
+export function importOf({ file, line, form, typesOnly, leads, target, specifier, probed }: ImportRow): FileImport {
+  const destination = DESTINATIONS[leads]!;
+  return {
+    file,
+    line,
+    form: FORMS[form]!,
+    typesOnly: typesOnly === 1,
+    destination,
+    target,
+    specifier,
+    ...(destination === 'nowhere' ? { missing: missingPaths(probed ?? '') } : {}),
+  };
+}
+
+const missingPaths = (probed: string): string[] =>
+  probed.split('\n').flatMap((line) => (line.startsWith('-') ? [line.slice(1)] : []));

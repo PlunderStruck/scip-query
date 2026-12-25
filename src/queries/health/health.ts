@@ -21,6 +21,7 @@ import {
   unfinishedFindings,
 } from './findings.js';
 import { SourceScope, type LeftOut, type SourceSelection } from '../../analysis/source-roles.js';
+import { unbuiltImports } from './unbuilt-imports.js';
 import { judgeSuppressions, type SuppressionDecision } from './suppressions.js';
 
 export type { LeftOut, SourceSelection } from '../../analysis/source-roles.js';
@@ -37,6 +38,8 @@ export interface HealthReport {
   functions: number;
   /** Files not looked at, by reason. */
   leftOut: Record<LeftOut, number>;
+  /** Imports of files that are not there and that git ignores, as before a build or an installation. */
+  unbuiltImports: number;
   findings: Finding[];
   /** Files worth untangling before others. */
   startWith: StartingPoint[];
@@ -62,6 +65,7 @@ export function health(db: ScipDatabase, { coverage, only, ...selection }: Healt
   const files = documents.filter(({ path }) => scope.has(path));
   const everyImport = projectImports(db);
   const imports = everyImport.filter(({ file, target }) => scope.covers(file) && (!target || scope.covers(target)));
+  const unbuilt = unbuiltImports(db.config.projectRoot, imports);
   const complex = functionsWhere(
     db,
     'f.cyclomatic > ? OR f.cognitive > ?',
@@ -77,7 +81,7 @@ export function health(db: ScipDatabase, { coverage, only, ...selection }: Healt
     : undefined;
   const circles = loadCycles(imports).filter((circle) => circle.files.some((file) => scope.has(file)));
   const all = [
-    ...brokenImportFindings(imports),
+    ...brokenImportFindings(imports.filter((one) => !unbuilt.has(one))),
     ...architectureFindings(
       documents.map(({ path }) => path),
       everyImport,
@@ -108,6 +112,7 @@ export function health(db: ScipDatabase, { coverage, only, ...selection }: Healt
     files: files.length,
     functions: files.reduce((sum, { functions }) => sum + functions, 0),
     leftOut: scope.leftOut,
+    unbuiltImports: unbuilt.size,
     findings,
     startWith: startingPoints(open, commits ?? [], importersOf(imports)).filter(({ file }) => scope.has(file)),
     hiddenCouplings: hiddenCouplings(db, commits ?? []).filter(({ files: pair }) =>

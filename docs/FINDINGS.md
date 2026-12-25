@@ -4,7 +4,7 @@
 
 | Rule                | What it reports                                                                                                                                          | Certain |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| `broken-dependency` | An import of a project file that leads to nothing                                                                                                        | no      |
+| `broken-dependency` | An import of a project file that leads to nothing, unless git ignores that file                                                                          | no      |
 | `architecture`      | A dependency that the [rules of the project](CONFIGURATION.md#architecture) forbid                                                                       | yes     |
 | `dependency-cycle`  | Files that import each other in a circle while they load                                                                                                 | yes     |
 | `complexity`        | A function with a cyclomatic complexity over 10 or a cognitive complexity over 15                                                                        | yes     |

@@ -38,7 +38,7 @@ export function codeRunningFor(db: ScipDatabase, symbols: readonly SymbolMatch[]
   const rows = db.all<FillingCode & { asked: number }>(
     `WITH RECURSIVE ${RUNNING_FOR}
      SELECT DISTINCT asked, d.id AS documentId, d.relative_path AS file, f.line, f.char AS character
-       FROM same JOIN fills f ON f.base_id = found AND f.value_id = 0 JOIN documents d ON d.id = f.document_id
+       FROM same CROSS JOIN fills f ON f.base_id = found AND f.value_id = 0 JOIN documents d ON d.id = f.document_id
       ORDER BY file, f.line, character`,
     JSON.stringify(symbols.map(({ symbolId }) => symbolId)),
   );
@@ -74,7 +74,7 @@ export const unnamedImplementations = (
 const links = (...tables: readonly [table: string, from: string, to: string][]): string =>
   `same(asked, found) AS (
      SELECT value, value FROM json_each(?)
-     ${tables.map(([table, from, to]) => `UNION SELECT asked, x.${to} FROM same JOIN ${table} x ON x.${from} = found WHERE x.${to} <> 0`).join('\n')}
+     ${tables.map(([table, from, to]) => `UNION SELECT asked, x.${to} FROM same CROSS JOIN ${table} x ON x.${from} = found WHERE x.${to} <> 0`).join('\n')}
    )`;
 
 const DECLARED_BY = links(['overrides', 'member_id', 'base_id']);

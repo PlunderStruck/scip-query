@@ -1,0 +1,49 @@
+{
+  "acceptedAt": "2026-12-25T05:33:00.066Z",
+  "automaticClassification": "breaking",
+  "baselineDigest": "6359fb9df82c279f845e86555db78d86c4bdf7814ca1035dd0ceac69f4e20d91",
+  "changes": [
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "HealthReport changed from interface HealthReport { files: number; functions: number; leftOut: Record<LeftOut, number>; findings: Finding[]; startWith: StartingPoint[]; hiddenCouplings: ChangedTogether[];... to interface HealthReport { files: number; functions: number; leftOut: Record<LeftOut, number>; unbuiltImports: number; findings: Finding[]; startWith: StartingPoint[]; hiddenCoupl....",
+      "target": "./queries:HealthReport"
+    },
+    {
+      "classification": "additive",
+      "kind": "signature-changed",
+      "message": "TraceOptions changed from interface TraceOptions { depth?: number; room?: number; } to interface TraceOptions { depth?: number; room?: number; helpers?: boolean; }.",
+      "target": "./queries:TraceOptions"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "trace changed from declare function trace(db: ScipDatabase, target: string, { depth, room }?: TraceOptions): Trace | null; to declare function trace(db: ScipDatabase, target: string, { depth, room, helpers }?: TraceOptions): Trace | null;.",
+      "target": "./queries:trace"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "HealthReport changed from interface HealthReport { files: number; functions: number; leftOut: Record<LeftOut, number>; findings: Finding[]; startWith: StartingPoint[]; hiddenCouplings: ChangedTogether[];... to interface HealthReport { files: number; functions: number; leftOut: Record<LeftOut, number>; unbuiltImports: number; findings: Finding[]; startWith: StartingPoint[]; hiddenCoupl....",
+      "target": "./queries/health:HealthReport"
+    },
+    {
+      "classification": "additive",
+      "kind": "signature-changed",
+      "message": "TraceOptions changed from interface TraceOptions { depth?: number; room?: number; } to interface TraceOptions { depth?: number; room?: number; helpers?: boolean; }.",
+      "target": "./queries/trace:TraceOptions"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "trace changed from declare function trace(db: ScipDatabase, target: string, { depth, room }?: TraceOptions): Trace | null; to declare function trace(db: ScipDatabase, target: string, { depth, room, helpers }?: TraceOptions): Trace | null;.",
+      "target": "./queries/trace:trace"
+    }
+  ],
+  "classification": "breaking",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "e103e6ec2688222a20d5b952247fa15062680ee95bf97dae8a8a35dc18e57b55",
+  "reason": "Count imports of files that git ignores apart from broken ones, and follow helpers in a trace with an end",
+  "schemaVersion": 1
+}

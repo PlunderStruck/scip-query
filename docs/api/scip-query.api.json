@@ -1,5 +1,5 @@
 {
-  "digest": "e103e6ec2688222a20d5b952247fa15062680ee95bf97dae8a8a35dc18e57b55",
+  "digest": "6359fb9df82c279f845e86555db78d86c4bdf7814ca1035dd0ceac69f4e20d91",
   "kind": "scip-query-api-manifest",
   "schemaVersion": 1,
   "surface": {
@@ -191,7 +191,7 @@
           {
             "kind": "type",
             "name": "HealthReport",
-            "signature": "interface HealthReport {\n    files: number;\n    functions: number;\n    leftOut: Record<LeftOut, number>;\n    findings: Finding[];\n    startWith: StartingPoint[];\n    hiddenCouplings: ChangedTogether[];\n    commits: number | null;\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    coverage?: CoverageUse;\n}"
+            "signature": "interface HealthReport {\n    files: number;\n    functions: number;\n    leftOut: Record<LeftOut, number>;\n    unbuiltImports: number;\n    findings: Finding[];\n    startWith: StartingPoint[];\n    hiddenCouplings: ChangedTogether[];\n    commits: number | null;\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    coverage?: CoverageUse;\n}"
           },
           {
             "kind": "function",
@@ -331,7 +331,7 @@
           {
             "kind": "function",
             "name": "trace",
-            "signature": "declare function trace(db: ScipDatabase, target: string, { depth, room }?: TraceOptions): Trace | null;"
+            "signature": "declare function trace(db: ScipDatabase, target: string, { depth, room, helpers }?: TraceOptions): Trace | null;"
           },
           {
             "kind": "type",
@@ -356,7 +356,7 @@
           {
             "kind": "type",
             "name": "TraceOptions",
-            "signature": "interface TraceOptions {\n    depth?: number;\n    room?: number;\n}"
+            "signature": "interface TraceOptions {\n    depth?: number;\n    room?: number;\n    helpers?: boolean;\n}"
           },
           {
             "kind": "type",
@@ -485,7 +485,7 @@
         "types": "dist/queries/dead.d.ts"
       },
       "./queries/health": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { C as ChangedTogether } from \"../git-history-<hash>.js\";\n\nimport { C as CoverageUse, F as Finding, a as FindingRule, S as SuppressionDecision } from \"../suppressions-<hash>.js\";\n\nimport { L as LeftOut, S as SourceSelection } from \"../source-roles-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface StartingPoint {\n    file: string;\n    changes: number;\n    usedBy: number;\n    complex: string[];\n    circle: number;\n    repeated: number;\n}\n\ninterface HealthOptions extends SourceSelection {\n    coverage?: string;\n    only?: FindingRule;\n}\n\ninterface HealthReport {\n    files: number;\n    functions: number;\n    leftOut: Record<LeftOut, number>;\n    findings: Finding[];\n    startWith: StartingPoint[];\n    hiddenCouplings: ChangedTogether[];\n    commits: number | null;\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    coverage?: CoverageUse;\n}\n\ndeclare function health(db: ScipDatabase, { coverage, only, ...selection }?: HealthOptions): HealthReport;\n\ndeclare function engineDocuments(db: ScipDatabase): {\n    path: string;\n    functions: number;\n}[];\n\nexport { engineDocuments, health, type HealthOptions, type HealthReport, LeftOut, SourceSelection };\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { C as ChangedTogether } from \"../git-history-<hash>.js\";\n\nimport { C as CoverageUse, F as Finding, a as FindingRule, S as SuppressionDecision } from \"../suppressions-<hash>.js\";\n\nimport { L as LeftOut, S as SourceSelection } from \"../source-roles-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface StartingPoint {\n    file: string;\n    changes: number;\n    usedBy: number;\n    complex: string[];\n    circle: number;\n    repeated: number;\n}\n\ninterface HealthOptions extends SourceSelection {\n    coverage?: string;\n    only?: FindingRule;\n}\n\ninterface HealthReport {\n    files: number;\n    functions: number;\n    leftOut: Record<LeftOut, number>;\n    unbuiltImports: number;\n    findings: Finding[];\n    startWith: StartingPoint[];\n    hiddenCouplings: ChangedTogether[];\n    commits: number | null;\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    coverage?: CoverageUse;\n}\n\ndeclare function health(db: ScipDatabase, { coverage, only, ...selection }?: HealthOptions): HealthReport;\n\ndeclare function engineDocuments(db: ScipDatabase): {\n    path: string;\n    functions: number;\n}[];\n\nexport { engineDocuments, health, type HealthOptions, type HealthReport, LeftOut, SourceSelection };\n",
         "exports": [
           {
             "kind": "function",
@@ -505,7 +505,7 @@
           {
             "kind": "type",
             "name": "HealthReport",
-            "signature": "interface HealthReport {\n    files: number;\n    functions: number;\n    leftOut: Record<LeftOut, number>;\n    findings: Finding[];\n    startWith: StartingPoint[];\n    hiddenCouplings: ChangedTogether[];\n    commits: number | null;\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    coverage?: CoverageUse;\n}"
+            "signature": "interface HealthReport {\n    files: number;\n    functions: number;\n    leftOut: Record<LeftOut, number>;\n    unbuiltImports: number;\n    findings: Finding[];\n    startWith: StartingPoint[];\n    hiddenCouplings: ChangedTogether[];\n    commits: number | null;\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    coverage?: CoverageUse;\n}"
           },
           {
             "kind": "type",
@@ -660,12 +660,12 @@
         "types": "dist/queries/similar.d.ts"
       },
       "./queries/trace": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface Place {\n    id: string;\n    kind: 'file' | 'declaration' | 'handed' | 'given' | 'decorated';\n    name: string;\n    file: string;\n    documentId: number;\n    startLine: number;\n    startChar: number;\n    endLine: number;\n    endChar: number;\n    around: Place | null;\n    symbol: SymbolMatch | null;\n    isFunction: boolean;\n    holdsCode: boolean;\n}\n\ninterface Step {\n    to: Place;\n    relationship: 'call' | 'possible-call' | 'base' | 'use' | 'part';\n    site: {\n        file: string;\n        line: number;\n    };\n    through?: string;\n    shared?: boolean | undefined;\n    only?: Step[] | undefined;\n    within: string[];\n}\n\ninterface TraceNode {\n    symbol: string | null;\n    name: string;\n    file: string;\n    line: number;\n    relationship: Step['relationship'];\n    site: Step['site'];\n    through?: string;\n    within: string[];\n    next: TraceNode[];\n    omitted: number;\n    why?: 'elsewhere' | 'shared' | 'room';\n    packages: string[];\n    values: string[];\n}\n\ninterface Traced {\n    symbol: string | null;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n}\n\ninterface Trace extends Traced {\n    source: string | null;\n    packages: string[];\n    values: string[];\n    callers: TraceNode[];\n    tests: number;\n    callees: TraceNode[];\n}\n\ninterface TraceOptions {\n    depth?: number;\n    room?: number;\n}\n\ndeclare function trace(db: ScipDatabase, target: string, { depth, room }?: TraceOptions): Trace | null;\n\ninterface TraceBetween {\n    from: Traced;\n    to: Traced;\n    relation: 'leads' | 'led' | 'common' | 'none';\n    start: Traced | null;\n    ways: TraceNode[];\n    complete: boolean;\n}\n\ndeclare function traceBetween(db: ScipDatabase, first: string, second: string, { room }?: Pick<TraceOptions, 'room'>): TraceBetween | null;\n\nexport { trace, type Trace, traceBetween, type TraceBetween, type Traced, type TraceNode, type TraceOptions };\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface Place {\n    id: string;\n    kind: 'file' | 'declaration' | 'handed' | 'given' | 'decorated';\n    name: string;\n    file: string;\n    documentId: number;\n    startLine: number;\n    startChar: number;\n    endLine: number;\n    endChar: number;\n    around: Place | null;\n    symbol: SymbolMatch | null;\n    isFunction: boolean;\n    holdsCode: boolean;\n}\n\ninterface Step {\n    to: Place;\n    relationship: 'call' | 'possible-call' | 'base' | 'use' | 'part';\n    site: {\n        file: string;\n        line: number;\n    };\n    through?: string;\n    shared?: boolean | undefined;\n    only?: Step[] | undefined;\n    within: string[];\n}\n\ninterface TraceNode {\n    symbol: string | null;\n    name: string;\n    file: string;\n    line: number;\n    relationship: Step['relationship'];\n    site: Step['site'];\n    through?: string;\n    within: string[];\n    next: TraceNode[];\n    omitted: number;\n    why?: 'elsewhere' | 'shared' | 'room';\n    packages: string[];\n    values: string[];\n}\n\ninterface Traced {\n    symbol: string | null;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n}\n\ninterface Trace extends Traced {\n    source: string | null;\n    packages: string[];\n    values: string[];\n    callers: TraceNode[];\n    tests: number;\n    callees: TraceNode[];\n}\n\ninterface TraceOptions {\n    depth?: number;\n    room?: number;\n    helpers?: boolean;\n}\n\ndeclare function trace(db: ScipDatabase, target: string, { depth, room, helpers }?: TraceOptions): Trace | null;\n\ninterface TraceBetween {\n    from: Traced;\n    to: Traced;\n    relation: 'leads' | 'led' | 'common' | 'none';\n    start: Traced | null;\n    ways: TraceNode[];\n    complete: boolean;\n}\n\ndeclare function traceBetween(db: ScipDatabase, first: string, second: string, { room }?: Pick<TraceOptions, 'room'>): TraceBetween | null;\n\nexport { trace, type Trace, traceBetween, type TraceBetween, type Traced, type TraceNode, type TraceOptions };\n",
         "exports": [
           {
             "kind": "function",
             "name": "trace",
-            "signature": "declare function trace(db: ScipDatabase, target: string, { depth, room }?: TraceOptions): Trace | null;"
+            "signature": "declare function trace(db: ScipDatabase, target: string, { depth, room, helpers }?: TraceOptions): Trace | null;"
           },
           {
             "kind": "type",
@@ -695,7 +695,7 @@
           {
             "kind": "type",
             "name": "TraceOptions",
-            "signature": "interface TraceOptions {\n    depth?: number;\n    room?: number;\n}"
+            "signature": "interface TraceOptions {\n    depth?: number;\n    room?: number;\n    helpers?: boolean;\n}"
           }
         ],
         "types": "dist/queries/trace.d.ts"

@@ -66,7 +66,13 @@ pub fn imports(p: project.Program, id: u32) -> Vec<Import> needs { std.sys.Fs } 
         let leads = NOWHERE
         let target = NO_UNIT
         let probed = ""
-        if m.found() && p.about(m.unit).library { leads = TO_PACKAGE }
+        if p.made_of(u, text) is .Some(file) {
+            if file == id { continue }
+            how = NAMES_FILE
+            leads = TO_FILE
+            target = file
+        }
+        else if m.found() && p.about(m.unit).library { leads = TO_PACKAGE }
         else if m.found() && m.table == 0 { leads = TO_FILE; target = m.unit }
         else if !p.is_own(u, text) { leads = TO_PACKAGE }
         else if p.declares(b.specifiers[slot].hash) { leads = TO_ASSET }

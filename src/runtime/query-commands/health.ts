@@ -174,7 +174,7 @@ export const healthCommandDescriptor: CommandDescriptor = queryCommand(
       return report;
     },
     text: (report, { opts }) => {
-      const { files, functions, leftOut, findings: all, blocking, suppressions, coverage } = report;
+      const { files, functions, leftOut, findings: all, blocking, suppressions, coverage, unbuiltImports } = report;
       const full = booleanOptionValue(opts, 'full');
       const findings = openFindings(all, suppressions, full);
       const only = onlyRule(opts);
@@ -192,6 +192,11 @@ export const healthCommandDescriptor: CommandDescriptor = queryCommand(
             (skipped.length > 0
               ? `, without ${skipped.map((reason) => LEFT_OUT[reason](leftOut[reason])).join(' and ')}`
               : ''),
+          ...(unbuiltImports > 0
+            ? [
+                `${count(unbuiltImports, 'import')} of files that are not there and that git ignores: build and install first for full answers`,
+              ]
+            : []),
           ...(coverage ? [coverageSummary(coverage)] : []),
           ...(findings.length === 0 ? ['No findings.'] : []),
         ],

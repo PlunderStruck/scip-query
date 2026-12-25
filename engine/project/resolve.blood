@@ -140,12 +140,41 @@ fn Program.answer(p: Program, q: Question, lib: str) -> str needs { std.sys.Fs }
 
 struct Near { links: Vec<Module>, elsewhere: Vec<Wanted> }
 
+/// Link an import to the first of these places that has a file, loaded already or on disk.
+fn Program.link_place(p: Program, c: Config, places: Vec<str>, id: u32, slot: u64, mut near: Near) -> bool needs { std.sys.Fs } {
+    for base in places {
+        if p.probe(c, base) is .Some(unit) { near.links[slot] = Module { unit, table: 0 }; return true }
+        let file = p.on_disk(c, join(p.root, base))
+        if file.len() != 0 { near.elsewhere.push(Wanted { unit: id, slot: slot.to_u32(), text: file, how: .File }); return true }
+    }
+    false
+}
+
+/// Endings of files that exist once for each platform. Bundlers find `button.ios.ts` for `./button`.
+const PLATFORMS: [str; 6] = [".web", ".native", ".ios", ".android", ".macos", ".windows"]
+
+/// Link an import to what one platform has in one of these places, that of the importing file before others.
+fn Program.link_variant(p: Program, from: str, places: Vec<str>, slot: u64, mut near: Near) -> bool {
+    let order: Vec<str> = []
+    for platform in PLATFORMS { if leaf_of(from).contains("$platform.") { order.push(platform.clone()) } }
+    for platform in PLATFORMS { order.push(platform.clone()) }
+    for base in places {
+        for platform in order {
+            for ending in ENDINGS {
+                for path in ["$base$platform$ending", "$base/index$platform$ending"] {
+                    if p.paths.get_cloned(path) is .Some(unit) { near.links[slot] = Module { unit, table: 0 }; return true }
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Links that can be told from the files already loaded, and the paths that need a look at the disk.
 fn Program.near_links(p: Program, id: u32) -> Near needs { std.sys.Fs } {
     let u = p.units[id.to_u64()]
     let near = Near { links: [], elsewhere: [] }
     let c = p.configs[u.config.to_u64()]
-    let folder = folder_of(u.path)
     let asked = false
     let common = false
     for i in 0..u.bound.specifiers.len() {
@@ -154,29 +183,14 @@ fn Program.near_links(p: Program, id: u32) -> Near needs { std.sys.Fs } {
         let text = ts.literal_text(raw)
         near.links.push(MISSING)
         if p.declared_modules.get_cloned(spec.hash) is .Some(m) { near.links[i] = m; continue }
-        if is_relative(text) {
-            let base = normalize(join(folder, text))
-            if text.ends_with("/") || text.ends_with(".") { base = join(base, "index") }
-            if p.probe(c, base) is .Some(unit) { near.links[i] = Module { unit, table: 0 }; continue }
-            let file = p.on_disk(c, join(p.root, base))
-            if file.len() != 0 { near.elsewhere.push(Wanted { unit: id, slot: i.to_u32(), text: file, how: .File }) }
-            else if p.wild(text) is .Some(m) { near.links[i] = m }
-            continue
-        }
-        let mapped = false
-        for m in c.mappings {
-            if m.captured(text) is .Some(star) {
-                for target in m.targets {
-                    let base = within(p.root, target.replace("*", star))
-                    if p.probe(c, base) is .Some(unit) { near.links[i] = Module { unit, table: 0 }; mapped = true; break }
-                    let file = p.on_disk(c, join(p.root, base))
-                    if file.len() != 0 { near.elsewhere.push(Wanted { unit: id, slot: i.to_u32(), text: file, how: .File }); mapped = true; break }
-                }
-                if mapped { break }
-            }
-        }
-        if mapped { continue }
+        if p.link_place(c, p.aims(u, text), id, i, mut near) { continue }
         if p.wild(text) is .Some(m) { near.links[i] = m; continue }
+        if p.is_own(u, text) {
+            if p.link_variant(u.path, p.aims(u, text), i, mut near) { continue }
+            // `import('./once.js?again')` loads the file anew.
+            if text.contains("?") && !wants_other(text) && p.link_place(c, p.aims(u, unquestioned(text)), id, i, mut near) { continue }
+        }
+        if is_relative(text) { continue }
         // Asked of the disk once per file, and only by those that use packages.
         if !asked { asked = true; common = !p.ignores_exports(c) && p.loads_common(u, c) }
         let by = asker(c, spec.by, common)
@@ -194,11 +208,46 @@ fn Program.near_links(p: Program, id: u32) -> Near needs { std.sys.Fs } {
     }
     for r in references(u.src) {
         if r.0 is .File {
-            let file = normalize(join(p.root, join(folder, r.1)))
+            let file = normalize(join(p.root, join(folder_of(u.path), r.1)))
             if is_file(file) { near.elsewhere.push(Wanted { unit: id, slot: NO_SLOT, text: p.settled(file), how: .File }) }
         } else { near.elsewhere.push(Wanted { unit: id, slot: NO_SLOT, text: r.1.clone(), how: r.0 }) }
     }
     near
+}
+
+/// `path` without the `?raw` that tells a bundler what to make of it.
+fn unquestioned(text: str) -> str {
+    let cut = (try text.find("?")).ok() ?? text.len()
+    text[0..cut].clone()
+}
+
+/// What Vite gives instead of what the file exports.
+const MADE_OF_FILE: [str; 7] = ["raw", "url", "inline", "no-inline", "worker", "sharedworker", "init"]
+
+fn wants_other(text: str) -> bool {
+    let from = (try text.find("?")).ok() ?? return false
+    let query: str = text[from + 1..].clone()
+    for word in query.split("&") { for made in MADE_OF_FILE { if word == made { return true } } }
+    false
+}
+
+/// The loaded file of the project that an import takes something else from than its exports, as `./sums?worker` does.
+pub fn Program.made_of(p: Program, u: Unit, text: str) -> Option<u32> {
+    if !wants_other(text) { return .None }
+    let path = unquestioned(text)
+    let c = p.configs[u.config.to_u64()]
+    for base in p.aims(u, path) {
+        if p.probe(c, base) is .Some(id) { return if p.about(id).library { .None } else { .Some(id) } }
+    }
+    .None
+}
+
+/// Where below the root an import of a project file may lead, without ending.
+fn Program.aims(p: Program, u: Unit, text: str) -> Vec<str> {
+    let c = p.configs[u.config.to_u64()]
+    if !is_relative(text) { return c.mapped(p.root, text) }
+    let base = normalize(join(folder_of(u.path), text))
+    c.places(if text.ends_with("/") || text.ends_with(".") { join(base, "index") } else { base })
 }
 
 /// The loaded file at `path`, given from the root, with or without its ending.
@@ -249,35 +298,32 @@ pub fn Program.look_for(p: Program, u: Unit, text: str) -> Probe needs { std.sys
     // Paths are kept one to a line.
     if text.contains("\n") { return Probe { there: false, paths: "" } }
     let whole = p.look_at(u, text)
-    // `./text.md?raw`: the rest is for whoever loads it.
-    let cut = (try text.find("?")).ok() ?? text.len()
-    if whole.there || cut == text.len() { whole } else { p.look_at(u, text[0..cut].clone()) }
+    let path = unquestioned(text)
+    if whole.there || path.len() == text.len() { whole } else { p.look_at(u, path) }
 }
 
 fn Program.look_at(p: Program, u: Unit, text: str) -> Probe needs { std.sys.Fs } {
-    let places: Vec<str> = []
-    if is_relative(text) { places.push(normalize(join(folder_of(u.path), text))) }
-    else {
-        for m in p.configs[u.config.to_u64()].mappings {
-            if m.captured(text) is .Some(star) { for target in m.targets { places.push(normalize(target.replace("*", star))) } }
-        }
-    }
     let out = Probe { there: false, paths: "" }
-    for base in places {
+    for base in p.aims(u, text) {
         let paths: Vec<str> = [base.clone()]
         let full = join(p.root, base)
-        if !is_file(full) {
+        // Of these paths one is enough. A folder alone is not.
+        let enough: Vec<str> = if is_file(full) { [base.clone()] } else { [] }
+        if enough.len() == 0 {
             for file in sources_of(base) { paths.push(file.clone()) }
             for ending in ENDINGS { paths.push("$base$ending") }
+            for ending in OTHER_ENDINGS { enough.push("$base$ending") }
             if std.sys.Fs.exists(full) ?? false {
-                paths.push(join(base, "package.json"))
+                enough.push(join(base, "package.json"))
                 for ending in ENDINGS { paths.push(join(base, "index$ending")) }
+                for ending in OTHER_ENDINGS { enough.push(join(base, "index$ending")) }
             }
+            for path in enough { paths.push(path.clone()) }
         }
-        for i in 0..paths.len() {
-            let there = std.sys.Fs.exists(join(p.root, paths[i])) ?? false
-            if there && i == 0 { out.there = true }
-            out.paths = "${out.paths}${if there { "+" } else { "-" }}${paths[i]}\n"
+        for path in paths {
+            let there = std.sys.Fs.exists(join(p.root, path)) ?? false
+            if there && enough.contains(path) { out.there = true }
+            out.paths = "${out.paths}${if there { "+" } else { "-" }}$path\n"
         }
     }
     out
@@ -294,6 +340,9 @@ fn Program.wild(p: Program, text: str) -> Option<Module> {
 
 /// Endings to try after a path without one, in the compiler's order.
 const ENDINGS: [str; 5] = [".ts", ".tsx", ".d.ts", ".js", ".jsx"]
+
+/// Endings of files without code of ours that `require` or a bundler adds as well.
+const OTHER_ENDINGS: [str; 3] = [".json", ".vue", ".svelte"]
 
 /// What the path of a compiled file may be the output of.
 fn sources_of(path: str) -> Vec<str> {
@@ -315,19 +364,38 @@ fn is_source(path: str) -> bool {
 
 /// The loaded file `base` names, without its ending or as a folder.
 fn Program.probe(p: Program, c: Config, base: str) -> Option<u32> {
-    for file in sources_of(base) { if p.paths.get_cloned(file) is .Some(id) { return .Some(id) } }
-    if is_source(base) { if p.paths.get_cloned(base) is .Some(id) { return .Some(id) } }
-    if p.probe_file(c, base) is .Some(id) { return .Some(id) }
-    p.probe_file(c, if base.len() == 0 { "index" } else { "$base/index" })
+    for file in sources_of(base) { if p.loaded(c, file) is .Some(id) { return .Some(id) } }
+    if is_source(base) { if p.loaded(c, base) is .Some(id) { return .Some(id) } }
+    for ending in ENDINGS { if p.loaded(c, "$base$ending") is .Some(id) { return .Some(id) } }
+    let index = if base.len() == 0 { "index" } else { "$base/index" }
+    for ending in ENDINGS { if p.loaded(c, "$index$ending") is .Some(id) { return .Some(id) } }
+    .None
 }
 
-fn Program.probe_file(p: Program, c: Config, base: str) -> Option<u32> {
-    for suffix in c.suffixes {
-        for ending in ENDINGS { if p.paths.get_cloned("$base$suffix$ending") is .Some(id) { return .Some(id) } }
-    }
-    if c.suffixes.len() != 0 { return .None }
-    for ending in ENDINGS { if p.paths.get_cloned("$base$ending") is .Some(id) { return .Some(id) } }
+/// The loaded file at a path, or with one of the `moduleSuffixes` before its ending.
+fn Program.loaded(p: Program, c: Config, file: str) -> Option<u32> {
+    if c.suffixes.len() == 0 { return p.paths.get_cloned(file) }
+    for one in c.spelled(file) { if p.paths.get_cloned(one) is .Some(id) { return .Some(id) } }
     .None
+}
+
+/// The same on disk.
+fn Config.there(c: Config, file: str) -> Option<str> needs { std.sys.Fs } {
+    if c.suffixes.len() == 0 { return if is_file(file) { .Some(file.clone()) } else { .None } }
+    for one in c.spelled(file) { if is_file(one) { return .Some(one.clone()) } }
+    .None
+}
+
+/// `button.ts` as `moduleSuffixes` spells it: `button.ios.ts`.
+fn Config.spelled(c: Config, file: str) -> Vec<str> {
+    let ending = ""
+    for one in [".d.ts", ".d.mts", ".d.cts", ".json", ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"] {
+        if ending.len() == 0 && file.ends_with(one) { ending = one.clone() }
+    }
+    let stem = file[0..file.len() - ending.len()].clone()
+    let out: Vec<str> = []
+    for suffix in c.suffixes { out.push("$stem$suffix$ending") }
+    out
 }
 
 fn is_file(path: str) -> bool needs { std.sys.Fs } {
@@ -337,14 +405,14 @@ fn is_file(path: str) -> bool needs { std.sys.Fs } {
 
 /// The same search on disk, for generated files and packages. Returns the path as the program knows it, or nothing.
 fn Program.on_disk(p: Program, c: Config, base: str) -> str needs { std.sys.Fs } {
-    for file in sources_of(base) { if is_file(file) { return p.settled(file) } }
-    if (is_source(base) || base.ends_with(".json")) && is_file(base) { return p.settled(base) }
-    for ending in ENDINGS { if is_file("$base$ending") { return p.settled("$base$ending") } }
+    for file in sources_of(base) { if c.there(file) is .Some(found) { return p.settled(found) } }
+    if is_source(base) || base.ends_with(".json") { if c.there(base) is .Some(found) { return p.settled(found) } }
+    for ending in ENDINGS { if c.there("$base$ending") is .Some(found) { return p.settled(found) } }
     if is_file(join(base, "package.json")) {
         let file = p.main_file(c, base)
         if file.len() != 0 { return file }
     }
-    for ending in ENDINGS { if is_file("$base/index$ending") { return p.settled("$base/index$ending") } }
+    for ending in ENDINGS { if c.there("$base/index$ending") is .Some(found) { return p.settled(found) } }
     ""
 }
 

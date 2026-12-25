@@ -19,7 +19,7 @@ const ALTERNATIVES = 5;
 
 export function resolveSymbol(db: ScipDatabase, pattern: string): SymbolResolution {
   return RESOLUTIONS.get(db, pattern, () => {
-    const exact = declarationsOf(db, 'symbol', [pattern.trim()]);
+    const exact = declarationsOfNames(db, [pattern.trim()]);
     const placed = exact.length > 0 ? exact : declaredAtLine(db, pattern);
     if (placed.length > 0) return resolutionOf(placed);
     if (isNoSymbol(pattern)) return NOTHING;
@@ -29,9 +29,7 @@ export function resolveSymbol(db: ScipDatabase, pattern: string): SymbolResoluti
     if (equals[0] && isTest(equals[0]) && usedLibrarySymbols(db, pattern).length > 0) return NOTHING;
     const first = equals
       .slice(0, ALTERNATIVES + 1)
-      .flatMap(
-        ({ id, file }) => declarationsOf(db, 'id', [id]).find(({ relativePath }) => relativePath === file) ?? [],
-      );
+      .flatMap(({ id, file }) => declarationsOf(db, [id]).find(({ relativePath }) => relativePath === file) ?? []);
     return resolutionOf(first, equals.length);
   });
 }
@@ -58,7 +56,7 @@ function calledWithin(db: ScipDatabase, text: string): NamedSymbol[] {
   const symbols = (fileOccurrences(db, file) ?? [])
     .filter((one) => one.definition && contains(range, one.startLine, one.startChar) && lookupName(one.symbol) === name)
     .map(({ symbol }) => symbol);
-  return declarationsOf(db, 'symbol', symbols)
+  return declarationsOfNames(db, symbols)
     .filter(({ relativePath }) => relativePath === file)
     .map(({ symbolId, symbol }) => ({ id: symbolId, symbol, file }));
 }
@@ -69,7 +67,7 @@ export const findFirstSymbolMatch = (db: ScipDatabase, pattern: string): SymbolM
 /** The first declaration of each of these symbols. Those of packages have none. */
 export const declarationsNamed = (db: ScipDatabase, symbols: readonly string[]): Map<string, SymbolMatch> =>
   new Map(
-    declarationsOf(db, 'symbol', symbols)
+    declarationsOfNames(db, symbols)
       .reverse()
       .map((match) => [match.symbol, match]),
   );
@@ -77,7 +75,7 @@ export const declarationsNamed = (db: ScipDatabase, symbols: readonly string[]):
 /** The first declaration of each symbol. */
 export const symbolsById = (db: ScipDatabase, ids: readonly number[]): Map<number, SymbolMatch> =>
   new Map(
-    declarationsOf(db, 'id', ids)
+    declarationsOf(db, ids)
       .reverse()
       .map((match) => [match.symbolId, match]),
   );
@@ -96,13 +94,12 @@ function resolutionOf(matches: readonly SymbolMatch[], total = matches.length): 
   };
 }
 
+const declarationsOfNames = (db: ScipDatabase, symbols: readonly string[]): SymbolMatch[] =>
+  declarationsOf(db, [...db.symbolIds(symbols).values()]);
+
 /** Where symbols are declared, in file and line order. A parameter or key covers nothing but its name. */
-function declarationsOf(
-  db: ScipDatabase,
-  column: 'id' | 'symbol',
-  values: readonly (number | string)[],
-): SymbolMatch[] {
-  const asked = `gs.${column} IN (SELECT value FROM json_each(?))`;
+function declarationsOf(db: ScipDatabase, ids: readonly number[]): SymbolMatch[] {
+  const asked = `gs.id IN (SELECT value FROM json_each(?))`;
   const covered = db.all<SymbolMatch>(
     `SELECT gs.id AS symbolId, gs.symbol, der.document_id AS documentId, d.relative_path AS relativePath,
             der.start_line AS startLine, der.start_char AS startChar, der.end_line AS endLine, der.end_char AS endChar
@@ -110,10 +107,10 @@ function declarationsOf(
        JOIN defn_enclosing_ranges der ON der.symbol_id = gs.id
        JOIN documents d ON d.id = der.document_id
       WHERE ${asked} ORDER BY d.relative_path, der.start_line`,
-    JSON.stringify(values),
+    JSON.stringify(ids),
   );
-  const found = new Set<number | string>(covered.map(({ symbolId, symbol }) => (column === 'id' ? symbolId : symbol)));
-  const rest = values.filter((value) => !found.has(value));
+  const found = new Set(covered.map(({ symbolId }) => symbolId));
+  const rest = ids.filter((id) => !found.has(id));
   if (rest.length === 0) return covered;
   const named = db
     .all<Pick<SymbolMatch, 'symbolId' | 'symbol' | 'documentId' | 'relativePath'>>(

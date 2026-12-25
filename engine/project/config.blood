@@ -7,6 +7,8 @@ pub struct Config {
     mappings: Vec<Mapping> = []
     /// Extra file name endings, as in `button.ios.ts`.
     suffixes: Vec<str> = []
+    /// Folders whose contents count as one, so that `./x` in one of them may be in another.
+    roots: Vec<str> = []
     conditions: Vec<str> = []
     include: Vec<str> = []
     exclude: Vec<str> = []
@@ -53,6 +55,41 @@ pub struct Config {
 pub struct Mapping { before: str, after: str, wild: bool, targets: Vec<str> }
 
 pub fn Config.empty(folder: str) -> Config { Config { folder: folder.clone(), takes_js: true } }
+
+/// Where a path below the root may lead: as it is written, and to the same place in the other folders of `rootDirs`.
+fn Config.places(c: Config, base: str) -> Vec<str> {
+    let out: Vec<str> = [base.clone()]
+    let nearest: Option<str> = .None
+    for folder in c.roots {
+        if holds(folder, base) && (nearest is .None || folder.len() > (nearest ?? "").len()) { nearest = .Some(folder.clone()) }
+    }
+    if nearest is .Some(home) {
+        let rest = within(home, base)
+        for folder in c.roots { if folder != home { out.push(if at_root(folder) { rest.clone() } else { join(folder, rest) }) } }
+    }
+    out
+}
+
+/// Where `paths` lead a name, below the root when they stay there. Of the patterns that fit, only the closest counts.
+fn Config.mapped(c: Config, root: str, name: str) -> Vec<str> {
+    let best = c.mappings.len()
+    for i in 0..c.mappings.len() {
+        let m = c.mappings[i]
+        if !(m.captured(name) is .Some(_)) { continue }
+        if best == c.mappings.len() || c.mappings[best].wild && (!m.wild || m.before.len() > c.mappings[best].before.len()) { best = i }
+    }
+    let out: Vec<str> = []
+    if best == c.mappings.len() { return out }
+    let star = c.mappings[best].captured(name) ?? ""
+    for target in c.mappings[best].targets { out.push(within(root, normalize(target.replace("*", star)))) }
+    out
+}
+
+fn at_root(folder: str) -> bool { folder.len() == 0 || folder == "." }
+
+fn holds(folder: str, path: str) -> bool {
+    at_root(folder) && !path.starts_with("../") || path.len() > folder.len() && path.starts_with(folder) && path.byte(folder.len()) == '/'
+}
 
 /// Names a folder's settings go by, the first that exists counts.
 pub fn config_names() -> Vec<str> { ["tsconfig.json", "jsconfig.json"] }
@@ -112,6 +149,7 @@ fn Config.apply(mut c: Config, root: str, older: str, path: str, owner: str, dep
         c.keeps_values = (options.opt_bool("preserveValueImports") ?? .None) ?? c.keeps_values
         c.metadata = (options.opt_bool("emitDecoratorMetadata") ?? .None) ?? c.metadata
         if texts(options, "moduleSuffixes") is .Some(list) { c.suffixes = list }
+        if texts(options, "rootDirs") is .Some(list) { c.roots = placed(list, local, from, root) }
         if texts(options, "customConditions") is .Some(list) { c.conditions = list }
         if texts(options, "lib") is .Some(list) { c.libs = list }
         if (options.opt_str("target") ?? .None) is .Some(target) { c.target = target }

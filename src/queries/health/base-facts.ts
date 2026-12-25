@@ -94,6 +94,7 @@ interface MeasuredFile {
     leads: number;
     target: string;
     specifier: string;
+    probed: string;
   }[];
 }
 
@@ -144,7 +145,7 @@ const functionRows = ({ path, functions }: MeasuredFile): FunctionRow[] =>
 
 /** The engine looks for imported files on disk, where it also finds some that were added later. */
 const importRows = ({ path, imports }: MeasuredFile, added: ReadonlySet<string>): FileImport[] =>
-  imports.map(({ line, form, types_only: typesOnly, leads, target, specifier }) =>
+  imports.map(({ line, form, types_only: typesOnly, leads, target, specifier, probed }) =>
     importOf({
       file: path,
       line,
@@ -153,6 +154,7 @@ const importRows = ({ path, imports }: MeasuredFile, added: ReadonlySet<string>)
       leads: added.has(target) ? 3 : leads,
       target: target === '' || added.has(target) ? null : target,
       specifier,
+      probed: added.has(target) ? `-${target}` : probed,
     }),
   );
 

@@ -7,6 +7,7 @@ import { resolvePlace } from '../../symbols/place-lookup.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
 import { option, parsePositiveInteger } from '../command-kit/command-spec-builders.js';
 import {
+  booleanOptionValue,
   numberOptionValue,
   optionalStringArg,
   queryCommand,
@@ -19,8 +20,10 @@ import { fewNames, more } from './file-tree.js';
 import { possibleRows } from './related-uses.js';
 import { nothingAbout, placeNotice, withSymbolResolutionJson } from './symbol-resolution.js';
 
-/** Rows printed each way before `--full`. */
+/** Rows each way before `--full`. */
 const ROWS = 40;
+/** And with it. Without an end, a trace would go through all of a large project. */
+const FULL_ROWS = 2_000;
 /** Packages, values and calls around a use named beside a function. */
 const FEW = 5;
 /** Functions without calls of their own named below the one that calls them. */
@@ -35,7 +38,10 @@ export const traceCommandDescriptor: CommandDescriptor = queryCommand<Trace | Tr
       'What leads to some code and what it sets off, step by step across files, or the way from it to another',
     options: [
       option('--depth <n>', 'Steps to follow each way (default: as many as fit)', parsePositiveInteger),
-      option('--full', `Follow every call, not the nearest ${ROWS} each way, also into helpers the whole project uses`),
+      option(
+        '--full',
+        `Follow ${FULL_ROWS} calls each way instead of ${ROWS}, also into helpers the whole project uses`,
+      ),
     ],
     examples: [
       'scip-query trace parseConfig',
@@ -46,8 +52,10 @@ export const traceCommandDescriptor: CommandDescriptor = queryCommand<Trace | Tr
   {
     query: ({ db, args, opts }) => {
       const [from, to] = [stringArg(args, 0), optionalStringArg(args, 1)];
-      if (to !== undefined && to !== from) return traceBetween(db, from, to, { room: rowLimit(opts, ROWS) });
-      return trace(db, from, { depth: numberOptionValue(opts, 'depth'), room: rowLimit(opts, ROWS) });
+      const isFull = booleanOptionValue(opts, 'full');
+      const room = isFull ? FULL_ROWS : ROWS;
+      if (to !== undefined && to !== from) return traceBetween(db, from, to, { room });
+      return trace(db, from, { depth: numberOptionValue(opts, 'depth'), room, helpers: isFull });
     },
     toJson: (result, { db, args }) => {
       if (!result || !isTrace(result) || result.symbol)
@@ -103,7 +111,7 @@ function waysBetween(
     return [...notices, `Neither ${from.name} nor ${to.name} leads to the other, and nothing leads to both.`];
   const text = new TraceText(start!, limit, [from, to]);
   const [first, last] = relation === 'led' ? [to, from] : [from, to];
-  const which = complete ? 'Every way' : 'The shortest ways (--full for all)';
+  const which = complete ? 'Every way' : `The shortest ways${limit === Infinity ? '' : ' (--full for more)'}`;
   const said = {
     leads: which,
     led: `It is the other way around: ${first.name} leads to ${last.name}. ${which}`,
@@ -120,10 +128,10 @@ const extras = ({ packages, values }: Pick<TraceNode, 'packages' | 'values'>): s
   (packages.length > 0 ? `  [${fewNames(packages, FEW)}]` : '') +
   (values.length > 0 ? `  with ${fewNames(values, FEW)}` : '');
 
-const WHY: Readonly<Record<NonNullable<TraceNode['why']>, { mark: string; note: string }>> = {
-  elsewhere: { mark: ' ^', note: '^ stands elsewhere in the tree with its calls.' },
-  shared: { mark: ' *', note: '* is used all over the project, so what comes next is left out (--full).' },
-  room: { mark: ' +n', note: '+n steps more (--full, or trace that function).' },
+const WHY: Readonly<Record<NonNullable<TraceNode['why']>, { mark: string; note: (isFull: boolean) => string }>> = {
+  elsewhere: { mark: ' ^', note: () => '^ stands elsewhere in the tree with its calls.' },
+  shared: { mark: ' *', note: () => '* is used all over the project, so what comes next is left out (--full).' },
+  room: { mark: ' +n', note: (isFull) => `+n steps more (${isFull ? '' : '--full, or '}trace that function).` },
 };
 
 const OPEN = '? goes through an interface, a base class or a property, so something else may run.';
@@ -181,7 +189,7 @@ class TraceText {
     const shown = name.replace(/^(.*)\.<constructor>\(\)$/, 'new $1()');
     if (symbol !== null && symbol === this.start.symbol) return `${shown} (a circle, back at the start)`;
     if (relationship === 'possible-call' || relationship === 'base') this.notes.add(OPEN);
-    if (why) this.notes.add(WHY[why].note);
+    if (why) this.notes.add(WHY[why].note(this.limit === Infinity));
     const mark = why ? WHY[why].mark.replace('n', `${omitted}`) : '';
     // Of a value everybody knows that it is only named.
     const how = through ? ` ?${through}` : relationship === 'use' && !ofFunction ? '' : HOW[relationship];

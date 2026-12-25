@@ -23,7 +23,7 @@ pub struct MeasuredFunction {
 
 /// Columns of the `imports` table.
 @derive(std.Json)
-pub struct MeasuredImport { line: u32, form: u32, types_only: bool, leads: u32, target: str, specifier: str }
+pub struct MeasuredImport { line: u32, form: u32, types_only: bool, leads: u32, target: str, specifier: str, probed: str }
 
 /// The functions and imports of some files of a project, as it was or as it is.
 pub fn measure(p: project.Program, paths: Vec<str>) -> Vec<Measured> needs { std.sys.Fs, std.tasks.Tasks } {
@@ -48,7 +48,7 @@ fn measure_one(p: project.Program, id: u32) -> Measured needs { std.sys.Fs } {
     for i in imports(p, id) {
         out.imports.push(MeasuredImport {
             line: lines.at(u.src, i.lo).line, form: i.how, types_only: i.types, leads: i.leads,
-            target: if i.leads == TO_FILE { p.about(i.target).path.clone() } else { "" }, specifier: std.text.from_utf8_lossy(u.src[i.lo.to_u64()..i.hi.to_u64()]),
+            target: if i.leads == TO_FILE { p.about(i.target).path.clone() } else { "" }, specifier: std.text.from_utf8_lossy(u.src[i.lo.to_u64()..i.hi.to_u64()]), probed: i.probed.clone(),
         })
     }
     out

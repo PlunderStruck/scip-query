@@ -34,10 +34,10 @@ scip-query map src/service.ts
 
 What leads to some code and what it sets off, step by step across files, or the way from it to another.
 
-| Option        | What it does                                                                             |
-| ------------- | ---------------------------------------------------------------------------------------- |
-| `--depth <n>` | Steps to follow each way (default: as many as fit)                                       |
-| `--full`      | Follow every call, not the nearest 40 each way, also into helpers the whole project uses |
+| Option        | What it does                                                                       |
+| ------------- | ---------------------------------------------------------------------------------- |
+| `--depth <n>` | Steps to follow each way (default: as many as fit)                                 |
+| `--full`      | Follow 2000 calls each way instead of 40, also into helpers the whole project uses |
 
 ```bash
 scip-query trace parseConfig

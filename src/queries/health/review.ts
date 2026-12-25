@@ -33,6 +33,7 @@ import { engineDocuments } from './health.js';
 import { functionsWithSameCalls } from './shared-calls.js';
 import { declarationOf } from './similar.js';
 import { SourceScope, type SourceSelection } from '../../analysis/source-roles.js';
+import { unbuiltImports } from './unbuilt-imports.js';
 import { judgeSuppressions, type SuppressionDecision } from './suppressions.js';
 
 export interface ReviewOptions extends SourceSelection {
@@ -93,6 +94,8 @@ export function review(db: ScipDatabase, { base = 'HEAD', coverage, ...selection
     before.functions.filter(({ file }) => scope.has(file)),
     functionsIn(db, files),
   );
+  const unbuilt = unbuiltImports(projectRoot, [...oldImports, ...imports]);
+  const isBuilt = (one: FileImport): boolean => !unbuilt.has(one);
   const isChanged = new Set(files);
   const touchesChange = ({ sites }: Finding): boolean =>
     sites.length === 0 || sites.some(({ file }) => isChanged.has(file));
@@ -104,8 +107,8 @@ export function review(db: ScipDatabase, { base = 'HEAD', coverage, ...selection
     ...unfinishedChanges(functions),
     ...duplicationChanges(db, functions, scope),
     ...alreadyThere(db, functions, scope),
-    ...compared(brokenImportFindings(oldImports), brokenImportFindings(imports)).map((finding) =>
-      withFormerTarget(finding, oldImports),
+    ...compared(brokenImportFindings(oldImports.filter(isBuilt)), brokenImportFindings(imports.filter(isBuilt))).map(
+      (finding) => withFormerTarget(finding, oldImports),
     ),
     ...cycleChanges(oldImports, imports),
     ...compared(

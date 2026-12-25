@@ -60,6 +60,8 @@ export interface TraceOptions {
   depth?: number;
   /** Rows each way to stop at, without those there is nothing to say about but their name. */
   room?: number;
+  /** Go on from what the whole project uses as well. Without an end to the room it always does. */
+  helpers?: boolean;
 }
 
 /** More lines of source than this are left to `code`. */
@@ -70,7 +72,7 @@ const SHARED = 20;
 export function trace(
   db: ScipDatabase,
   target: string,
-  { depth = Infinity, room = Infinity }: TraceOptions = {},
+  { depth = Infinity, room = Infinity, helpers = room === Infinity }: TraceOptions = {},
 ): Trace | null {
   const from = resolvePlace(db, target);
   if (!from) return null;
@@ -86,12 +88,13 @@ export function trace(
     source: lines.length > 0 && lines.length <= SOURCE_LINES ? lines.join('\n') : null,
     packages,
     values,
-    callers: above.walk(from, { depth, room, isShared: () => new Set() }),
+    callers: above.walk(from, { depth, room, helpers, isShared: () => new Set() }),
     tests: above.of(from).tests,
     callees: below.walk(from, {
       depth,
       room,
-      isShared: room === Infinity ? () => new Set() : (places) => usedInMany(db, places),
+      helpers,
+      isShared: helpers ? () => new Set() : (places) => usedInMany(db, places),
     }),
   };
 }
@@ -141,7 +144,12 @@ class Direction {
   /** Goes one step further from every place at once, so that what is near comes before what is far when there is no more room. */
   walk(
     from: Place,
-    { depth, room, isShared }: { depth: number; room: number; isShared: (places: readonly Place[]) => Set<string> },
+    {
+      depth,
+      room,
+      helpers: isAll,
+      isShared,
+    }: Required<TraceOptions> & { isShared: (places: readonly Place[]) => Set<string> },
   ): TraceNode[] {
     const found: TraceNode[] = [];
     const opened = new Set([from.id]);
@@ -163,7 +171,7 @@ class Direction {
           continue;
         }
         free -= rows;
-        further.push(...steps.flatMap((step) => this.#grow(step, into, opened, helpers, room === Infinity)));
+        further.push(...steps.flatMap((step) => this.#grow(step, into, opened, helpers, isAll)));
       }
       level = further;
     }
