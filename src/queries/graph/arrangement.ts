@@ -34,8 +34,7 @@ export function arrange(code: CodeUnits, files: readonly string[]): Arranged {
   homes.takeMembersAlong();
   return {
     given,
-    layers,
-    detours: homes.neededDetours(files),
+    ...homes.withImports(files),
     membersLeft: (unit) => homes.membersElsewhere(unit),
   };
 }
@@ -98,17 +97,40 @@ class Homes {
     return targets.map((own) => [...own]);
   }
 
-  /** Imports that would close a circle again once everything else is done. */
-  neededDetours(files: readonly string[]): Detour[] {
+  /** Imports that would close a circle again once everything else is done, and the layers in an order that suits the others. */
+  withImports(files: readonly string[]): Pick<Arranged, 'detours' | 'layers'> {
     const targets = this.#targets();
     const numbers = new Map(files.map((file, number) => [file, number]));
-    return this.code.detours.filter(({ from, through }) => {
+    const detours = this.code.detours.filter(({ from, through }) => {
       const [source, target] = [numbers.get(from)!, numbers.get(through)!];
       if (leads(targets, target, source)) return true;
       targets[source]!.push(target);
       return false;
     });
+    const homes = this.layers.map(({ file }, at) => file ?? files.length + at);
+    const places = new Map(targetsFirst(targets, homes).map((home, place) => [home, place]));
+    const layers = homes
+      .map((home, at) => ({ place: places.get(home)!, layer: this.layers[at]! }))
+      .sort((left, right) => left.place - right.place)
+      .map(({ layer }) => layer);
+    return { detours, layers };
   }
+}
+
+/** Some nodes and all that they lead to, each after what it leads to, and otherwise as they were. */
+function targetsFirst(targets: readonly (readonly number[])[], nodes: readonly number[]): number[] {
+  const order: number[] = [];
+  const entered = new Set<number>();
+  const entering = (all: readonly number[]) => all.map((node) => ({ node, isLeft: false })).reverse();
+  const open = entering(nodes);
+  for (let next = open.pop(); next; next = open.pop()) {
+    const { node, isLeft } = next;
+    if (isLeft) order.push(node);
+    if (isLeft || entered.has(node)) continue;
+    entered.add(node);
+    open.push({ node, isLeft: true }, ...entering(targets[node]!));
+  }
+  return order;
 }
 
 function edgeSet(edges: readonly UnitEdge[]): (source: number, target: number) => boolean {

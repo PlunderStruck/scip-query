@@ -210,7 +210,7 @@ fn Checker.tell_override(mut c: Checker, p: project.Program, mut told: Told, nam
     if n.is_ is .Both { for i in 0..c.size(n.a) { c.tell_override(p, mut told, name, member, c.item(n.a, i), key) }; return }
     if n.is_ is .Named && !declares(p, project.Ref { unit: n.a, symbol: n.b }, key) {
         let bases = c.bases(p, n.a, n.b, n.c, t)
-        if bases.len() > 1 {
+        if bases.len() != 0 {
             if !c.enter() { return }
             for i in 0..bases.len() { c.tell_override(p, mut told, name, member, bases[i], key) }
             c.leave()
