@@ -44,6 +44,7 @@ This version replaces most of the tool. It has 13 commands instead of 81, one fo
 - `dead` knows more of what others load by name: numbered migrations and seeds, `export default defineJob(…)`, code in folders such as `.release`, the pages and themes of Docusaurus, Strapi, the documents of GraphQL Code Generator, frameworks whose configuration file is in another folder than their `package.json`, and programs without an ending that start with `#!`.
 - `dead` keeps what one platform needs on the others too: when `index.native.ts` exports a `Button` that is in use, so is the one that `index.web.ts` exports. It also follows a `.js` file with its types in a `.d.ts` beside it.
 - `dead --patch` keeps an import when a program needs what loading the file does, also if another program still loads it.
+- The check of `dead --patch` also notices names that go missing when a file has no import or export left. Before, the compiler took such a file for a script, whose names are known everywhere.
 - `dead` leaves values alone whose making does something, such as `const app = register()`, and says how many there are.
 - `dead` lists code that only tests use separately.
 - `dead` follows what a package publishes: `exports` with its patterns, `main`, `files`, and compiled paths back to their source. A `"./*"` in `exports` no longer hides everything. Where a published package has no `exports`, `dead` says that others may load its files by path.

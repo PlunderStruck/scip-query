@@ -40,7 +40,7 @@ const unused = (rows: readonly Row[]): string[] => [
 /** `use()  src/a.ts:12` below what it calls, or `use()  :12` when it is in the same file, and a last row of names. */
 function traced(text: string): string[] {
   const [, up = '', down = ''] =
-    /^What leads to it.*\n([^]*?)(?:^What it sets off.*\n([^]*))?$(?![^])/m.exec(text) ?? [];
+    /^(?:What|Nothing|Nothing in the project) leads to it.*\n([^]*?)(?:^What it sets off.*\n([^]*))?$(?![^])/m.exec(text) ?? [];
   const found: string[] = [];
   const around: { indent: number; file: string }[] = [];
   /** Where something is that stands elsewhere in the tree is said only once. */

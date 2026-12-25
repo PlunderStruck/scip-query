@@ -118,7 +118,10 @@ class NameCheck {
     host.getSourceFile = (path, ...rest) => {
       const text = this.#edited.get(path);
       if (text === undefined) return getSourceFile.call(host, path, ...rest);
-      return text === null ? undefined : ts.createSourceFile(path, text, rest[0], true);
+      if (text === null) return undefined;
+      // Without its last export a file is no module, and then the compiler takes whatever is asked of it.
+      const isGone = !isModuleText(path, text) && isModuleText(path, ts.sys.readFile(path) ?? '');
+      return ts.createSourceFile(path, isGone ? `${text}\nexport {};` : text, rest[0], true);
     };
     host.resolveModuleNameLiterals = (literals, file, redirected, options, source) =>
       literals.map((literal) => {
@@ -133,6 +136,10 @@ class NameCheck {
     return host;
   }
 }
+
+/** Whether a file imports or exports something. What a project's settings take for a module does not count. */
+const isModuleText = (path: string, text: string): boolean =>
+  ts.isExternalModule(ts.createSourceFile(path, text, ts.ScriptTarget.Latest));
 
 /** Whether a module's exports can depend on this import of it. */
 function passesOn(source: TypeScript.SourceFile, literal: TypeScript.StringLiteralLike): boolean {
