@@ -1,12 +1,19 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { readdirSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { lstatSync, readdirSync, realpathSync } from 'node:fs';
+import { basename, join, posix, relative, sep } from 'node:path';
+import { isSourcePath } from '../domain/project-input.js';
 
 /** What one command has learned about the project's files, so it asks git once. */
 interface ProjectListing {
-  files: Map<string, readonly string[]>;
+  files: Map<string, Listed>;
   /** Where folders really are. */
   folders: Map<string, string>;
+}
+
+interface Listed {
+  files: readonly string[];
+  /** Source files that are links. */
+  links: readonly string[];
 }
 
 const MAX_LISTING_BYTES = 100 * 1024 * 1024;
@@ -42,10 +49,31 @@ export function physicalFolder(folder: string, lookUp: (folder: string) => strin
   return found;
 }
 
-/** The files people write: what git tracks or does not ignore, or what a walk finds without git. In no order. */
-export function projectFiles(root: string): readonly string[] {
-  return active?.files.get(root) ?? remember(root, gitListing(root));
+/**
+ * The files people write: what git tracks or does not ignore, or what a walk finds without git. In no order. Source
+ * that is a link counts where it really is, as for the compiler, and not at all outside of the project.
+ */
+export const projectFiles = (root: string): readonly string[] => listing(root).files;
+
+/** The other names that source files have through links, each with the file as it is called where it really is. */
+export function linkedSources(root: string): ReadonlyMap<string, string> {
+  const { links } = listing(root);
+  if (links.length === 0) return new Map();
+  const home = realpathSync(root);
+  return new Map(
+    links.flatMap((link) => {
+      try {
+        const path = relative(home, realpathSync(join(home, link))).replaceAll(sep, '/');
+        return [[link, path] as const];
+      } catch {
+        // It leads to nothing.
+        return [];
+      }
+    }),
+  );
 }
+
+const listing = (root: string): Listed => active?.files.get(root) ?? remember(root, gitListing(root));
 
 /** The same without holding up other work while git runs. */
 export async function listProjectFiles(root: string): Promise<readonly string[]> {
@@ -56,11 +84,13 @@ export async function listProjectFiles(root: string): Promise<readonly string[]>
     git.once('error', () => done(null));
     git.once('close', (code) => done(code === 0 ? Buffer.concat(chunks).toString('utf8') : null));
   });
-  return remember(root, output);
+  return remember(root, output).files;
 }
 
-/** Tracked files and untracked ones the project does not ignore. */
-const GIT_LISTING: readonly string[] = ['ls-files', '-z', '--cached', '--others', '--exclude-standard'];
+/** Tracked files with their modes, and untracked ones the project does not ignore. */
+const GIT_LISTING: readonly string[] = ['ls-files', '-z', '--stage', '--others', '--exclude-standard'];
+const TRACKED = /^(\d{6}) [\da-f]+ \d\t/;
+const LINK_MODE = '120000';
 
 function gitListing(root: string): string | null {
   try {
@@ -77,11 +107,27 @@ function gitListing(root: string): string | null {
   }
 }
 
-function remember(root: string, listing: string | null): readonly string[] {
-  const files = listing === null ? [...walk(root)] : withoutOutput(splitGitPaths(listing));
-  active?.files.set(root, files);
-  return files;
+function remember(root: string, output: string | null): Listed {
+  const links = new Set<string>();
+  const all = output === null ? [...walk(root, links)] : withoutOutput(trackedAndNew(root, output, links));
+  const listed = { files: all.filter((file) => !links.has(file)), links: all.filter((file) => links.has(file)) };
+  active?.files.set(root, listed);
+  return listed;
 }
+
+function trackedAndNew(root: string, output: string, links: Set<string>): string[] {
+  const paths = splitGitPaths(output).map((entry) => {
+    const [start, mode] = TRACKED.exec(entry) ?? [''];
+    const path = entry.slice(start.length);
+    const isLink = (): boolean => mode === LINK_MODE || (!mode && isLinkNow(join(root, path)));
+    if (isSourcePath(path) && isLink()) links.add(path);
+    return path;
+  });
+  // A file in a merge conflict is there once for each side.
+  return [...new Set(paths)];
+}
+
+const isLinkNow = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
 
 /** Installed packages, caches and local settings. Never source, wherever they are. */
 const TOOL_FOLDERS: ReadonlySet<string> = new Set([
@@ -137,7 +183,7 @@ export function withoutOutput(files: string[]): string[] {
 
 const folderOf = (file: string): string => file.slice(0, Math.max(0, file.lastIndexOf('/')));
 
-function* walk(root: string, folder = ''): Generator<string> {
+function* walk(root: string, links: Set<string>, folder = ''): Generator<string> {
   let entries;
   try {
     entries = readdirSync(join(root, folder), { withFileTypes: true });
@@ -145,11 +191,12 @@ function* walk(root: string, folder = ''): Generator<string> {
     return;
   }
   const isPackage = folder === '' || entries.some(({ name }) => MANIFEST.test(name));
+  const isOutput = (name: string): boolean =>
+    TOOL_FOLDERS.has(name) || (isPackage && (OUTPUT_FOLDERS.has(name) || MAYBE_OUTPUT_FOLDERS.has(name)));
   for (const entry of entries) {
-    const { name } = entry;
-    const path = folder ? `${folder}/${name}` : name;
+    const path = posix.join(folder, entry.name);
+    if (entry.isSymbolicLink() && isSourcePath(path)) links.add(path);
     if (!entry.isDirectory()) yield path;
-    else if (!TOOL_FOLDERS.has(name) && !(isPackage && (OUTPUT_FOLDERS.has(name) || MAYBE_OUTPUT_FOLDERS.has(name))))
-      yield* walk(root, path);
+    else if (!isOutput(entry.name)) yield* walk(root, links, path);
   }
 }

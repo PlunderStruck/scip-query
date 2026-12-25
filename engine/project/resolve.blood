@@ -399,7 +399,12 @@ fn Config.spelled(c: Config, file: str) -> Vec<str> {
 }
 
 fn is_file(path: str) -> bool needs { std.sys.Fs } {
-    if (try std.sys.Fs.stat(path)).ok() is .Some(st) { return st.kind is .File }
+    if (try std.sys.Fs.stat(path)).ok() is .Some(st) {
+        if st.kind is .File { return true }
+        // A link says what it is, not what it leads to.
+        let there = real(path)
+        if there != path && (try std.sys.Fs.stat(there)).ok() is .Some(target) { return target.kind is .File }
+    }
     false
 }
 

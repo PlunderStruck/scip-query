@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
+import { isSourcePath } from '../domain/project-input.js';
 import { listProjectFiles } from '../platform/project-listing.js';
 import type { IndexedFile } from '../storage/index-record.js';
 
@@ -109,8 +110,12 @@ function examine(
   else scan.touched.push(path);
 }
 
+/** Source that is a link counts where it really is, as for the compiler, and not at all outside of the project. */
 function stat(file: string): FileStat | null {
-  const found = statSync(file, { throwIfNoEntry: false });
+  const place = lstatSync(file, { throwIfNoEntry: false });
+  const isLink = place?.isSymbolicLink() === true;
+  if (isLink && isSourcePath(file)) return null;
+  const found = isLink ? statSync(file, { throwIfNoEntry: false }) : place;
   if (!found?.isFile()) return null;
   const { size, mtimeMs: modified, ctimeMs: changed } = found;
   return { size, modified, changed, fresh: Date.now() - Math.max(modified, changed) < TIMESTAMP_GRAIN_MS };

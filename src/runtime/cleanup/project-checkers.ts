@@ -4,16 +4,20 @@ import {
   constants,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, extname, join, relative } from 'node:path';
+import { dirname, extname, isAbsolute, join, relative } from 'node:path';
 import { binaryAvailable } from '../../platform/binary.js';
-import { projectFiles } from '../../platform/project-listing.js';
+import { linkedSources, projectFiles } from '../../platform/project-listing.js';
 import type { FileEdits } from './kept-loads.js';
 
 const CHECK_TIMEOUT_MS = 300_000;
@@ -122,10 +126,7 @@ export function checkWithTools(root: string, edits: FileEdits, checkers: readonl
   if (wanted.length === 0) return [];
   const copy = mkdtempSync(join(tmpdir(), 'scip-query-cleanup-'));
   try {
-    for (const file of projectFiles(root)) {
-      mkdirSync(dirname(join(copy, file)), { recursive: true });
-      copyFileSync(join(root, file), join(copy, file), constants.COPYFILE_FICLONE);
-    }
+    copyProject(root, copy);
     const before = new Map(wanted.map((checker) => [checker, errorsOf(checker, copy)]));
     for (const [file, text] of edits) {
       if (text === null) rmSync(join(copy, file), { force: true });
@@ -140,13 +141,32 @@ export function checkWithTools(root: string, edits: FileEdits, checkers: readonl
   }
 }
 
+/** Copies the files that are there. Links lead to the copies, or out of the project as they did. */
+function copyProject(root: string, copy: string): void {
+  const home = realpathSync(root);
+  for (const file of [...projectFiles(root), ...linkedSources(root).keys()]) {
+    const [from, to] = [join(home, file), join(copy, file)];
+    const found = statSync(from, { throwIfNoEntry: false });
+    if (!found) continue;
+    mkdirSync(dirname(to), { recursive: true });
+    // A folder in the list is a link, or a repository of its own. Few may make links to files on Windows.
+    if (found.isDirectory() || (process.platform !== 'win32' && lstatSync(from).isSymbolicLink())) {
+      const real = realpathSync(from);
+      const path = relative(home, real);
+      const isOutside = path.startsWith('..') || isAbsolute(path) || !lstatSync(from).isSymbolicLink();
+      symlinkSync(isOutside ? real : join(copy, path), to, 'junction');
+    } else copyFileSync(from, to, constants.COPYFILE_FICLONE);
+  }
+}
+
 function errorsOf(checker: ProjectChecker, folder: string): CheckerError[] {
   const { status, stdout, stderr, error } = spawnSync(checker.binary, checker.args, {
     cwd: folder,
     encoding: 'utf-8',
     timeout: CHECK_TIMEOUT_MS,
     killSignal: 'SIGKILL',
-    env: checker.env ?? process.env,
+    // Python writes beside what it compiles, which a link may have led to.
+    env: { ...(checker.env ?? process.env), PYTHONPYCACHEPREFIX: join(folder, '.pycache') },
     maxBuffer: MAX_OUTPUT_BYTES,
   });
   if (status === 0) return [];

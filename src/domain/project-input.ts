@@ -92,6 +92,12 @@ export const LANGUAGE_SOURCE_EXTENSIONS: Record<SupportedLanguage, readonly stri
   clojure: ['.clj', '.cljs', '.cljc'],
 };
 
+const SOURCE_EXTENSIONS: ReadonlySet<string> = new Set(Object.values(LANGUAGE_SOURCE_EXTENSIONS).flat());
+
+/** Whether a file holds code of a language that can be indexed, by its name. */
+export const isSourcePath = (path: string): boolean =>
+  SOURCE_EXTENSIONS.has(path.slice(path.lastIndexOf('.')).toLowerCase());
+
 /** Whether a path, by its name alone, can matter to the index of any of these languages. */
 export function indexInputMatcher(languages: readonly SupportedLanguage[]): (path: string) => boolean {
   const extensions = new Set<string>();

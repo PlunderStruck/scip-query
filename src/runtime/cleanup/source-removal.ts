@@ -27,13 +27,22 @@ export function withoutCuts(file: string, text: string, cuts: SourceCuts): { res
 
   const trimmed = remove(source, doomed, cuts.loads);
   const rest = parse(file, trimmed);
-  const [before, after] = [usedNames(source), usedNames(rest)];
-  const idle = importedNames(rest).filter(({ name }) => before.has(name) && !after.has(name));
+  const [before, after] = [source, rest].map((one) => new Set([...usedNames(one), ...ownNames(one)]));
+  const idle = importedNames(rest).filter(({ name }) => before!.has(name) && !after!.has(name));
   const placed = new Set(cuts.loads.size === 0 ? [] : pathsLoadedBare(file, trimmed));
   const loads = new Set([...cuts.loads].filter((path) => !placed.has(path)));
   const result = idle.length === 0 ? trimmed : remove(rest, new Set(idle.map(({ node }) => node)), loads);
   return { rest: result, isEmpty: !DECLARES_TYPE.test(result) && parse(file, result).statements.every(isShell) };
 }
+
+/** Names of its own that an import of a type may share, which then stands behind them. */
+const ownNames = (source: TypeScript.SourceFile): string[] =>
+  source.statements.flatMap((statement) => {
+    const named = ts.isVariableStatement(statement)
+      ? statement.declarationList.declarations.filter((one) => requiredPath(one) === undefined)
+      : [statement];
+    return named.flatMap(({ name }: { name?: TypeScript.Node }) => (name && ts.isIdentifier(name) ? [name.text] : []));
+  });
 
 function doomedNodes(source: TypeScript.SourceFile, { declarations, names, modules }: SourceCuts) {
   const found = [

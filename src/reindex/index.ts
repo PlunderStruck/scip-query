@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node
 import { dirname, join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { SUPPORTED_LANGUAGES } from '../domain/config-types.js';
-import { indexInputMatcher } from '../domain/project-input.js';
+import { indexInputMatcher, isSourcePath } from '../domain/project-input.js';
 import type { RefreshTrigger, SupportedLanguage } from '../domain/types.js';
 import { hardenOwnedCacheTreeIfOwned } from '../platform/cache-layout.js';
 import { listProjectFiles } from '../platform/project-listing.js';
@@ -248,7 +248,8 @@ class IndexRun {
     // Looked at before anybody reads them, so that whatever changes from then on is noticed.
     const seen = statFiles(this.root, [...paths].filter(matcher));
     const external = this.runExternal(indexerGroups(languages, this.root));
-    const engine = this.runEngine(languages, paths, path);
+    const there = paths.filter((one) => seen.get(one) !== null);
+    const engine = this.runEngine(languages, there, path);
     const scan = await scanSources(this.root, new Map(), matcher, paths, seen);
     const { summary, languages: own } = await engine;
     const outcomes = await external;
@@ -484,9 +485,9 @@ class IndexRun {
   }
 
   /** What another indexer wrote about the project's own files. Some also index build output and installed packages. */
-  private documentsIn({ listed }: SourceScan, file: string, language: string): Generator<DocumentRows> {
+  private documentsIn({ listed, files }: SourceScan, file: string, language: string): Generator<DocumentRows> {
     return scipDocuments(file, language, {
-      has: (path) => listed.has(path),
+      has: (path) => files.has(path) || (listed.has(path) && !isSourcePath(path)),
       read: (path) => (existsSync(join(this.root, path)) ? readProjectFileText(this.root, path) : ''),
     });
   }

@@ -10,6 +10,7 @@ import { memberMentions, pathMentions, type Mention } from '../../analysis/file-
 import { CodeFolders, folderLoads, type FolderLoad } from '../../analysis/folder-loads.js';
 import { sourceRole } from '../../analysis/source-roles.js';
 import { reach } from '../../domain/reach.js';
+import { linkedSources } from '../../platform/project-listing.js';
 import { getSourceLines, hasSuppressionCommentCategory } from '../../source/source-text.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import {
@@ -378,11 +379,12 @@ export class ProjectUse {
       (file) => this.importersOf(file).some((user) => live.has(user)),
     );
     const reached = this.#graph.reach(reasons.keys());
+    const unreached = this.judged.filter((file) => !reached.has(file));
     const importing = new Set(this.#imports.map(({ file, line }) => `${file}:${line}`));
     const found = pathMentions(
       this.db.config.projectRoot,
       {
-        files: this.judged.filter((file) => !reached.has(file)),
+        files: unreached,
         folders: folders.names,
         // Plugins are often loaded by the name of their folder, which a setting holds.
         byFolder: unknownLoads(this.db).length > 0,
@@ -393,7 +395,18 @@ export class ProjectUse {
     const inText = found.folders
       .filter(({ file }) => !NOT_CODE.test(file))
       .map(({ folder, ...place }) => ({ ...place, path: `./${folder}`, isHanded: false }));
-    return { byName: found.files, loads: folderLoads(folders, [...inCode, ...inText]) };
+    return {
+      byName: new Map([...this.#linksTo(unreached), ...found.files]),
+      loads: folderLoads(folders, [...inCode, ...inText]),
+    };
+  }
+
+  /** Who gives a file another name has something look for it there. */
+  #linksTo(files: readonly string[]): Array<[string, Mention]> {
+    const asked = new Set(files);
+    return [...linkedSources(this.db.config.projectRoot)].flatMap(([link, file]) =>
+      asked.has(file) ? [[file, { file: link, line: 0 }]] : [],
+    );
   }
 
   describe(file: string): UnusedFile {
