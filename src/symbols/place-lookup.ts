@@ -11,7 +11,8 @@ import { resolveSymbol } from './symbol-lookup.js';
 import { symbolReferences } from './symbol-references.js';
 import { isKey } from './symbol-parser.js';
 import { resolveTarget } from './target.js';
-import { callsWithText, isName } from './text-lookup.js';
+import { callsAtEnd, isRouted } from './route-lookup.js';
+import { callsWithText, isName, isPath, isTest, methodOf, parseText, type TextCall } from './text-lookup.js';
 
 export function resolvePlace(db: ScipDatabase, text: string): Place | null {
   const [, path, number] = /^(.+):(\d+)$/.exec(text) ?? [];
@@ -95,14 +96,57 @@ function placesIn(db: ScipDatabase, file: string): FilePlaces {
 }
 
 /** What is handed on under a text such as `/pay`, `post('/pay')` or `src/web.ts/router.post('/pay')`. Tests come last. */
-export function handedCalled(db: ScipDatabase, text: string): Place[] {
+const handedCalled = (db: ScipDatabase, text: string): Place[] => handedUnder(db, text).map(({ place }) => place);
+
+export interface Handed {
+  /** What has the text, such as a call of `router.post`, or `@Post` above a method. */
+  call: TextCall;
+  place: Place;
+  /** Its text is only how the wanted one ends, as `/members/:id` is for `/api/members/7`. */
+  isEnd: boolean;
+}
+
+/** More routes than this that fit a path equally well say nothing about it. */
+const MOST_ROUTES = 5;
+
+export function handedUnder(db: ScipDatabase, text: string): Handed[] {
+  const exact = callsUnder(db, text).map((call) => handedBy(db, call));
+  const { method } = parseText(text);
+  // For `POST /members`, the `@Post()` below `@Controller('/members')` says more than the class.
+  const isMeant = (one: Handed): boolean =>
+    isAnswer(db, one) && (method === undefined || methodOf(one.call) === method);
+  const shipped = exact.filter(({ call }) => !isTest(call.file));
+  if (!isPath(text) || filesAt(db, text).length > 0 || shipped.some(isMeant)) return exact;
+  const answers = routesAtEnd(db, text, (one) => isAnswer(db, one));
+  if (answers.length > 0) return answers;
+  const routes = shipped.length > 0 ? [] : routesAtEnd(db, text, () => true);
+  return routes.length > 0 ? routes : exact;
+}
+
+function callsUnder(db: ScipDatabase, text: string): TextCall[] {
   const [, path, rest] = /^([^("'`]+\.[cm]?[jt]sx?)\/(.+)$/s.exec(text.trim()) ?? [];
   const files = path ? filesAt(db, path) : [];
-  const calls = files.length > 0 ? callsWithText(db, rest!).filter(({ file }) => files.includes(file)) : [];
-  return (calls.length > 0 ? calls : callsWithText(db, text)).map((call) =>
-    handedPlace(db, call.documentId, call.file, call),
-  );
+  const inFiles = files.length > 0 ? callsWithText(db, rest!).filter(({ file }) => files.includes(file)) : [];
+  return inFiles.length > 0 ? inFiles : callsWithText(db, text);
 }
+
+function routesAtEnd(db: ScipDatabase, text: string, isWanted: (one: Handed) => boolean): Handed[] {
+  const routes = callsAtEnd(db, text, (call) => {
+    const one = { ...handedBy(db, call), isEnd: true };
+    return isWanted(one) ? one : null;
+  });
+  return routes.length <= MOST_ROUTES ? routes : [];
+}
+
+const handedBy = (db: ScipDatabase, call: TextCall): Handed => ({
+  call,
+  place: handedPlace(db, call.documentId, call.file, call),
+  isEnd: false,
+});
+
+/** `api.get('/pay', options)` in the client only asks for what `router.get('/pay', pay)` answers. */
+const isAnswer = (db: ScipDatabase, { call, place }: Handed): boolean =>
+  place.kind === 'declaration' || isRouted(call) || placesIn(db, place.file).running.includes(place);
 
 /** Code that fills a property, by what is around it: `actionFlip.perform` in `const actionFlip = register({ perform() { … } })`. */
 export function givenCalled(db: ScipDatabase, text: string): Place[] {

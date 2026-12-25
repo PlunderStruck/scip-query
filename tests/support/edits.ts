@@ -35,6 +35,7 @@ const KINDS = [
   'load late',
   'configure',
   'declare a module',
+  'answer requests',
   'give it a member',
 ] as const;
 
@@ -53,6 +54,7 @@ const CONFIGS = [
   { resolveJsonModule: true },
   { lib: ['es2020'] },
   { moduleResolution: 'node10' },
+  { strict: false },
 ];
 
 /** Files the index lists only once something imports them. The last is one git ignores. */
@@ -202,6 +204,17 @@ export function edited(
         way % 3
       ]!;
       return withText(`${text}\n${member} = function () {\n  return this;\n};\n`);
+    }
+    case 'answer requests': {
+      const from = posix.relative(posix.dirname(path), 'src/paths').replace(/^(?!\.)/, './');
+      const said = oneOf(['Path.First', 'PATH', '{ path: PATH }'], way);
+      return {
+        ...withText(
+          `import { Path, PATH } from '${from}';\nconst Get${wording} = (_${typed ? '?: unknown' : ''}) => () => {};\nclass Answers${wording} {\n  @Get${wording}(${said})\n  find() {}\n}\n${text}`,
+        ),
+        // Files that name these texts already say something else from now on.
+        'src/paths.ts': `export const PATH = '/${other % 3}';\nexport enum Path {\n  First = 'first${other % 4}',\n}\n`,
+      };
     }
     case 'declare a module':
       return {

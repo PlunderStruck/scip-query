@@ -4,6 +4,7 @@ import type { Trace, TraceBetween, Traced, TraceNode } from '../../queries/navig
 import { possibleRefs } from '../../queries/navigation/refs.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { resolvePlace } from '../../symbols/place-lookup.js';
+import { resolveSymbol } from '../../symbols/symbol-lookup.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
 import { option, parsePositiveInteger } from '../command-kit/command-spec-builders.js';
 import {
@@ -45,7 +46,7 @@ export const traceCommandDescriptor: CommandDescriptor = queryCommand<Trace | Tr
     ],
     examples: [
       'scip-query trace parseConfig',
-      "scip-query trace '/api/pay'",
+      "scip-query trace 'POST /api/pay'",
       'scip-query trace src/routes/pay.ts chargeCard',
     ],
   },
@@ -58,8 +59,9 @@ export const traceCommandDescriptor: CommandDescriptor = queryCommand<Trace | Tr
       return trace(db, from, { depth: numberOptionValue(opts, 'depth'), room, helpers: isFull });
     },
     toJson: (result, { db, args }) => {
-      if (!result || !isTrace(result) || result.symbol)
-        return withSymbolResolutionJson(db, stringArg(args, 0), result, 'trace');
+      const asked = stringArg(args, 0);
+      const isNamed = resolveSymbol(db, asked).match !== null && !(result && isTrace(result) && result.symbol === null);
+      if (!result || isNamed) return withSymbolResolutionJson(db, asked, result, 'trace');
       return { matched: true, trace: linesFromOne(result) };
     },
     after: (result) => {

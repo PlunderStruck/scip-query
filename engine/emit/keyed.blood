@@ -21,8 +21,10 @@ const HANDS_NAME: u32 = 2
 /// Longer texts are messages.
 const LONGEST_KEY: u64 = 120
 
-pub fn keyed(u: project.Unit) -> Vec<Keyed> {
+/// `plain` and `typed` say what the names of the file stand for.
+pub fn keyed(p: project.Program, u: project.Unit, plain: Vec<project.Mention>, typed: Vec<project.Mention>) -> Vec<Keyed> {
     let out: Vec<Keyed> = []
+    let constants: Vec<(u32, u32)> = []
     let nodes = u.tree.nodes
     for i in 1..nodes.len() {
         let id = i.to_u32()
@@ -34,7 +36,11 @@ pub fn keyed(u: project.Unit) -> Vec<Keyed> {
         let key = if first == 0 { [] } else { key_of(u, first) }
         let up = u.bound.parent[i]
         if nodes[up.to_u64()].kind is .Decorator {
-            if key.len() == 0 { continue }
+            let said = if first == 0 { 0 } else { said_by(u, first) }
+            if said != first { key = key_of(u, said) }
+            let constant = if said == 0 { 0 } else { constant_in(u, said) }
+            if constant != 0 { constants.push((constant, out.len().to_u32())) }
+            if key.len() == 0 && constant == 0 && !(first == 0 && is_request(name)) { continue }
             let whole = nodes[u.bound.parent[up.to_u64()].to_u64()]
             let title = b"@".to_vec()
             title.push_bytes(name)
@@ -52,7 +58,90 @@ pub fn keyed(u: project.Unit) -> Vec<Keyed> {
         if !(nodes[first.to_u64()].kind is .Str | .TemplateFull | .Template) && hands != HANDS_CODE { continue }
         out.push(Keyed { lo: nodes[first.to_u64()].hi, hi: n.hi, name, key, hands })
     }
-    out
+    if constants.len() == 0 { return out }
+    constants.sort()
+    say(p, constants, plain, mut out)
+    say(p, constants, typed, mut out)
+    // Those that nobody can tell the text of are no texts.
+    let kept: Vec<Keyed> = []
+    let unsaid: Vec<u32> = []
+    for c in constants { if out[c.1.to_u64()].key.len() == 0 { unsaid.push(c.1) } }
+    unsaid.sort()
+    for i in 0..out.len() { if !has(unsaid, i.to_u32()) { kept.push(out[i].clone()) } }
+    kept
+}
+
+/// Put the texts of constants in place of their names.
+fn say(p: project.Program, constants: Vec<(u32, u32)>, mentions: Vec<project.Mention>, mut out: Vec<Keyed>) {
+    for m in mentions {
+        let at = spot_of(constants, m.node)
+        if at == constants.len() { continue }
+        let text = text_behind(p, m.target)
+        if text.len() != 0 { out[constants[at].1.to_u64()].key = text }
+    }
+}
+
+fn spot_of(constants: Vec<(u32, u32)>, node: u32) -> u64 {
+    let low: u64 = 0
+    let high = constants.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if constants[middle].0 < node { low = middle + 1 } else { high = middle }
+    }
+    if low < constants.len() && constants[low].0 == node { low } else { constants.len() }
+}
+
+/// What says under which text a decorator puts something: its first argument, or in `{ path: 'members', version: '1' }` and
+/// `['members', 'people']` what stands there first for it.
+fn said_by(u: project.Unit, first: u32) -> u32 {
+    let nodes = u.tree.nodes
+    let at = ts.unwrapped(u.source(), first)
+    match nodes[at.to_u64()].kind {
+        .Array => { let one = nodes[at.to_u64()].first; if one == 0 { first } else { one } }
+        .Object => {
+            let kid = nodes[at.to_u64()].first
+            while kid != 0 {
+                if nodes[kid.to_u64()].kind is .PropertyAssignment && std.slice.eq(ts.text(u.src, nodes[ts.child(nodes, kid, .Name).to_u64()]), b"path") {
+                    let value = ts.child(nodes, kid, .Init)
+                    return if value == 0 { first } else { said_by(u, value) }
+                }
+                kid = nodes[kid.to_u64()].next
+            }
+            first
+        }
+        _ => first,
+    }
+}
+
+/// The name of a constant that stands in place of a text, as in `@Controller(Path.Members)`, or 0.
+fn constant_in(u: project.Unit, id: u32) -> u32 {
+    let nodes = u.tree.nodes
+    let at = ts.unwrapped(u.source(), id)
+    if nodes[at.to_u64()].kind is .Ident { return at }
+    if nodes[at.to_u64()].kind is .Access { ts.child(nodes, at, .Name) } else { 0 }
+}
+
+/// The text that a constant holds, or nothing.
+fn text_behind(p: project.Program, target: project.Ref) -> Vec<u8> {
+    if target.symbol == 0 || p.about(target.unit).library { return [] }
+    let u = p.unit(target.unit)
+    let nodes = u.tree.nodes
+    let id = u.bound.decls[u.bound.symbols[target.symbol.to_u64()].first.to_u64()].node
+    if !(nodes[id.to_u64()].kind is .EnumMember | .PropertyAssignment | .VarDecl | .Property) { return [] }
+    let init = ts.child(nodes, id, .Init)
+    if init == 0 { return [] }
+    let value = ts.unwrapped(u.source(), init)
+    if nodes[value.to_u64()].kind is .Str | .TemplateFull { key_of(u, value) } else { [] }
+}
+
+/// Whether a decorator such as `@Get()` has the method below it answer requests, which it does without a text too.
+fn is_request(name: [u8]) -> bool {
+    let from = name.len()
+    while from > 0 && name[from - 1] != '.' { from -= 1 }
+    let last = name[from..]
+    let methods: Vec<Vec<u8>> = [b"Get".to_vec(), b"Post".to_vec(), b"Put".to_vec(), b"Patch".to_vec(), b"Delete".to_vec(), b"Head".to_vec(), b"Options".to_vec(), b"All".to_vec()]
+    for one in methods { if std.slice.eq(last, one) { return true } }
+    false
 }
 
 /// A text as it is written, without its quotes, or the constant that holds one, such as `Queue.Email`. Constants have capitals.

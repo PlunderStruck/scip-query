@@ -18,10 +18,10 @@ scip-query map src/payments/service.ts
 
 ```bash
 scip-query trace chargeCard
-scip-query trace '/api/pay'
+scip-query trace 'POST /api/pay'
 ```
 
-`trace` follows one thing through the system: up to everything that leads to it, down to everything it sets off, step by step and across files. A route, a job or a test goes by its text. A function that is handed over as a prop, an option or an entry of a table leads on to the code that calls it there. When you want to know how two things are connected, name both:
+`trace` follows one thing through the system: up to everything that leads to it, down to everything it sets off, step by step and across files. A request goes by its method and path, also when the code has the path in pieces, as in `@Controller('api')` and `@Post('pay')`. A job or a test goes by its text. A function that is handed over as a prop, an option or an entry of a table leads on to the code that calls it there. When you want to know how two things are connected, name both:
 
 ```bash
 scip-query trace '/api/pay' sendMoney
@@ -133,7 +133,8 @@ What it sets off, in the order of the code
 | `src/pay.ts/chargeCard` | The one in that file                                                   |
 | `src/pay.ts:42`         | What is declared or used on that line                                  |
 | `react/useEffect`       | Something a package exports                                            |
-| `'/api/pay'`            | A function that is registered under this text, with `trace` and `code` |
+| `'POST /api/pay'`       | What answers this request, with `trace` and `code`                     |
+| `'email.send'`          | A function that is registered under this text, with `trace` and `code` |
 
 When a name fits several symbols, the answer says which one it took and lists the others.
 
@@ -141,7 +142,7 @@ When a name fits several symbols, the answer says which one it took and lists th
 
 - A use that is listed was resolved, not guessed from its name.
 - A use can be missing when its type cannot be worked out: a value typed `any`, or some heavily generic library types. Where it matters that nothing is missed, search for the name as text too.
-- A connection that exists only as text while the program runs is not in the code: a request to a URL, an event by its name, a queue. A trace ends there. Search for the text to go on.
+- A connection that exists only as text while the program runs is not in the code: a request to a URL, an event by its name, a queue. A trace ends there. For a request, `trace 'POST /its/path'` goes on from the side that answers it. For the others, search for the text.
 - An answer from a command that failed is no answer: the exit code is 1.
 
 [How it works](HOW_IT_WORKS.md#how-accurate-it-is) has measurements.

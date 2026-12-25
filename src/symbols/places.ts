@@ -6,6 +6,7 @@ import { createPerDbCache } from '../storage/per-db-cache.js';
 import { occurrencesNear } from '../storage/scip-occurrences.js';
 import { declarationRanges, INSIDE_SIGNATURE } from './declaration-owner.js';
 import { isAccessor, nameInFile, UNNAMED_MEMBER } from './symbol-parser.js';
+import { keyedName } from './text-lookup.js';
 
 export interface Position {
   line: number;
@@ -247,7 +248,7 @@ function placeOfCall(
     ...rest,
     id: `${file}:${startLine + 1}:${startChar + 1}`,
     kind: name.startsWith('@') ? 'decorated' : 'handed',
-    name: keyedName(name, key),
+    name: keyedName(name, key ?? ''),
     file,
     documentId,
     ...{ startLine, startChar, endLine, endChar },
@@ -258,11 +259,12 @@ function placeOfCall(
   };
 }
 
-/** What a call hands on, also when that is not known to run. */
+/** What a call hands on, also when that is not known to run. For a decorator that is the declaration below it. */
 export function handedPlace(db: ScipDatabase, documentId: number, file: string, call: Handed): Place {
   const places = placesOf(db, documentId, file);
   const own = placeOfCall(call, places.file);
-  const around = places.at({ line: call.startLine, character: call.startChar });
+  const around = places.at(startOf(own));
+  if (own.kind === 'decorated' && around.kind === 'declaration' && isAt(around, startOf(own))) return around;
   for (let at: Place | null = around; at; at = at.around) if (at.id === own.id) return at;
   return { ...own, around };
 }
@@ -297,9 +299,6 @@ function codeAmong(db: ScipDatabase, symbols: ReadonlySet<number>): (symbolId: n
     CODE.get(db, id, () => !isAccessor(symbol) && (symbol.endsWith('().') || runs === 1));
   return (id) => CODE.has(db, id) && CODE.get(db, id, () => false);
 }
-
-/** `router.post('/pay')` */
-const keyedName = (name: string, key: string | null): string => `${name}(${key === null ? '' : `'${key}'`})`;
 
 /** Whether a position is in a place. */
 export const holds = ({ startLine, startChar, endLine, endChar }: Range, { line, character }: Position): boolean =>

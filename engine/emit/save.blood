@@ -178,6 +178,8 @@ pub fn Doc.hash(d: Doc, p: project.Program, names: Names) -> u64 {
         if is_by_path(i.how) && i.target != NO_UNIT { h = mix(h, hash_bytes(0, std.bytes.of_str(p.about(i.target).prefix))) }
     }
     h = mix(h, hash_bytes(0, d.loose))
+    // The text may be a constant of another file.
+    for k in d.keyed { h = mix(h, hash_bytes(0, k.key)) }
     for o in d.overrides {
         let member = names.of(o.unit, o.decl)
         h = mix(h, if o.decl == 0 { 1 } else { names.hashes[member.to_u64() - 1] })

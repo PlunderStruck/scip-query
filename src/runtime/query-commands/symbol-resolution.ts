@@ -1,8 +1,10 @@
 import type { ScipDatabase } from '../../storage/db.js';
-import { givenCalled, handedCalled, innerFunctions } from '../../symbols/place-lookup.js';
+import { givenCalled, handedUnder, innerFunctions } from '../../symbols/place-lookup.js';
 import { librarySymbols, nearestNames, nothingFits, resolveSymbol } from '../../symbols/symbol-lookup.js';
 import { lookupName, nameInFile } from '../../symbols/symbol-parser.js';
 import type { SymbolMatch, SymbolResolution } from '../../domain/types.js';
+import type { Place } from '../../symbols/places.js';
+import { keyedName } from '../../symbols/text-lookup.js';
 import { linesFromOne } from '../command-kit/json-output.js';
 import { displayLine } from '../command-kit/render.js';
 
@@ -59,16 +61,33 @@ export function placeNotice(
   asked: string,
   { symbol, name, file, startLine }: { symbol: string | null; name: string; file: string; startLine: number },
 ): string[] {
-  if (symbol !== null) return symbolNotice(db, asked);
-  const all = [...handedCalled(db, asked), ...givenCalled(db, asked), ...innerFunctions(db, asked)];
-  const others = all.filter((one) => one.file !== file || one.startLine !== startLine);
-  if (others.length === 0 || name === file) return [];
-  const places = others.slice(0, OTHERS).map((one) => `${one.name} (${one.file}:${displayLine(one.startLine)})`);
-  const rest = others.length > OTHERS ? `; ${others.length - OTHERS} more` : '';
-  return [
-    `${others.length + 1} places fit '${asked}'. Others: ${places.join('; ')}${rest}. Name one like that, or by its file and line.`,
+  if (symbol !== null && resolveSymbol(db, asked).match) return symbolNotice(db, asked);
+  const isShown = (one: Shown): boolean => one.file === file && one.startLine === startLine;
+  const handed = handedUnder(db, asked);
+  const shown = handed.find(({ place }) => isShown(place));
+  // A text such as `/pay` in `@Post('/pay')` is no name of the method below it.
+  if (symbol !== null && !shown) return symbolNotice(db, asked);
+  const named: Shown[] = symbol === null ? [...givenCalled(db, asked), ...innerFunctions(db, asked)] : [];
+  const others = [
+    ...handed.filter(({ place }) => !isShown(place)).map(({ call, place }) => nameOf(place, call.name)),
+    ...named.filter((one) => !isShown(one)).map((one) => nameOf(one)),
   ];
+  const end = shown?.isEnd ? `'${asked}' ends in ${keyedName(shown.call.name, shown.call.key)}.` : '';
+  if (others.length > 0 && name !== file) return [othersNotice(asked, end, others)];
+  return end ? [end] : [];
 }
+
+function othersNotice(asked: string, end: string, others: readonly string[]): string {
+  const start = end ? `${end} Others that fit` : `${others.length + 1} places fit '${asked}'. Others`;
+  const rest = others.length > OTHERS ? `; ${others.length - OTHERS} more` : '';
+  return `${start}: ${others.slice(0, OTHERS).join('; ')}${rest}. Name one like that, or by its file and line.`;
+}
+
+type Shown = Pick<Place, 'name' | 'file' | 'startLine'>;
+
+/** `Members.pay() (src/members.ts:12, @Post)` */
+const nameOf = ({ name, file, startLine }: Shown, call = ''): string =>
+  `${name} (${file}:${displayLine(startLine)}${call.startsWith('@') ? `, ${call}` : ''})`;
 
 function libraryNotice(db: ScipDatabase, query: string): string[] {
   const [first, ...others] = librarySymbols(db, query);

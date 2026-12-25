@@ -7,7 +7,8 @@ import { fileAt } from '../storage/scip-documents.js';
 import { fileOccurrences } from '../storage/scip-occurrences.js';
 import { contains, declarationAtLines } from './declaration-owner.js';
 import { isKey, lookupName, nameInFile, parseSymbol, plainName, UNNAMED } from './symbol-parser.js';
-import { callsWithTextLike, isNoSymbol } from './text-lookup.js';
+import { callsWithTextLike } from './route-lookup.js';
+import { isNoSymbol, keyedName } from './text-lookup.js';
 
 const NOTHING: SymbolResolution = { match: null, candidates: [], total: 0 };
 const RESOLUTIONS = createPerDbCache<string, SymbolResolution>();
@@ -350,7 +351,7 @@ export function nearestNames(db: ScipDatabase, text: string, limit = 5): string[
   if (file !== undefined) return filesLike(db, text, file, limit);
   if (isNoSymbol(text))
     return callsWithTextLike(db, text, limit).map(
-      ({ name, key, file: path, startLine }) => `${name}('${key}') (${path}:${startLine + 1})`,
+      ({ name, key, file: path, startLine }) => `${keyedName(name, key)} (${path}:${startLine + 1})`,
     );
   const { name } = parsePattern(text);
   if (name === '') return [];

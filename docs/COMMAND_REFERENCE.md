@@ -41,7 +41,7 @@ What leads to some code and what it sets off, step by step across files, or the 
 
 ```bash
 scip-query trace parseConfig
-scip-query trace '/api/pay'
+scip-query trace 'POST /api/pay'
 scip-query trace src/routes/pay.ts chargeCard
 ```
 

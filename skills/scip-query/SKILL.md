@@ -29,7 +29,7 @@ Read files and search for text with your usual tools. Every command updates the 
 
 Ask the one question you have. Running every command is not a method. `scip-query <command> --help` lists the options.
 
-Name a symbol as `parseConfig`, `Server.start`, `src/config.ts/parseConfig`, `src/config.ts:42`, or `react/useEffect` for what a package exports. Code that has no name goes by the text it is registered with, such as `'/api/pay'`. When a name fits several, the answer says which one it took and lists the others.
+Name a symbol as `parseConfig`, `Server.start`, `src/config.ts/parseConfig`, `src/config.ts:42`, or `react/useEffect` for what a package exports. Code that has no name goes by the text it is registered with, and what answers a request by `'POST /api/pay'`. When a name fits several, the answer says which one it took and lists the others.
 
 ## Read an answer
 

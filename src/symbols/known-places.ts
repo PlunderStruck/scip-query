@@ -3,6 +3,7 @@ import type { ScipDatabase } from '../storage/db.js';
 import { createPerDbCache } from '../storage/per-db-cache.js';
 import type { Place } from './places.js';
 import { UNNAMED_MEMBER } from './symbol-parser.js';
+import { methodOf } from './text-lookup.js';
 
 export interface KnownPlace {
   place: Place;
@@ -25,7 +26,9 @@ export function knownPlace(db: ScipDatabase, from: Place): KnownPlace {
   }
   const decorators: string[] = [];
   for (let at = place.around; at?.kind === 'decorated'; at = at.around) decorators.unshift(at.name);
-  return { place, within: [...decorators, ...handed.map(({ name }) => name)] };
+  // Next to `@Post('/pay')`, others such as `@Summary('Pays')` say nothing about when it runs.
+  const requests = decorators.filter((name) => methodOf({ name: name.replace(/\(.*$/s, '') }) !== undefined);
+  return { place, within: [...(requests.length > 0 ? requests : decorators), ...handed.map(({ name }) => name)] };
 }
 
 const isKnown = (db: ScipDatabase, { kind, id, symbol }: Place): boolean =>

@@ -105,7 +105,7 @@ pub fn gather(p: project.Program, files: FileNames, told: infer.Told) -> Doc nee
     doc.divide(u)
     if !u.path.ends_with(".json") {
         doc.functions = functions(u, doc.lines)
-        doc.keyed = keyed(u)
+        doc.keyed = keyed(p, u, plain, told.mentions)
     }
     for s in doc.spots {
         if s.unit == id {
