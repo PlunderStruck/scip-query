@@ -50,9 +50,10 @@ export function testBoundaryViolations(
     const ownerBoundary = subject ? boundaryOf(subject) : null;
     // A test whose subject cannot be located is not judged: guessing an owner
     // would report every import it makes, which is noise rather than a finding.
-    if (!ownerBoundary) continue;
+    const mayUse = ownerBoundary && reachable.get(ownerBoundary);
+    if (!ownerBoundary || !mayUse) continue;
 
-    appendTestImportViolations(db, testFile, ownerBoundary, boundaryOf, reachable, violations);
+    appendTestImportViolations(db, testFile, ownerBoundary, boundaryOf, mayUse, violations);
   }
 
   return dedupe(violations);
@@ -63,7 +64,7 @@ function appendTestImportViolations(
   testFile: string,
   ownerBoundary: string,
   boundaryOf: (file: string) => string | null,
-  reachable: ReturnType<typeof testReachableBoundaries>,
+  mayUse: ReadonlySet<string>,
   violations: TestBoundaryViolation[],
 ): void {
   for (const { target } of importsFrom(db, [testFile])) {
@@ -71,8 +72,7 @@ function appendTestImportViolations(
     const importedBoundary = boundaryOf(target);
     if (!importedBoundary) continue;
 
-    if (importedBoundary === ownerBoundary) continue;
-    if (reachable.get(ownerBoundary)?.has(importedBoundary)) continue;
+    if (importedBoundary === ownerBoundary || mayUse.has(importedBoundary)) continue;
     violations.push({
       testFile,
       ownerBoundary,
@@ -92,6 +92,9 @@ function appendTestImportViolations(
  * subject, because a consumer is the natural driver for exercising it. What is
  * left over is a test coupled to code unrelated to what it covers in either
  * direction, which is the case worth reporting.
+ *
+ * A boundary without a row may use anything. Then so may the tests of all that
+ * reach it, and they are not in the map.
  */
 function testReachableBoundaries(config: ArchitectureConfig): Map<string, Set<string>> {
   const allowed = config.allowedDependencies ?? {};
@@ -113,6 +116,7 @@ function testReachableBoundaries(config: ArchitectureConfig): Map<string, Set<st
 
   const result = new Map<string, Set<string>>();
   for (const name of names) {
+    if ([name, ...downstream.get(name)!].some((one) => !Object.hasOwn(allowed, one))) continue;
     const set = new Set(downstream.get(name));
     for (const other of names) {
       if (other !== name && downstream.get(other)?.has(name)) set.add(other);

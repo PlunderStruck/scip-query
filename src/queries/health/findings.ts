@@ -3,6 +3,7 @@ import type { ArchitectureConfig } from '../../domain/config-types.js';
 import type { FileImport } from '../../storage/file-imports.js';
 import { FUNCTION_TRAITS, type ComplexityPoint, type FunctionRow } from '../../storage/function-rows.js';
 import { analyzeArchitectureGraph, testFiles, type ArchitectureReport } from '../graph/architecture.js';
+import { partOf } from '../graph/boundary-parts.js';
 import { importGraph, type DependencyCycle } from '../graph/cycles.js';
 import type { WayOut } from '../graph/untangle.js';
 import { nameInFile } from '../../symbols/symbol-parser.js';
@@ -191,25 +192,26 @@ export function architectureFindings(
   files: readonly string[],
   imports: readonly FileImport[],
   config: ArchitectureConfig | undefined,
+  isModuleHierarchyFile: (file: string) => boolean,
 ): Finding[] {
   if (!config || config.boundaries.length === 0) return [];
-  const report = analyzeArchitectureGraph(importGraph(imports), files, config);
+  const report = analyzeArchitectureGraph(importGraph(imports), files, config, { isModuleHierarchyFile });
   const owners = new Map(files.map((file) => [file, architectureBoundaryForFile(config, file)]));
   const tests = testFiles(files, config);
-  const sitesBetween = (
-    crosses: (from: string, to: string) => boolean,
-  ): { sites: FindingSite[]; details: string[] } => {
-    const crossing = imports.filter(({ file, target }) => {
-      if (tests.has(file) || tests.has(target ?? '')) return false;
-      const from = owners.get(file);
-      const to = target && owners.get(target);
-      return from && to && from !== to && crosses(from, to);
-    });
+  const sitesOf = (isMeant: (file: string, target: string) => boolean): { sites: FindingSite[]; details: string[] } => {
+    const meant = imports.filter(
+      ({ file, target }) => target !== null && !tests.has(file) && !tests.has(target) && isMeant(file, target),
+    );
     return {
-      sites: crossing.map(({ file, line }) => ({ file, line: line + 1 })),
-      details: crossing.map(({ file, line, target }) => `${file}:${line + 1} imports ${target}`),
+      sites: meant.map(({ file, line }) => ({ file, line: line + 1 })),
+      details: meant.map(({ file, line, target }) => `${file}:${line + 1} imports ${target}`),
     };
   };
+  const sitesBetween = (crosses: (from: string, to: string) => boolean): ReturnType<typeof sitesOf> =>
+    sitesOf((file, target) => {
+      const [from, to] = [owners.get(file), owners.get(target)];
+      return Boolean(from && to && from !== to && crosses(from, to));
+    });
   return [
     ...report.forbiddenEdges.map(({ from, to, fileEdgeCount }) => ({
       ...architectureFinding(
@@ -229,6 +231,21 @@ export function architectureFindings(
         ...sitesBetween((source, target) => boundaries.includes(source) && boundaries.includes(target)),
         score: boundaries.length,
       })),
+    ...report.coarseBoundaries
+      .filter(({ violatesPolicy }) => violatesPolicy)
+      .map(({ boundary, subUnits }) => {
+        const part = partOf(config, boundary);
+        const isInside = (file: string): boolean =>
+          owners.get(file) === boundary && !isModuleHierarchyFile(file) && subUnits.includes(part(file));
+        return {
+          ...architectureFinding(
+            `inside:${boundary}:${subUnits.join('+')}`,
+            `${subUnits.join(', ')} in ${boundary} depend on each other in a circle, which requireResolvedBoundaries forbids`,
+          ),
+          ...sitesOf((file, target) => part(file) !== part(target) && isInside(file) && isInside(target)),
+          score: subUnits.length,
+        };
+      }),
     ...report.boundaryLimits.map(({ boundary, kind, observed, limit }) => ({
       ...architectureFinding(
         `limit:${boundary}:${kind}`,

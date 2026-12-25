@@ -10,6 +10,7 @@ import {
   isUnnamed,
   type FunctionRow,
 } from '../../storage/function-rows.js';
+import { isModuleHierarchyFile } from '../graph/boundary-parts.js';
 import { loadCycles, type DependencyCycle } from '../graph/cycles.js';
 import { closestCopies, LEAST_COPIED_TOKENS, NEAR_COPY } from './copies.js';
 import { affectedFiles, type AffectedFile } from './affected-files.js';
@@ -101,6 +102,7 @@ export function review(db: ScipDatabase, { base = 'HEAD', coverage, ...selection
   const compared = (former: readonly Finding[], now: readonly Finding[]): ReviewFinding[] =>
     comparedFindings(former, now).filter((finding) => finding.change !== 'same' || touchesChange(finding));
   const tested = coverage ? functionCoverage(db, files, coverage) : undefined;
+  const onlyConnects = (file: string): boolean => isModuleHierarchyFile(db, file);
   const findings = [
     ...complexityChanges(db, functions),
     ...unfinishedChanges(functions),
@@ -111,8 +113,8 @@ export function review(db: ScipDatabase, { base = 'HEAD', coverage, ...selection
     ),
     ...cycleChanges(scope.loadsAmong(before.imports), scope.loadsAmong(everyImport), scope),
     ...compared(
-      architectureFindings(before.files, before.imports, architecture),
-      architectureFindings(present, everyImport, architecture),
+      architectureFindings(before.files, before.imports, architecture, onlyConnects),
+      architectureFindings(present, everyImport, architecture, onlyConnects),
     ),
     ...riskFindings(tested?.rows ?? []).map((finding) => ({
       ...finding,

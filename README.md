@@ -29,8 +29,8 @@ What leads to it, besides 90 uses in tests
   doWatch()  packages/runtime-core/src/apiWatch.ts:149
     watchEffect()  :59
     watchSyncEffect()  :79
-      useModel()  packages/runtime-core/src/helpers/useModel.ts:20
-    watch()  :134
+      useModel()  packages/runtime-core/src/helpers/useModel.ts:9
+    watch()  :95
       createWatcher()  packages/runtime-core/src/componentOptions.ts:849
      …
 

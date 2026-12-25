@@ -2,6 +2,7 @@ import type { ScipDatabase } from '../../storage/db.js';
 import { projectImports, type FileImport } from '../../storage/file-imports.js';
 import { complexityPoints, FUNCTION_TRAITS, functionsWhere, type FunctionRow } from '../../storage/function-rows.js';
 import { latestCommits, type ChangedTogether } from '../../analysis/git-history.js';
+import { isModuleHierarchyFile } from '../graph/boundary-parts.js';
 import { loadCycles } from '../graph/cycles.js';
 import { wayOut } from '../graph/untangle.js';
 import { hiddenCouplings } from './hidden-couplings.js';
@@ -87,6 +88,7 @@ export function health(db: ScipDatabase, { coverage, only, ...selection }: Healt
       documents.map(({ path }) => path),
       everyImport,
       db.config.architecture,
+      (file) => isModuleHierarchyFile(db, file),
     ),
     ...circles.map((circle) => cycleFinding(circle, wayOut(db, circle.files, loads))),
     ...complexityFindings(

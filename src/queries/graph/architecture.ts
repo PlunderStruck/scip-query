@@ -4,7 +4,7 @@ import type { ArchitectureConfig } from '../../domain/config-types.js';
 import { matchesPathGlob } from '../../domain/path-glob.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { indexedDocumentPaths } from '../../storage/scip-documents.js';
-import { getDefinitionsForFile } from '../../symbols/definition-catalog.js';
+import { directoryOf, isModuleHierarchyFile, partOf } from './boundary-parts.js';
 import { testBoundaryViolations, type TestBoundaryViolation } from './test-boundary-policy.js';
 import { fileGraph } from '../../symbols/file-dep-graph.js';
 import { architectureBoundaryForFile } from '../../domain/architecture-config.js';
@@ -277,7 +277,7 @@ export function analyzeArchitectureGraph(
       filesByBoundary,
       opts.isModuleHierarchyFile,
       config.requireResolvedBoundaries === true,
-      (name) => config.boundaries.find((boundary) => boundary.name === name)?.subUnits ?? 'directory',
+      (boundary) => partOf(config, boundary),
     ),
     coverage: {
       totalFiles: mappedFiles + unmappedFiles.length + ambiguousFiles.length,
@@ -375,23 +375,6 @@ function qualifyBrokenImports(
   const owners = new Set(owned.map(({ owner }) => owner));
   report.staleAllowances = report.staleAllowances.filter((allowance) => !owners.has(allowance.from));
   report.coverage.brokenImports = owned.map(({ file, line, specifier }) => ({ file, line: line + 1, specifier }));
-}
-
-/**
- * True when a file exists to wire modules together rather than to hold logic:
- * a test, a structural entry point, or a barrel that only re-exports.
- *
- * The barrel test is deliberately content-aware. `classifyFile` decides
- * "barrel" from the path alone, which labels any `index.ts` a barrel — including
- * modules like `src/language-parsers/index.ts` that carry real caching logic.
- * Excluding those by name hides genuine cycles, so a barrel only counts as
- * bookkeeping when the index records no definitions of its own inside it.
- */
-function isModuleHierarchyFile(db: ScipDatabase, file: string): boolean {
-  const kind = classifyFile(file);
-  if (kind === 'test' || kind === 'entry') return true;
-  if (kind !== 'barrel') return false;
-  return getDefinitionsForFile(db, file).length === 0;
 }
 
 /**
@@ -554,12 +537,12 @@ function detectCoarseBoundaries(
   filesByBoundary: ReadonlyMap<string, ReadonlySet<string>>,
   isModuleHierarchyFile: (file: string) => boolean = pathModuleHierarchyFile,
   violatesPolicy = false,
-  granularityFor: (boundary: string) => 'directory' | 'file' = () => 'directory',
+  partsOf: (boundary: string) => (file: string) => string = () => directoryOf,
 ): ArchitectureCoarseBoundary[] {
   const findings: ArchitectureCoarseBoundary[] = [];
 
   for (const [boundary, members] of filesByBoundary) {
-    const subUnitOf = granularityFor(boundary) === 'file' ? (file: string) => file : directoryOf;
+    const subUnitOf = partsOf(boundary);
     const considered = [...members].filter((file) => !isModuleHierarchyFile(file));
     if (considered.length < 2) continue;
     const { edges, subGraph } = coarseBoundarySubgraph(fileGraph, considered, subUnitOf);
@@ -690,12 +673,6 @@ function boundaryLimits(
 function pathModuleHierarchyFile(file: string): boolean {
   const kind = classifyFile(file);
   return kind === 'test' || kind === 'entry';
-}
-
-/** A file's default sub-unit is its containing directory. */
-function directoryOf(file: string): string {
-  const cut = file.lastIndexOf('/');
-  return cut === -1 ? '.' : file.slice(0, cut);
 }
 
 function boundaryEdgeKey(from: string, to: string): string {

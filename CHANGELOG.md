@@ -74,6 +74,7 @@ This version replaces most of the tool. It has 13 commands instead of 81, one fo
 - `similar` finds repeated code in every kind of function and component. It takes a file, a symbol, or two symbols to compare.
 - `map` draws the parts of a project from its folders and packages, with or without architecture rules, names what others use most of each, and where the project starts.
 - `architecture` follows folders and simple patterns, and does not demand a boundary for tests.
+- `health` and `review` report circles inside a boundary too when `requireResolvedBoundaries` is set. A boundary without a row in `allowedDependencies` no longer counts against the tests of its code.
 - Python and Rust projects get better entry points, and fewer false findings in `dead`.
 
 ### Output

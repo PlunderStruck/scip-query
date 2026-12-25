@@ -55,7 +55,13 @@ More rules, all off unless you set them:
 
 `subUnits` on a boundary says what `requireResolvedBoundaries` looks at inside it: `"directory"` (the default) or `"file"`.
 
-Tests may depend on anything. The tool knows the usual names of test files, and `testPaths` adds more.
+The tool knows the usual names of test files, and `testPaths` adds more. A test needs no boundary, counts for no limit and closes no circle. What it may depend on goes by its place:
+
+- A test in the folders of a boundary keeps to the row of that boundary.
+- When a file such as `pay.test.ts` in one of the `testPaths` tests a single file, it may use what the boundary of that file may use, also through others, and what may use that boundary.
+- Any other test may depend on anything.
+
+`architecture` lists tests that go beyond that. `health` and `review` leave them out.
 
 ## Code that something outside uses
 
