@@ -154,7 +154,7 @@ test('trace stops at the room it has, and counts what it leaves out', async () =
 });
 
 test('trace between two places finds every way, or the shortest there is room for, or the nearest place that leads to both', async () => {
-  await checkProgramsWith(fc.integer({ min: 0, max: 12 }), (program, room) => {
+  await checkProgramsWith(fc.integer({ min: 1, max: 12 }), (program, room) => {
     const calls = new Calls(program);
     /** The steps of all ways from one place to another, with the length of the shortest way that takes each. */
     const steps = (from: Unit, to: Unit): Map<Edge, number> => {
@@ -208,12 +208,15 @@ test('trace between two places finds every way, or the shortest there is room fo
         expect(edges(ways)).toEqual([...all.keys()].sort());
 
         const some = traceBetween(program.db, first.selector, second.selector, { room })!;
+        expect([some.relation, some.isNear]).toEqual([relation, false]);
         const shown = edges(some.ways);
         const shortest = Math.min(...all.values());
         const lengths = shown.map((edge) => all.get(edge)!);
         expect(lengths.filter((length) => length === shortest).length).toBeGreaterThanOrEqual(shortest);
         expect(Math.max(...lengths)).toBeLessThanOrEqual(2 * shortest);
         expect(shown.length).toBeLessThanOrEqual(Math.max(room, shortest));
+        // So little leads there that it knows of ways it does not show.
+        if (program.units.length < 25 * room) expect(some.complete).toBe(shown.length === all.size);
         if (some.complete) expect(shown).toEqual(edges(ways));
         // It ends nowhere but at the end, unless the rest stands elsewhere.
         for (const { place, node } of rowsOf(calls, from, some.ways))
@@ -267,7 +270,7 @@ test('trace from a place to a file names what the ways end at in it', async () =
 test('whoever calls through an interface leads to every class behind it, also when they are too many to list for each', async () => {
   const shapes = fc.record({
     /** Classes that implement it, the methods of which call nothing. */
-    classes: fc.integer({ min: 1, max: 5 }),
+    classes: fc.oneof(fc.integer({ min: 1, max: 5 }), fc.integer({ min: 9, max: 14 })),
     /** Functions that call it on a value of the interface, and on one of the first class. */
     open: fc.integer({ min: 0, max: 45 }),
     sure: fc.integer({ min: 0, max: 3 }),
@@ -315,6 +318,148 @@ test('whoever calls through an interface leads to every class behind it, also wh
     { numRuns: RUNS },
   );
 });
+
+test('a way that goes through a member of many classes only counts when there is no other', async () => {
+  const shapes = fc.record({
+    /** Classes that declare the member, on both sides of what is too many. */
+    classes: fc.integer({ min: 1, max: 16 }),
+    /** Interfaces below each other, the last of which the classes implement. */
+    bases: fc.integer({ min: 1, max: 3 }),
+    /** Functions on a way of plain calls, or none. */
+    plain: fc.option(fc.integer({ min: 3, max: 6 }), { nil: 0 }),
+  });
+  await fc.assert(
+    fc.asyncProperty(shapes, async ({ classes, bases, plain }) => {
+      const last = `Sink${bases - 1}`;
+      const lines = [
+        ...Array.from(
+          { length: bases },
+          (_, at) => `interface Sink${at}${at > 0 ? ` extends Sink${at - 1}` : ''} { write(): void }`,
+        ),
+        ...Array.from(
+          { length: classes },
+          (_, at) => `export class File${at} implements ${last} { write() { ${at === 0 ? 'end();' : ''} } }`,
+        ),
+        'export function end() {}',
+        `export function put(sink: Sink0) { sink.write(); }`,
+        `export function begin(sink: Sink0) { put(sink); ${plain > 0 ? 'step1();' : ''} }`,
+        ...Array.from(
+          { length: plain },
+          (_, at) => `function step${at + 1}() { ${at + 1 < plain ? `step${at + 2}` : 'end'}(); }`,
+        ),
+      ];
+      await withProject({ 'src/main.ts': `${lines.join('\n')}\n` }, (db) => {
+        const open = 'put() > File0.write() > end()';
+        const sure = [...Array.from({ length: plain }, (_, at) => `step${at + 1}()`), 'end()'].join(' > ');
+        // The other interfaces declare it again as well.
+        const isMany = bases - 1 + classes > 10;
+        const both = [open, ...(plain > 0 ? [sure] : [])].join(', ');
+        expect(wayTo(db, 'begin', 'end')).toEqual(['leads', isMany && plain > 0 ? sure : both]);
+      });
+    }),
+    { numRuns: RUNS },
+  );
+});
+
+test('however many call an interface and stand behind it, the shortest ways through it are found', async () => {
+  const shapes = fc.record({
+    classes: fc.integer({ min: 1, max: 14 }),
+    callers: fc.integer({ min: 1, max: 4 }),
+    room: fc.integer({ min: 2, max: 80 }),
+  });
+  await fc.assert(
+    fc.asyncProperty(shapes, async ({ classes, callers, room }) => {
+      const numbered = (count: number, line: (at: number) => string): string[] =>
+        Array.from({ length: count }, (_, at) => line(at));
+      const lines = [
+        'interface Sink { write(): void }',
+        ...numbered(classes, (at) => `export class File${at} implements Sink { write() { end(); } }`),
+        'export function end() {}',
+        ...numbered(callers, (at) => `function put${at}(sink: Sink) { sink.write(); }`),
+        `export function begin(sink: Sink) { ${numbered(callers, (at) => `put${at}(sink);`).join(' ')} }`,
+      ];
+      await withProject({ 'src/main.ts': `${lines.join('\n')}\n` }, (db) => {
+        const all = callers + callers * classes + classes;
+        const whole = traceBetween(db, 'begin', 'end')!;
+        expect([whole.relation, whole.complete, sizeOf(whole.ways)]).toEqual(['leads', true, all]);
+        const { relation, complete, ways } = traceBetween(db, 'begin', 'end', { room })!;
+        const size = sizeOf(ways);
+        expect([relation, complete]).toEqual(['leads', size === all]);
+        // What stands elsewhere has a row there with what comes next.
+        for (const ends of endsOf(ways)) expect(ends).toBe('end()');
+        expect(size).toBeGreaterThanOrEqual(Math.min(classes <= 10 ? all : 3, room, 3));
+        expect(size).toBeLessThanOrEqual(Math.max(room, 3));
+      });
+    }),
+    { numRuns: RUNS },
+  );
+});
+
+test('a trace between two places says when so much leads there that it only looked at what is near', async () => {
+  const shapes = fc.record({
+    crowd: fc.integer({ min: 0, max: 400 }),
+    steps: fc.integer({ min: 1, max: 9 }),
+    room: fc.integer({ min: 1, max: 3 }),
+    isMain: fc.boolean(),
+  });
+  await fc.assert(
+    fc.asyncProperty(shapes, async ({ crowd, steps, room, isMain }) => {
+      const names = [...Array.from({ length: steps }, (_, at) => `step${at}`), 'end'];
+      const files = {
+        'src/end.ts': 'export function end() {}\n',
+        'src/crowd.ts': `import { end } from './end.js';\n${Array.from({ length: crowd }, (_, at) => `export function user${at}() { end(); }\n`).join('')}`,
+        'src/steps.ts': `import { end } from './end.js';\n${names
+          .slice(0, -1)
+          .map((name, at) => `export function ${name}() { ${names[at + 1]}(); }\n`)
+          .join('')}`,
+        'src/main.ts': isMain
+          ? "import { end } from './end.js';\nimport { step0 } from './steps.js';\nexport function main() { step0(); end(); }\n"
+          : '',
+      };
+      await withProject(files, (db) => {
+        const whole = traceBetween(db, 'step0', 'end')!;
+        expect([whole.relation, whole.isNear, whole.complete]).toEqual(['leads', false, true]);
+        // The end, all that calls it, and all of the way but where it begins.
+        const looked = 1 + crowd + (steps - 1) + Number(isMain);
+        const isFound = steps <= 4 || looked <= room * 125;
+        const near = traceBetween(db, 'step0', 'end', { room })!;
+        const { relation, isNear, complete, start } = near;
+        if (isFound) expect([relation, isNear]).toEqual(['leads', false]);
+        else
+          expect([relation, isNear, complete, start?.name]).toEqual([
+            ...(isMain ? ['common', true, false, 'main()'] : ['none', true, false, undefined]),
+          ]);
+      });
+    }),
+    { numRuns: RUNS },
+  );
+});
+
+test('ways lead through tests only from a test', async () => {
+  await fc.assert(
+    fc.asyncProperty(fc.array(fc.boolean(), { minLength: 2, maxLength: 7 }), async (inTests) => {
+      const fileOf = (at: number): string => (inTests[at] ? `tests/step${at}.test` : `src/step${at}`);
+      const files = inTests.map((_, at) => {
+        const isLast = at === inTests.length - 1;
+        const loaded = isLast ? '' : `import { step${at + 1} } from '../${fileOf(at + 1)}.js';\n`;
+        return [`${fileOf(at)}.ts`, `${loaded}export function step${at}() { ${isLast ? '' : `step${at + 1}();`} }\n`];
+      });
+      await withProject(Object.fromEntries(files), (db) => {
+        const steps = inTests.map((_, at) => `step${at}()`);
+        const isOnlyTested = inTests.some((isTest, at) => isTest && inTests[at + 1] === false);
+        const isLed = inTests[0] || !isOnlyTested;
+        const [first, last] = [steps[0]!, steps.at(-1)!];
+        expect(wayTo(db, first, last)).toEqual(isLed ? ['leads', steps.slice(1).join(' > ')] : ['none', '']);
+      });
+    }),
+    { numRuns: RUNS },
+  );
+});
+
+const sizeOf = (nodes: readonly TraceNode[]): number => nodes.reduce((sum, { next }) => sum + 1 + sizeOf(next), 0);
+/** Where the ways of a tree end, but for those that go on elsewhere in it. */
+const endsOf = (nodes: readonly TraceNode[]): string[] =>
+  nodes.flatMap(({ name, next, omitted }) => (next.length > 0 ? endsOf(next) : omitted > 0 ? [] : [name]));
 
 /** How one leads to the other, and by which steps: `a() > b()`, with a comma between ways. */
 function wayTo(db: ScipDatabase, from: string, to: string): [relation: string, ways: string] {

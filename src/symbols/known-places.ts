@@ -33,5 +33,6 @@ const isKnown = (db: ScipDatabase, { kind, id, symbol }: Place): boolean =>
 
 const USED = createPerDbCache<number, boolean>();
 
-const isUsed = (db: ScipDatabase, symbolId: number): boolean =>
+/** Whether something uses a symbol by its name. */
+export const isUsed = (db: ScipDatabase, symbolId: number): boolean =>
   USED.get(db, symbolId, () => db.get('SELECT 1 FROM mentions WHERE symbol_id = ? AND role = 0', symbolId) != null);

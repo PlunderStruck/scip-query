@@ -274,8 +274,13 @@ export interface TraceBetween {
   start: Traced | null;
   /** The ways from what comes first, in the order of the code. */
   ways: TraceNode[];
-  /** Whether these are all the ways, and not only the shortest. */
+  /** Whether these are all the ways of their kind, and not only the shortest. */
   complete: boolean;
+  /**
+   * So much leads to one of the two that only what is near was looked at. Something farther away may lead from one to the
+   * other, or for `led` from the first to the second as well.
+   */
+  isNear: boolean;
 }
 
 /** How one place in the code leads to another. Null when one of the two is nothing. `room` is the number of steps to show. */
@@ -287,18 +292,62 @@ export function traceBetween(
 ): TraceBetween | null {
   const [from, to] = [resolvePlace(db, first), resolvePlace(db, second)];
   if (!from || !to) return null;
-  const between = { from: described(from), to: described(to) };
-  for (const along of ['likely', 'calls', 'all'] as const) {
-    const [toSecond, toFirst] = [new Ways(db, to, from, along, room), new Ways(db, from, to, along, room)];
-    if (toSecond.exist) return { ...between, relation: 'leads', start: between.from, ...toSecond.fromGoal() };
-    if (toFirst.exist) return { ...between, relation: 'led', start: between.to, ...toFirst.fromGoal() };
-    const isOne = isWithin(from, to) || isWithin(to, from);
-    const common = along === 'all' && !isOne ? nearest(toFirst, toSecond) : null;
-    if (!common) continue;
-    const ways = [...toFirst.shortestFrom(common), ...toSecond.shortestFrom(common)];
-    return { ...between, relation: 'common', start: described(common), ways, complete: false };
+  const search = new Search(db, from, to, room);
+  for (const [relation, along] of ORDER) {
+    const found = search.along(relation, along);
+    if (found) return found;
   }
-  return { ...between, relation: 'none', start: null, ways: [], complete: true };
+  return search.both;
+}
+
+/** A way that only reads or loads something says less than one of calls that goes the other way around. */
+const ORDER = [
+  ['leads', 'likely'],
+  ['leads', 'calls'],
+  ['led', 'likely'],
+  ['led', 'calls'],
+  ['leads', 'all'],
+  ['led', 'all'],
+] as const;
+
+/** Looks for ways between two places, both ways around. */
+class Search {
+  readonly #between: Pick<TraceBetween, 'from' | 'to'>;
+  readonly #above: { leads: Above; led: Above };
+  /** The last ways that were looked for in both directions. */
+  readonly #ways: { leads?: Ways; led?: Ways } = {};
+
+  constructor(
+    private readonly db: ScipDatabase,
+    private readonly from: Place,
+    private readonly to: Place,
+    private readonly room: number,
+  ) {
+    this.#between = { from: described(from), to: described(to) };
+    this.#above = { leads: new Above(db, from), led: new Above(db, to) };
+  }
+
+  /** The ways in one direction by steps of one kind. */
+  along(relation: 'leads' | 'led', along: Along): TraceBetween | null {
+    const [start, end] = relation === 'leads' ? [this.from, this.to] : [this.to, this.from];
+    const ways = new Ways(this.db, end, start, this.#above[relation], along, this.room);
+    this.#ways[relation] = ways;
+    if (!ways.exist) return null;
+    const isNear = relation === 'led' && this.#ways.leads!.isNear;
+    return { ...this.#between, relation, start: described(start), ...ways.fromGoal(), isNear };
+  }
+
+  /** The ways to both from what is closest to them. */
+  get both(): TraceBetween {
+    const leads = this.#ways.leads!;
+    const led = this.#ways.led!;
+    const isNear = leads.isNear || led.isNear;
+    const isOne = isWithin(this.from, this.to) || isWithin(this.to, this.from);
+    const common = isOne ? null : nearest(led, leads);
+    if (!common) return { ...this.#between, relation: 'none', start: null, ways: [], complete: !isNear, isNear };
+    const ways = [...led.shortestFrom(common), ...leads.shortestFrom(common)];
+    return { ...this.#between, relation: 'common', start: described(common), ways, complete: false, isNear };
+  }
 }
 
 /** The place with the shortest ways to both. */
@@ -321,6 +370,12 @@ interface Reached {
   steps: Step[];
 }
 
+/** A place on a way, and what somebody calls to get there: the place itself, or the member of an interface that it stands behind. */
+interface Target {
+  place: Place;
+  called: Place;
+}
+
 /** A step on a way, with where it goes out from. */
 type Leg = readonly [from: Reached, step: Step];
 
@@ -339,8 +394,42 @@ class Chosen {
   from = ({ id }: Place): Step[] => this.#steps.get(id) ?? [];
 }
 
+/** What leads to places on the ways from a goal, each asked for once. */
+class Above {
+  readonly #known = new Map<string, Steps>();
+
+  constructor(
+    private readonly db: ScipDatabase,
+    private readonly goal: Place,
+  ) {}
+
+  of(places: readonly Place[]): ReadonlyMap<string, Steps> {
+    const fresh = places.filter(({ id }) => !this.#known.has(id));
+    if (fresh.length > 0)
+      for (const [id, steps] of stepsAbove(this.db, fresh, { goal: this.goal })) this.#known.set(id, steps);
+    return this.#known;
+  }
+}
+
 /** Ways that are this much longer than the shortest one still say something, or up to twice as long as a short one. */
 const LONGER = 3;
+/**
+ * Places looked at for each step there is room for. In large projects a logger or an event leads from anything to
+ * anything, and a way through those says nothing.
+ */
+const PLACES = 125;
+/** With no more places than this for each step, the search goes on past the ways to show, to tell whether there are others. */
+const LITTLE = 25;
+/** Ways of so few steps are always found. */
+const SHORT = 4;
+/** What calls a member of an interface may run any class behind it. With little room so many of them are enough. */
+const BEHIND = 10;
+
+/**
+ * `calls`: reading a value that holds a function says less than a call does. `likely`: nor do properties that much else
+ * fills, or members that many classes declare.
+ */
+type Along = 'likely' | 'calls' | 'all';
 
 /** Everything that leads to a place. When `goal` is among it, only what is on ways from there, and with little `room` only on short ones. */
 class Ways {
@@ -349,19 +438,25 @@ class Ways {
   readonly #starts: Reached[] = [];
   /** Longer ways than this are not looked for. */
   #longest = Infinity;
+  /** Whether more leads here than was looked at. */
+  isNear = false;
+  /** For how many places what calls a base of theirs was noted. */
+  readonly #behind = new Map<string, number>();
+  /** Whether there may be more ways than those that were looked for. */
+  #isCut = false;
 
   constructor(
     private readonly db: ScipDatabase,
     private readonly end: Place,
     private readonly goal: Place,
-    /** `calls`: reading a value that holds a function says less than a call does. `likely`: nor by properties that much else fills. */
-    private readonly along: 'likely' | 'calls' | 'all',
+    private readonly above: Above,
+    private readonly along: Along,
     private readonly room: number,
   ) {
     // Ways to a file or a class end at what they use of it.
     let level = [end, ...(end.isFunction ? [] : placesIn(db, end))];
     for (const place of level) this.reached.set(place.id, { place, distance: 0, steps: [] });
-    for (let distance = 1; level.length > 0 && distance <= this.#longest; distance++) {
+    for (let distance = 1; level.length > 0 && this.#goesOn(distance); distance++) {
       const found = this.#oneFurther(level, distance);
       const starts = found.filter((one) => begins(one, goal));
       if (starts.length > 0 && !this.exist && room !== Infinity) this.#longest = distance + Math.min(distance, LONGER);
@@ -369,10 +464,22 @@ class Ways {
       // A way that comes back to where it began is another way from there.
       level = found.filter((one) => !starts.includes(one)).map(({ place }) => place);
     }
+    this.#isCut ||= level.length > 0;
   }
 
   get exist(): boolean {
     return this.#starts.length > 0;
+  }
+
+  /** Whether to look for ways of so many steps. */
+  #goesOn(distance: number): boolean {
+    const looked = this.reached.size / this.room;
+    const isEnough = looked > PLACES && (this.exist || distance > SHORT);
+    if (isEnough) {
+      this.isNear = true;
+      this.#longest = Math.min(this.#longest, distance - 1);
+    }
+    return distance <= this.#longest || looked <= LITTLE;
   }
 
   /** Notes each step from somewhere to these places. Returns what was not reached before. */
@@ -380,38 +487,62 @@ class Ways {
     const found: Reached[] = [];
     const passed = new Set<string>();
     // A call of an interface is one step to each class behind it, however many go through it.
-    let targets = level.map((place) => ({ place, called: place }));
+    let targets: Target[] = level.map((place) => ({ place, called: place }));
     while (targets.length > 0) {
-      const members = targets.map(({ called }) => called);
-      const above = stepsAbove(this.db, members, { apart: this.goal });
-      const into = targets.flatMap(({ place, called }) =>
-        above
-          .get(called.id)!
-          .steps.filter((step) => this.#counts(step, called))
-          .map((step) => ({ step, place, called })),
-      );
+      const into = this.#stepsInto(targets);
       targets = [];
       for (const { step, place, called } of into) {
         const pass = `${step.to.id} ${place.id}`;
         if (passed.has(pass)) continue;
         passed.add(pass);
-        if (step.relationship === 'base' && !isWithin(step.to, this.goal)) targets.push({ place, called: step.to });
-        else this.#note({ ...step, ...(called !== place && through(called)) }, place, distance, found);
+        const isBase = step.relationship === 'base' && !isWithin(step.to, this.goal);
+        if (!isBase) this.#note({ ...step, ...(called !== place && through(called)) }, place, distance, found);
+        else if (this.#isFollowed(step.to)) targets.push({ place, called: step.to });
       }
     }
     return found;
   }
 
+  #stepsInto(targets: readonly Target[]): (Target & { step: Step })[] {
+    const above = this.above.of(targets.map(({ called }) => called));
+    return targets.flatMap((target) =>
+      above
+        .get(target.called.id)!
+        .steps.filter((step) => this.#counts(step, target.called))
+        .map((step) => ({ ...target, step })),
+    );
+  }
+
+  /** Whether to note what calls a base for one more place. Without that only ways are missing that are no shorter than others. */
+  #isFollowed({ id }: Place): boolean {
+    const count = (this.#behind.get(id) ?? 0) + 1;
+    this.#behind.set(id, count);
+    if (count <= BEHIND || this.room === Infinity) return true;
+    this.#isCut = true;
+    return false;
+  }
+
   /** Whether a step above a place belongs on a way to the end. */
-  #counts({ to, relationship, shared, only }: Step, called: Place): boolean {
-    if (isWithin(to, this.end)) return false;
+  #counts(step: Step, called: Place): boolean {
+    const { to, relationship, only } = step;
+    if (this.#staysThere(step, called)) return false;
     // What hands it over is a step of its own.
-    if (only && !isWithin(to, this.goal)) return false;
-    if (shared && this.along === 'likely' && !isWithin(to, this.goal)) return false;
-    if (relationship === 'path') return this.along === 'all';
-    // Whoever calls something decorated does not run its decorators.
-    if (relationship === 'decorates') return this.along === 'all' || isWithin(to, this.goal);
-    return this.along === 'all' || relationship !== 'use' || called.isFunction;
+    if (!isWithin(to, this.goal) && (only || this.#saysLittle(step))) return false;
+    return this.along === 'all' || (relationship !== 'path' && (relationship !== 'use' || called.isFunction));
+  }
+
+  /** Whether a step goes to nothing but what a way has already. */
+  #staysThere({ to, relationship }: Step, called: Place): boolean {
+    // Code in the end that somebody else may call can lead back to it.
+    if (isWithin(to, this.end) && to.id !== this.goal.id && !to.isInFunction) return true;
+    // The function around it is on a way by itself.
+    return relationship === 'part' && !!called.isInFunction && called.id !== this.end.id;
+  }
+
+  /** Of a step that a way does not begin with: whether what comes before it need not lead any farther. */
+  #saysLittle({ relationship, shared, isOneOfMany }: Step): boolean {
+    if (relationship === 'decorates') return this.along !== 'all';
+    return this.along === 'likely' && !!(shared || isOneOfMany);
   }
 
   #note(step: Step, to: Place, distance: number, found: Reached[]): void {
@@ -449,7 +580,7 @@ class Ways {
           return { ...node, next: this.#tree(place, chosen, shown) };
         }),
       ],
-      complete: this.#longest === Infinity && chosen.size === legs.length,
+      complete: !this.#isCut && chosen.size === legs.length,
     };
   }
 

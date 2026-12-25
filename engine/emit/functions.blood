@@ -33,7 +33,8 @@ const BLANK: u32 = 16
 /// It does nothing yet, and says so: it throws that it is not implemented, or a comment has a TODO.
 const UNFINISHED: u32 = 32
 
-/// Functions without a name are only worth a row from this size or this many paths on.
+/// Functions without a name are only worth a row from this size or this many paths on, or in what a class field starts
+/// with, where they tell what waits from what runs with the constructor.
 const NAMELESS_TOKENS: u32 = 30
 const NAMELESS_PATHS: u32 = 3
 /// From here on a function's points are kept.
@@ -258,7 +259,7 @@ fn Reader.measure(mut r: Reader, u: project.Unit, lines: project.Lines, id: u32,
     let from = from_offset(all, b.lo)
     let to = from_offset(all, b.hi)
     let tokens = (to - from).to_u32()
-    if !named && tokens < NAMELESS_TOKENS && paths.cyclomatic < NAMELESS_PATHS { return }
+    if !named && tokens < NAMELESS_TOKENS && paths.cyclomatic < NAMELESS_PATHS && !starts_field(u, id) { return }
     let up = held_by(u, id).1
     let held = u.bound.of[id.to_u64()]
     let decl = if held != 0 { held } else if nodes[up.to_u64()].kind is .VarDecl | .PropertyAssignment | .Property | .Assignment { u.bound.of[up.to_u64()] } else { 0 }
@@ -272,6 +273,18 @@ fn Reader.measure(mut r: Reader, u: project.Unit, lines: project.Lines, id: u32,
         lo: n.lo, hi: n.hi, decl, name, traits, cyclomatic: paths.cyclomatic, cognitive: paths.cognitive, points, tokens,
         whole: hash_tokens(all, first, to), body: hash_tokens(all, from, to), shape: shape.0, sketch: shape.1,
     })
+}
+
+/// Whether the outermost function around some code is itself, and a class field starts with it.
+fn starts_field(u: project.Unit, id: u32) -> bool {
+    let at = u.bound.parent[id.to_u64()]
+    while at != 0 {
+        let kind = u.tree.nodes[at.to_u64()].kind
+        if kind is .Property { return true }
+        if kind is .Function | .FunctionExpression | .Arrow | .Method | .Getter | .Setter | .Constructor | .StaticBlock | .Decorator { return false }
+        at = u.bound.parent[at.to_u64()]
+    }
+    false
 }
 
 fn from_offset(all: [Token], at: u32) -> u64 {

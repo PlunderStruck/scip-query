@@ -19,6 +19,8 @@ export interface Step {
   through?: string;
   /** The call names a property that much else fills, so what leads to it says little of what comes before. */
   shared?: boolean | undefined;
+  /** The call names a member that many classes declare again, so it may run any of those. */
+  isOneOfMany?: boolean | undefined;
   /** Of all that leads to `to`, what hands it the function that it calls here. Others make it call something else. */
   only?: Step[] | undefined;
   /** Calls such as `router.post('/pay')` that the site stands in, within the place that uses the other. */
@@ -64,6 +66,7 @@ export class StepList {
       // One use that goes further is enough.
       ...(known && {
         shared: known.shared && step.shared,
+        isOneOfMany: known.isOneOfMany && step.isOneOfMany,
         only: known.only && step.only && merged([...known.only, ...step.only]),
       }),
     });

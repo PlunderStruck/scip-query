@@ -1,12 +1,15 @@
 /** What goes on to a place in the code. */
 import { classifyFile } from '../domain/file-kind.js';
 import type { ScipDatabase } from '../storage/db.js';
+import { callerAt, isField, makerOf, nameInClass } from './class-fields.js';
+import { hasManyBehind } from './dispatch-declarations.js';
 import { FileUsers } from './file-users.js';
 import { knownPlace, type KnownPlace } from './known-places.js';
-import { placeOfSymbol } from './place-contents.js';
+import { placeOfSymbol, startOf } from './place-contents.js';
 import { usersOf, type Site, type Use, type Users, type UsersOptions } from './place-users.js';
 import { isWithin, placesOf, type Place } from './places.js';
 import { StepList, type Step, type Steps } from './steps.js';
+import { isAccessor } from './symbol-parser.js';
 import { documentUses, isInvocation } from './symbol-references.js';
 
 /** Who calls, hands on or reads places. */
@@ -15,6 +18,7 @@ export function stepsAbove(db: ScipDatabase, places: readonly Place[], options: 
   const above = new Above(
     db,
     places.map((place) => [place, users.get(place.id)!]),
+    options.goal,
   );
   return new Map(places.map((place) => [place.id, above.of(place, users.get(place.id)!)]));
 }
@@ -42,6 +46,7 @@ class Above {
   constructor(
     private readonly db: ScipDatabase,
     all: readonly (readonly [target: Place, users: Users])[],
+    private readonly goal: Place | undefined,
   ) {
     const used = [...new Set(all.flatMap(([, { uses }]) => uses.map(({ symbol }) => symbol.symbolId)))];
     this.#classes = classesAmong(db, used);
@@ -58,12 +63,16 @@ class Above {
     if (target.kind === 'handed') tests += this.#addAround(steps, target);
     for (const base of through) {
       const site = { file: base.relativePath, line: base.startLine };
-      steps.add({ to: placeOfSymbol(this.db, base), relationship: 'base', site });
+      const isOneOfMany = hasManyBehind(this.db, base);
+      steps.add({ to: placeOfSymbol(this.db, base), relationship: 'base', site, isOneOfMany });
     }
     tests += this.#addUsers(steps, target, uses, putInto);
     if (target.kind === 'file' || target.kind === 'declaration') tests += this.#addFileUsers(steps, target, uses);
-    // Nobody here calls the property, so what is around has to do.
-    if (target.kind === 'given' && steps.all.length === 0) tests += this.#addAround(steps, target);
+    if (steps.all.length === 0) {
+      // Nobody here calls the property, so what is around has to do.
+      if (target.kind === 'given') tests += this.#addAround(steps, target);
+      else if (isField(this.db, target) && this.#startsSomething(target)) this.#addMaker(steps, target);
+    }
     return { steps: steps.all, decorators: [], packages: [], values: [], tests };
   }
 
@@ -71,7 +80,7 @@ class Above {
   #addUsers(steps: StepList, target: Place, uses: readonly Use[], putInto: Users['putInto']): number {
     let tests = 0;
     for (const { use, user } of this.#usedBy(uses, target)) {
-      if (isTest(use.file) && !isTest(target.file)) {
+      if (this.#isOnlyTest(use.file, target)) {
         tests += 1;
         continue;
       }
@@ -79,16 +88,27 @@ class Above {
       const only = isTarget ? undefined : this.#handing(target, putInto(use.symbol), user.place);
       const site = { file: use.file, line: use.line };
       const shared = use.shared && !only;
-      steps.add({ to: user.place, relationship: relationshipOf(use), site, within: user.within, shared, only });
+      const { isOneOfMany } = use;
+      const { place: to, within } = user;
+      steps.add({ to, relationship: relationshipOf(use), site, within, shared, isOneOfMany, only });
     }
     return tests;
+  }
+
+  /** Tests of the target are counted, unless ways from a test are looked for. */
+  #isOnlyTest(file: string, target: Place): boolean {
+    return isTest(file) && !isTest(target.file) && !(this.goal && isTest(this.goal.file));
   }
 
   /** The uses that lead to the target, each with the place it is in. */
   #usedBy(uses: readonly Use[], target: Place): { use: Use; user: KnownPlace }[] {
     const all = uses.flatMap((use) => {
       const user = this.#userOf(use, target);
-      return user ? [{ use, user }] : [];
+      const code = this.#codeAt(use).filter((one) => one.id !== user?.place.id && !isWithin(target, one));
+      return [...(user ? [user] : []), ...code.map((place) => ({ place, within: [] }))].map((one) => ({
+        use,
+        user: one,
+      }));
     });
     // `Menu.Item = MenuItem` is a step of its own, and whoever renders a `Menu.Item` leads to that.
     const between = new Set(
@@ -97,20 +117,40 @@ class Above {
     return all.filter(({ use }) => !between.has(use.symbol.symbolId));
   }
 
+  /** Code around a use that people know by another name, but which somebody may call from elsewhere. */
+  #codeAt(use: Use): Place[] {
+    const { goal } = this;
+    if (!goal) return [];
+    const inside = [this.#waitingAt(use), this.#placeAt(use)].filter((one) => one?.isFunction) as Place[];
+    // Where the goal is a function, or has one, around the code, that leads on already.
+    return inside.filter((one) => one.id === goal.id || !isWithin(one, goal));
+  }
+
   /** What is handed to a call, or fills a property, leads on from where that is. Returns the number of tests. */
   #addAround(steps: StepList, target: Place): number {
-    const { around, file, startLine } = target;
+    const { around, file, startLine, startChar } = target;
     if (!around) return 0;
-    const { place, within } = knownPlace(this.db, around);
+    const { place, within } = callerAt(this.db, around, { line: startLine, character: startChar });
     if (place.kind === 'file') return this.#addFileUsers(steps, target, []);
     steps.add({ to: place, relationship: 'part', site: { file, line: startLine }, within });
     return 0;
   }
 
+  #startsSomething(field: Place): boolean {
+    const { parts, direct, loads } = startOf(this.db, field).run;
+    return parts.length > 0 || loads.length > 0 || direct.some(({ form }) => isInvocation(form));
+  }
+
+  /** A field that nothing uses is there for what it starts, as with an effect or a subscription. */
+  #addMaker(steps: StepList, field: Place): void {
+    const site = { file: field.file, line: field.startLine };
+    steps.add({ to: makerOf(this.db, field), relationship: 'part', site, within: [nameInClass(field)] });
+  }
+
   /** Who runs the target with its file, or gets it with that. Returns the number of tests. */
   #addFileUsers(steps: StepList, target: Place, uses: readonly Use[]): number {
     const users = this.#files.of(target, uses);
-    const others = users.filter(({ site }) => isTest(target.file) || !isTest(site.file));
+    const others = users.filter(({ site }) => !this.#isOnlyTest(site.file, target));
     // A path in a build script says little beside what runs the file, or uses what it holds.
     const certain = others.filter(({ relationship }) => relationship !== 'path');
     const isKnown = certain.length > 0 || steps.all.length > 0;
@@ -134,7 +174,7 @@ class Above {
     const steps = new StepList();
     for (const site of sites) {
       const at = this.#putBy(target, site);
-      const { place, within } = knownPlace(this.db, at);
+      const { place, within } = callerAt(this.db, at, { line: site.line, character: site.character });
       // A `Tree` that renders a `Tree` passes on what it was given.
       if (place.id === id) continue;
       const call = documentUses(this.db, site.documentId).find(
@@ -167,12 +207,18 @@ class Above {
   #userOf(use: Use, target: Place): KnownPlace | null {
     const at = this.#placeAt(use);
     if (isWithin(at, target)) return null;
-    const user = knownPlace(this.db, at);
+    const user = this.#ownerOf(use, at);
     const { place } = user;
     if (isWithin(place, target) || (place.kind === 'declaration' && place.id === target.id)) return null;
     // `Menu.Item = MenuItem` names `Menu` only to add to it.
     if (!place.isFunction && isAddedTo(place, target)) return null;
     return isInvocation(use.form) || this.#isReadBy(use, target, place) ? user : null;
+  }
+
+  /** What runs in a class field runs with whoever makes the class. */
+  #ownerOf(use: Use, at: Place): KnownPlace {
+    const isRun = use.form !== 'decorator' && (isInvocation(use.form) || isAccessor(use.symbol.symbol));
+    return isRun ? callerAt(this.db, at, use) : knownPlace(this.db, at);
   }
 
   #isReadBy({ form, symbol }: Use, target: Place, place: Place): boolean {

@@ -3,6 +3,7 @@ import type { SymbolMatch } from '../domain/types.js';
 import type { ScipDatabase } from '../storage/db.js';
 import { loadsFrom, type FileLoad } from '../storage/file-imports.js';
 import { createPerDbCache } from '../storage/per-db-cache.js';
+import { isField, isRunByMaking } from './class-fields.js';
 import { holds, isWithin, nameWithin, placesOf, type Place, type Position } from './places.js';
 import { declarationsNamed } from './symbol-lookup.js';
 import { isFile, isKey, nameInFile } from './symbol-parser.js';
@@ -60,16 +61,54 @@ function partAround(place: Place, from: Place): Place | null {
   return part;
 }
 
-/** The same without what waits to be called: the methods of a class, or the functions and classes of a file. */
-export function runIn(db: ScipDatabase, place: Place): Contents {
+/**
+ * The same without what does not run there: the methods of a class, the functions and classes of a file, and what a field
+ * starts with, which whoever makes the class runs. `whole` keeps those.
+ */
+export function runIn(db: ScipDatabase, place: Place, { whole = false } = {}): Contents {
   const name = place.symbol?.symbol ?? '';
   const own = contentsOf(db, place);
-  if (name.endsWith('#')) return { ...own, parts: [] };
-  if (place.kind === 'file') return { ...own, parts: own.parts.filter((part) => !isWaiting(db, part)) };
-  if (!name.endsWith('`<constructor>`().') || !place.around) return own;
   // What the fields of a class start with is made before the constructor goes on.
-  return { ...own, direct: [...contentsOf(db, place.around).direct, ...own.direct] };
+  if (name.endsWith('`<constructor>`().') && place.around) return together([startingFields(db, place.around), own]);
+  if (whole) return own;
+  if (name.endsWith('#')) return startingFields(db, place);
+  if (isField(db, place)) return startOf(db, place).waiting;
+  if (place.kind === 'file') return { ...own, parts: own.parts.filter((part) => !isWaiting(db, part)) };
+  return own;
 }
+
+/** What the fields of a class start with. Its decorators and static blocks run with its file, before one is made. */
+function startingFields(db: ScipDatabase, owner: Place): Contents {
+  const { parts, direct } = contentsOf(db, owner);
+  const places = placesOf(db, owner.documentId, owner.file);
+  const inPlainFields = direct.filter((use) => {
+    const field = places.at(use);
+    return isField(db, field) && isRunByMaking(db, field, use);
+  });
+  const inOthers = parts.filter((part) => isField(db, part)).map((field) => startOf(db, field).run);
+  return together([{ parts: [], direct: inPlainFields, loads: [] }, ...inOthers]);
+}
+
+/** What a field starts with: what runs when one of its class is made, and what waits for whoever uses the field. */
+export function startOf(db: ScipDatabase, field: Place): { run: Contents; waiting: Contents } {
+  const all = contentsOf(db, field);
+  const isRun = (at: Position): boolean => isRunByMaking(db, field, at);
+  // `run` in `table = { run() { … } }` waits for whoever calls it by that name.
+  const isPart = ({ kind, startLine, startChar }: Place): boolean =>
+    kind !== 'declaration' && isRun({ line: startLine, character: startChar });
+  const those = (when: boolean): Contents => ({
+    parts: all.parts.filter((part) => isPart(part) === when),
+    direct: all.direct.filter((use) => isRun(use) === when),
+    loads: all.loads.filter((load) => isRun(load) === when),
+  });
+  return { run: those(true), waiting: those(false) };
+}
+
+const together = (all: readonly Contents[]): Contents => ({
+  parts: all.flatMap(({ parts }) => parts),
+  direct: all.flatMap(({ direct }) => direct),
+  loads: all.flatMap(({ loads }) => loads),
+});
 
 /** Functions, classes and tables of functions, and values such as `lazy(() => import('./page'))`, which load it once somebody needs them. */
 const isWaiting = (db: ScipDatabase, part: Place): boolean => part.kind === 'declaration' && !isMadeWithFile(db, part);
@@ -80,15 +119,18 @@ export const isMadeWithFile = (db: ScipDatabase, value: Place): boolean =>
 
 /** Whether code in a value, such as the functions of an object, calls something of the project outside of it, or loads a file. */
 export function goesOn(db: ScipDatabase, value: Place): boolean {
-  const { uses, loads } = allIn(db, value);
+  const { uses, loads } = allIn(db, value, runIn(db, value));
   if (loads.length > 0) return true;
   const inside = uses.filter(({ form }) => isInvocation(form));
   const declared = declarationsNamed(db, [...new Set(inside.map(({ symbol }) => symbol))]);
   return [...declared.values()].some((match) => !isWithin(placeOfSymbol(db, match), value));
 }
 
-function allIn(db: ScipDatabase, place: Place): { uses: DocumentUse[]; loads: FileLoad[] } {
-  const { parts, direct, loads } = contentsOf(db, place);
+function allIn(
+  db: ScipDatabase,
+  place: Place,
+  { parts, direct, loads } = contentsOf(db, place),
+): { uses: DocumentUse[]; loads: FileLoad[] } {
   const inside = parts.map((part) => allIn(db, part));
   return {
     uses: [...direct, ...inside.flatMap(({ uses }) => uses)],

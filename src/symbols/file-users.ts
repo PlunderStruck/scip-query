@@ -3,8 +3,9 @@ import { groupBy } from '../domain/group-by.js';
 import type { ScipDatabase } from '../storage/db.js';
 import { loadsOf, type FileLoad } from '../storage/file-imports.js';
 import { defaultsAmong, givenBy, unnamedExports, wholeUses, withThosePassingOn } from './file-loads.js';
-import { knownPlace, type KnownPlace } from './known-places.js';
-import { contentsOf, isMadeWithFile } from './place-contents.js';
+import { callerAt } from './class-fields.js';
+import type { KnownPlace } from './known-places.js';
+import { isMadeWithFile, runIn } from './place-contents.js';
 import type { Site, Use } from './place-users.js';
 import { isWithin, placesOf, type Place } from './places.js';
 import type { Step } from './steps.js';
@@ -44,7 +45,7 @@ export class FileUsers {
       .flatMap((load) => {
         const [use] = this.#usedAt(load, load.isCertain ? 'load' : 'path', target);
         if (!use || isRun) return use ?? [];
-        const around = contentsOf(this.db, use.user.place).direct;
+        const around = runIn(this.db, use.user.place, { whole: true }).direct;
         return givenBy(this.db, load, around)?.id === target.id ? use : [];
       });
     return [...loaded, ...this.#getting(target, uses)];
@@ -80,7 +81,7 @@ export class FileUsers {
 
   #usedAt(site: Site, relationship: FileUse['relationship'], target: Place, shared = false): FileUse[] {
     const at = placesOf(this.db, site.documentId, site.file).at(site);
-    return isWithin(at, target) ? [] : [{ site, relationship, user: knownPlace(this.db, at), shared }];
+    return isWithin(at, target) ? [] : [{ site, relationship, user: callerAt(this.db, at, site), shared }];
   }
 }
 

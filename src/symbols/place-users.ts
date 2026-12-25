@@ -1,7 +1,7 @@
 /** Who may run places: uses of their names, and calls of what they stand for in interfaces, base classes and properties. */
 import type { SymbolMatch } from '../domain/types.js';
 import type { ScipDatabase } from '../storage/db.js';
-import { calledAs, filledBy, type RelatedSymbols } from './dispatch-declarations.js';
+import { calledAs, filledBy, hasManyBehind, type RelatedSymbols } from './dispatch-declarations.js';
 import { isWithin, placesOf, type Place } from './places.js';
 import { isKey } from './symbol-parser.js';
 import { isInvocation, relayedCalls, symbolReferences, type SymbolReference } from './symbol-references.js';
@@ -13,6 +13,8 @@ export interface Use extends SymbolReference {
   certain: boolean;
   /** So much fills the property called here that what leads to the call says little of this. */
   shared: boolean;
+  /** So many classes declare the member called here that it may run any of those. */
+  isOneOfMany: boolean;
 }
 
 /** Where a function is put into a property. */
@@ -29,8 +31,11 @@ export interface Users {
 export interface UsersOptions {
   /** Also counts uses of everything declared in a place that is no function, such as the methods of a class. */
   whole?: boolean;
-  /** Whose members are steps of their own, however few call them. */
-  apart?: Place;
+  /**
+   * Where ways are looked for from. Its members are steps of their own, however few call them, and so is code that fills a
+   * property from inside a function, as in `return { load: () => read() }`. Otherwise only that function is, which runs first.
+   */
+  goal?: Place;
 }
 
 /** With more calls than this of a member of an interface, listing them for each class behind it says little of any of them. */
@@ -41,10 +46,10 @@ const FEW_FILLS = 3;
 export function usersOf(
   db: ScipDatabase,
   places: readonly Place[],
-  { whole = false, apart }: UsersOptions = {},
+  { whole = false, goal }: UsersOptions = {},
 ): Map<string, Users> {
   const targets = places.map((place) => targetOf(db, place, whole));
-  const users = new PlaceUsers(db, targets, new Set(apart && idsOf(targetOf(db, apart, true).symbols)));
+  const users = new PlaceUsers(db, targets, new Set(goal && idsOf(targetOf(db, goal, true).symbols)));
   return new Map(targets.map((target) => [target.id, users.of(target)]));
 }
 
@@ -86,7 +91,11 @@ class PlaceUsers {
   /** The properties each of them is put into. */
   readonly #into = new Map<number, Set<number>>();
 
-  constructor(db: ScipDatabase, targets: readonly Target[], apart: ReadonlySet<number>) {
+  constructor(
+    private readonly db: ScipDatabase,
+    targets: readonly Target[],
+    apart: ReadonlySet<number>,
+  ) {
     const code = targets.flatMap((target) => target.code);
     this.#filled = new Map(code.map((one) => [one.id, filledBy(db, one)]));
     const symbols = once(targets.flatMap((target) => target.symbols));
@@ -112,7 +121,10 @@ class PlaceUsers {
       this.#calledBy(once(properties.flatMap((one) => [one, ...this.#standingFor(one)])), new Set(idsOf(properties))),
     ];
     const own = symbols.flatMap((symbol) =>
-      this.#uses.get(symbol.symbolId)!.map((use) => ({ ...use, symbol, certain: true, shared: false })),
+      this.#uses.get(symbol.symbolId)!.map((use) => ({
+        ...use,
+        ...{ symbol, certain: true, shared: false, isOneOfMany: false },
+      })),
     );
     return {
       uses: [...own, ...behind.flatMap(({ uses }) => uses)],
@@ -136,8 +148,14 @@ class PlaceUsers {
       .flatMap((symbol) => {
         const fills = this.#fills.get(symbol.symbolId) ?? 0;
         const isOnly = fills === 1 && direct.has(symbol.symbolId);
-        const how = { symbol, certain: isKey(symbol.symbol) && isOnly, shared: fills > FEW_FILLS };
-        return this.#callsOf(symbol.symbolId).map((use) => ({ ...use, ...how }));
+        const calls = this.#callsOf(symbol.symbolId);
+        const how = {
+          symbol,
+          certain: isKey(symbol.symbol) && isOnly,
+          shared: fills > FEW_FILLS,
+          isOneOfMany: calls.length > 0 && hasManyBehind(this.db, symbol),
+        };
+        return calls.map((use) => ({ ...use, ...how }));
       });
     return { uses, through: through.filter(({ symbolId }) => !further.has(symbolId)) };
   }

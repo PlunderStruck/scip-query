@@ -28,12 +28,11 @@ const wanted = (all: ReadonlyMap<string, Relationship>): Record<string, Relation
 
 test('trace follows functions through the properties that hold them', async () => {
   await fc.assert(
-    fc.asyncProperty(handedPrograms, ({ files, callers, callees, handing }) =>
-      withProject(files, (db) => {
+    fc.asyncProperty(handedPrograms, (program) =>
+      withProject(program.files, (db) => {
+        const { callers, callees, handing } = program;
         for (const [target, all] of callers) {
-          const [, name, line] = /^(.*)@(\d+)$/.exec(target) ?? [];
-          const file = name && Object.keys(files).find((path) => files[path]!.includes(`'${target}'`))!;
-          const found = trace(db, file ? `${file}:${line}` : target)!;
+          const found = trace(db, placeNamed(target, program))!;
           expect({ target, callers: shown(found.callers) }).toEqual({ target, callers: wanted(all) });
           for (const node of found.callers) {
             // The model does not say who uses a table.
@@ -54,6 +53,12 @@ test('trace follows functions through the properties that hold them', async () =
     ),
   );
 });
+
+/** What to ask for: a function by its name, and code without one by its line. */
+function placeNamed(name: string, { files }: HandedProgram): string {
+  const line = /@(\d+)$/.exec(name)?.[1];
+  return line ? `${Object.keys(files).find((path) => files[path]!.includes(`'${name}'`))!}:${line}` : name;
+}
 
 /** Everything that leads to a place. Whoever only calls it because something else hands it over leads no further. */
 function leadingTo(target: string, { callers, handing }: HandedProgram): Set<string> {
@@ -85,15 +90,45 @@ test('trace between two functions finds the ways through properties, and no othe
             if (relation === 'leads' || relation === 'led') expect(ways.length).toBeGreaterThan(0);
             for (const [caller, called] of steps(start?.name.replace('()', '') ?? '', ways)) {
               const known = program.callers.get(called);
-              if (known && !isTable(caller))
-                expect({ from, to, called, callers: [...known.keys()] }).toEqual({
-                  from,
-                  to,
-                  called,
-                  callers: expect.arrayContaining([caller]),
-                });
+              if (!known || isTable(caller) || known.has(caller)) continue;
+              // Code that fills a property inside a function counts as that function, but its caller may be on the way.
+              const around = program.around.get(caller);
+              expect({ from, to, called, callers: [called, ...known.keys()] }).toEqual({
+                from,
+                to,
+                called,
+                callers: expect.arrayContaining([around ?? caller]),
+              });
+              expect(shown(trace(db, placeNamed(caller, program))!.callees)).toHaveProperty([called]);
             }
           }
+      }),
+    ),
+  );
+});
+
+test('trace leads from every function to each step that it shows below it', async () => {
+  await fc.assert(
+    fc.asyncProperty(handedPrograms, (program) =>
+      withProject(program.files, (db) => {
+        for (const from of program.callers.keys()) {
+          const asked = placeNamed(from, program);
+          for (const node of trace(db, asked)!.callees) {
+            // What a function calls by a property is what its own caller hands it, whoever else does so with something else.
+            const next = node.next.filter((step) => !program.handing.has(`${nameOf(step)} < ${nameOf(node)}`));
+            // Whoever reads a table need not run what is in it.
+            const steps = [node, ...next.filter((step) => step.relationship !== 'part' || node.relationship !== 'use')];
+            for (const step of steps) {
+              // Nor does it lead to itself, or to the table that it is in.
+              if (nameOf(step) === from || (isTable(nameOf(step)) && from.startsWith(nameOf(step)))) continue;
+              const to = step.symbol ?? `${step.file}:${step.line + 1}`;
+              const { relation } = traceBetween(db, asked, to)!;
+              // Calls the other way around say more than reading a value does.
+              const ways = [node, step].some((one) => one.relationship === 'use') ? /^led?/ : /^leads$/;
+              expect({ from, to, relation }).toEqual({ from, to, relation: expect.stringMatching(ways) });
+            }
+          }
+        }
       }),
     ),
   );

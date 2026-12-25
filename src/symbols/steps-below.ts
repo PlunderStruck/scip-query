@@ -6,7 +6,7 @@ import type { ScipDatabase } from '../storage/db.js';
 import type { FileLoad } from '../storage/file-imports.js';
 import { codeRunningFor, runningFor, type FillingCode } from './dispatch-declarations.js';
 import { givenBy, unnamedExports, wholeUses } from './file-loads.js';
-import { contentsOf, goesOn, placeOfSymbol, runIn, type Contents } from './place-contents.js';
+import { goesOn, placeOfSymbol, runIn, type Contents } from './place-contents.js';
 import { isWithin, placesOf, type Place } from './places.js';
 import { StepList, type Steps } from './steps.js';
 import { declarationsNamed, packageOf } from './symbol-lookup.js';
@@ -23,7 +23,7 @@ const STANDARD = 'typescript';
  * one of it does not run.
  */
 export function stepsBelow(db: ScipDatabase, places: readonly Place[], { whole = false } = {}): Map<string, Steps> {
-  const contents = new Map(places.map((place) => [place.id, whole ? contentsOf(db, place) : runIn(db, place)]));
+  const contents = new Map(places.map((place) => [place.id, runIn(db, place, { whole })]));
   const below = new Below(db, places, contents, whole);
   return new Map(places.map((place) => [place.id, below.of(place)]));
 }

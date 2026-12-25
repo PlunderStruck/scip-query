@@ -37,6 +37,8 @@ export interface Place {
   holdsCode: boolean;
   /** A value that something runs to make when its file loads, such as a client, a table or a store. */
   isMade: boolean;
+  /** Code that fills a property from inside a function, which runs first and counts as calling all that it calls. */
+  isInFunction?: true;
 }
 
 /** The named places of one file. */
@@ -45,9 +47,14 @@ export class FilePlaces {
     readonly file: Place,
     /** By where they start, outer ones first. */
     readonly inside: readonly Place[],
+    private readonly functions: readonly Range[],
     /** Code inside a function that fills a property. It says nothing of its own about that function, which runs first. */
     private readonly givenInside: readonly Place[] = [],
   ) {}
+
+  /** Whether some function stands around a position and within a place. */
+  isInFunction = (position: Position, within: Place): boolean =>
+    this.functions.some((one) => holds(one, position) && holds(within, startOf(one)));
 
   /** The code that fills a property and starts at a position. */
   given(position: Position): Place | null {
@@ -119,11 +126,13 @@ export function placesOf(db: ScipDatabase, documentId: number, file: string): Fi
       ...given.filter((code) => !waits(code)),
       ...declaredPlaces(db, whole, new Set(functions.map(({ id }) => id))),
     ]);
-    const outer = new FilePlaces(whole, inside);
-    const others = given.filter(waits).map((code) => ({ ...code, around: outer.at(startOf(code)) }));
+    const outer = new FilePlaces(whole, inside, functions);
+    const others = given
+      .filter(waits)
+      .map((code) => ({ ...code, around: outer.at(startOf(code)), isInFunction: true as const }));
     for (const code of [...inside, ...others])
       if (code.kind === 'given') code.name = nameWithin(code.around!, code.name);
-    const places = new FilePlaces(whole, inside, others);
+    const places = new FilePlaces(whole, inside, functions, others);
     const loads = loadsFrom(db, [documentId]);
     markCode([...[...functions, ...loads].map((position) => places.at(position)), ...places.running]);
     return places;
@@ -143,7 +152,7 @@ const givenCode = (db: ScipDatabase, whole: Place): Place[] =>
       `SELECT f.line AS startLine, f.char AS startChar, f.end_line AS endLine, f.end_char AS endChar,
               min(g.display_name) AS name
          FROM fills f JOIN global_symbols g ON g.id = f.base_id
-        WHERE f.document_id = ? AND f.value_id = 0 GROUP BY f.line, f.char`,
+        WHERE f.document_id = ? AND +f.value_id = 0 GROUP BY f.line, f.char`,
       whole.documentId,
     )
     .map((code) => ({

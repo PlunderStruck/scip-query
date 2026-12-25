@@ -1,5 +1,6 @@
 /** What a member stands for in other classes and interfaces, and what a function or a property is given for. */
 import type { ScipDatabase } from '../storage/db.js';
+import { createPerDbCache } from '../storage/per-db-cache.js';
 import type { SymbolMatch } from '../domain/types.js';
 import type { Place } from './places.js';
 import { symbolsById } from './symbol-lookup.js';
@@ -47,10 +48,27 @@ export function codeRunningFor(db: ScipDatabase, symbols: readonly SymbolMatch[]
   return result;
 }
 
+/** With more members behind one than this, a call of it says little of any of them. */
+const MANY = 10;
+const HAS_MANY_BEHIND = createPerDbCache<number, boolean>();
+
+/** Whether so many classes declare a member again that nobody can tell what a call of it runs, as with the `run` of every command. */
+export const hasManyBehind = (db: ScipDatabase, { symbolId }: SymbolMatch): boolean =>
+  HAS_MANY_BEHIND.get(db, symbolId, () => {
+    const { found } = db.get<{ found: number }>(
+      `WITH RECURSIVE behind(id) AS (
+         SELECT ? UNION SELECT o.member_id FROM behind CROSS JOIN overrides o ON o.base_id = id WHERE o.member_id <> 0
+         LIMIT ${MANY + 2}
+       ) SELECT COUNT(*) AS found FROM behind`,
+      symbolId,
+    )!;
+    return found > MANY + 1;
+  });
+
 /** The properties that the code at a place fills. */
 export function filledBy(db: ScipDatabase, { documentId, startLine, startChar }: Place): SymbolMatch[] {
   const bases = db.all<{ id: number }>(
-    'SELECT base_id AS id FROM fills WHERE document_id = ? AND value_id = 0 AND line = ? AND char = ?',
+    'SELECT base_id AS id FROM fills WHERE document_id = ? AND +value_id = 0 AND line = ? AND char = ?',
     documentId,
     startLine,
     startChar,

@@ -103,19 +103,24 @@ function oneTrace(db: ScipDatabase, asked: string, found: Trace, limit: number):
 }
 
 function waysBetween(
-  { from, to, relation, start, ways, complete }: TraceBetween,
+  { from, to, relation, start, ways, complete, isNear }: TraceBetween,
   notices: readonly string[],
   limit: number,
 ) {
-  if (relation === 'none')
-    return [...notices, `Neither ${from.name} nor ${to.name} leads to the other, and nothing leads to both.`];
+  const farther = limit === Infinity ? '' : ' (--full looks farther)';
+  if (relation === 'none') {
+    const nothing = isNear
+      ? `Nothing near ${from.name} and ${to.name} leads from one to the other or to both${farther}.`
+      : `Neither ${from.name} nor ${to.name} leads to the other, and nothing leads to both.`;
+    return [...notices, nothing];
+  }
   const text = new TraceText(start!, limit, [from, to]);
   const [first, last] = relation === 'led' ? [to, from] : [from, to];
-  const which = complete ? 'Every way' : `The shortest ways${limit === Infinity ? '' : ' (--full for more)'}`;
+  const which = complete ? 'The ways' : `The shortest ways${limit === Infinity || isNear ? '' : ' (--full for more)'}`;
   const said = {
     leads: which,
-    led: `It is the other way around: ${first.name} leads to ${last.name}. ${which}`,
-    common: `Neither leads to the other. Closest to both is ${start!.name}`,
+    led: `${isNear ? `Nothing near ${from.name} leads to ${to.name}${farther}, but it does` : 'It is'} the other way around: ${first.name} leads to ${last.name}. ${which}`,
+    common: `Neither leads to the other${isNear ? ` within a few steps${farther}` : ''}. Closest to both is ${start!.name}`,
   }[relation];
   return sections([...notices, said, titleOf(start!), ...text.rows(ways)], [...text.notes]);
 }

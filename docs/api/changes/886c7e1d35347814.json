@@ -1,0 +1,25 @@
+{
+  "acceptedAt": "2026-12-25T11:24:46.713Z",
+  "automaticClassification": "breaking",
+  "baselineDigest": "886c7e1d3534781442b80244f4805cf6450ac649ed81fc4cb0e90d0a33e01f7d",
+  "changes": [
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "TraceBetween changed from interface TraceBetween { from: Traced; to: Traced; relation: 'leads' | 'led' | 'common' | 'none'; start: Traced | null; ways: TraceNode[]; complete: boolean; } to interface TraceBetween { from: Traced; to: Traced; relation: 'leads' | 'led' | 'common' | 'none'; start: Traced | null; ways: TraceNode[]; complete: boolean; isNear: boolean; }.",
+      "target": "./queries:TraceBetween"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "TraceBetween changed from interface TraceBetween { from: Traced; to: Traced; relation: 'leads' | 'led' | 'common' | 'none'; start: Traced | null; ways: TraceNode[]; complete: boolean; } to interface TraceBetween { from: Traced; to: Traced; relation: 'leads' | 'led' | 'common' | 'none'; start: Traced | null; ways: TraceNode[]; complete: boolean; isNear: boolean; }.",
+      "target": "./queries/trace:TraceBetween"
+    }
+  ],
+  "classification": "breaking",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "cdb3141f92804ebe6bdc605f0a004164dc063ae03b788a3c549fba90d0e67be3",
+  "reason": "trace between two places says when it only looked at what is near, and whether it shows all ways",
+  "schemaVersion": 1
+}
