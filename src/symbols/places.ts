@@ -1,12 +1,13 @@
 /** Files taken apart into the stretches of code that have a name: declarations, and code handed on under a text. */
 import type { SymbolMatch } from '../domain/types.js';
 import type { ScipDatabase } from '../storage/db.js';
+import { loadsFrom } from '../storage/file-imports.js';
 import { createPerDbCache } from '../storage/per-db-cache.js';
 import { occurrencesNear } from '../storage/scip-occurrences.js';
 import { declarationRanges, INSIDE_SIGNATURE } from './declaration-owner.js';
 import { isAccessor, nameInFile, UNNAMED_MEMBER } from './symbol-parser.js';
 
-interface Position {
+export interface Position {
   line: number;
   character: number;
 }
@@ -32,8 +33,10 @@ export interface Place {
   around: Place | null;
   symbol: SymbolMatch | null;
   isFunction: boolean;
-  /** Functions stand in it, as in a class or an object with methods. */
+  /** Functions stand in it, as in a class or an object with methods, or something that loads a file. */
   holdsCode: boolean;
+  /** A value that something runs to make when its file loads, such as a client, a table or a store. */
+  isMade: boolean;
 }
 
 /** The named places of one file. */
@@ -100,6 +103,7 @@ export function placesOf(db: ScipDatabase, documentId: number, file: string): Fi
       symbol: null,
       isFunction: false,
       holdsCode: true,
+      isMade: false,
     };
     const functions = db.all<Position & Range & { id: number | null }>(
       `SELECT symbol_id AS id, start_line AS line, start_char AS character,
@@ -120,7 +124,8 @@ export function placesOf(db: ScipDatabase, documentId: number, file: string): Fi
     for (const code of [...inside, ...others])
       if (code.kind === 'given') code.name = nameWithin(code.around!, code.name);
     const places = new FilePlaces(whole, inside, others);
-    markCode([...functions.map((position) => places.at(position)), ...places.running]);
+    const loads = loadsFrom(db, [documentId]);
+    markCode([...[...functions, ...loads].map((position) => places.at(position)), ...places.running]);
     return places;
   });
 }
@@ -157,8 +162,9 @@ export const nameWithin = ({ kind, name }: Place, own: string): string =>
 const declaredPlaces = (db: ScipDatabase, whole: Place, functions: ReadonlySet<number | null>): Place[] =>
   declarationRanges(db, whole.documentId, whole.file)
     .filter(({ symbol }) => !INSIDE_SIGNATURE.test(symbol))
-    .map(({ parent: _, ...symbol }) => {
+    .map(({ parent: _, isMade, ...symbol }) => {
       const { startLine, startChar, endLine, endChar } = symbol;
+      const isFunction = functions.has(symbol.symbolId);
       return {
         id: symbol.symbol,
         kind: 'declaration',
@@ -168,8 +174,9 @@ const declaredPlaces = (db: ScipDatabase, whole: Place, functions: ReadonlySet<n
         ...{ startLine, startChar, endLine, endChar },
         around: whole,
         symbol,
-        isFunction: functions.has(symbol.symbolId),
+        isFunction,
         holdsCode: false,
+        isMade: isMade === 1 && !isFunction,
       };
     });
 

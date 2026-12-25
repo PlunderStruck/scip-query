@@ -22,10 +22,11 @@ fn named_files(p: project.Program, files: FileNames, id: u32) -> Vec<Import> {
     let u = p.unit(id)
     let nodes = u.tree.nodes
     let out: Vec<Import> = []
-    let loads = Loads { patterns: [], places: [], lists: [], unknown: [] }
+    let loads = Loads { patterns: [], places: [], lists: [], unknown: [], run: [] }
     for i in 1..nodes.len() {
         let n = nodes[i]
-        if n.kind is .Call { loads.read(u, i.to_u32()); continue }
+        if n.kind is .New { loads.read_run(u, i.to_u32()); continue }
+        if n.kind is .Call { loads.read(u, i.to_u32()); loads.read_run(u, i.to_u32()); continue }
         if !(n.kind is .Str | .TemplateFull | .Template) || n.hi - n.lo < 5 || ts.is_module_path(u.source(), u.bound, i.to_u32()) { continue }
         let at = n.lo.to_u64() + 1
         let end = n.hi.to_u64() - 1
@@ -50,10 +51,14 @@ fn named_files(p: project.Program, files: FileNames, id: u32) -> Vec<Import> {
         if target != id { out.push(Import { lo: nodes[at.to_u64()].lo, hi: nodes[at.to_u64()].hi, how: NAMES_FILE, types: false, leads: PUT_TOGETHER, target, probed: "" }) }
     }
     for (at, pattern) in loads.told() {
+        loads.run.push((nodes[at.to_u64()].lo, nodes[at.to_u64()].hi, GIVES_FILE))
         files.add_fitting(p, id, nodes[at.to_u64()], pattern, mut out)
         add_deeper(p, id, nodes[at.to_u64()], pattern, mut out)
     }
     if loads.patterns.len() == 0 && loads.lists.len() == 0 { for at in loads.unknown { out.push(Import { lo: nodes[at.to_u64()].lo, hi: nodes[at.to_u64()].hi, how: NAMES_FILE, types: false, leads: UNKNOWN_PATH, target: NO_UNIT, probed: "" }) } }
+    for i in 0..out.len() {
+        for (from, to, how) in loads.run { if out[i].lo >= from && out[i].lo < to { out[i].how = how } }
+    }
     out
 }
 
@@ -68,6 +73,37 @@ struct Loads {
     places: Vec<(u32, str)>
     /// `require(file)` where nothing in the file tells what `file` is.
     unknown: Vec<u32>
+    /// Where the path of what something loads is written, from and to, and how it does: `RUNS_FILE` or `GIVES_FILE`.
+    run: Vec<(u32, u32, u32)>
+}
+
+/// Functions and classes that run the file whose path they get.
+const RUNNERS: [str; 14] = ["fork", "spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "execa", "execaSync", "execaNode", "addModule", "register", "importScripts", "execaCommand"]
+const WORKERS: [str; 4] = ["Worker", "SharedWorker", "Piscina", "Tinypool"]
+
+fn Loads.read_run(mut l: Loads, u: project.Unit, call: u32) {
+    let nodes = u.tree.nodes
+    let name = last_name(ts.text(u.src, nodes[ts.child(nodes, call, .Expr).to_u64()]))
+    let runs = if nodes[call.to_u64()].kind is .New { is_among(WORKERS, name) } else { is_among(RUNNERS, name) }
+    if !runs { return }
+    let arg = ts.child(nodes, call, .Arg)
+    while arg != 0 {
+        if !(nodes[arg.to_u64()].kind is .Arrow | .FunctionExpression | .Object) { l.note_run(u, arg, 0) }
+        arg = nodes[arg.to_u64()].next
+    }
+}
+
+/// Note an expression, and what the variables in it start as.
+fn Loads.note_run(mut l: Loads, u: project.Unit, id: u32, steps: u32) {
+    let nodes = u.tree.nodes
+    let n = nodes[id.to_u64()]
+    l.run.push((n.lo, n.hi, RUNS_FILE))
+    if steps == MOST_STEPS { return }
+    for i in 1..nodes.len() {
+        if !(nodes[i].kind is .Ident) || nodes[i].lo < n.lo || nodes[i].hi > n.hi { continue }
+        let set = constant(u, i.to_u32())
+        if set != 0 && !(nodes[set.to_u64()].kind is .Arrow | .FunctionExpression) { l.note_run(u, set, steps + 1) }
+    }
 }
 
 fn Loads.read(mut l: Loads, u: project.Unit, call: u32) {

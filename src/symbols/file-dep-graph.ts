@@ -1,10 +1,20 @@
 import { batches } from '../storage/db.js';
 import type { ScipDatabase } from '../storage/db.js';
-import { importedFilePairs, importsFrom, importsInto } from '../storage/file-imports.js';
+import {
+  importedFilePairs,
+  importsFrom,
+  importsInto,
+  loadsFrom,
+  loadsOf,
+  type FileLoad,
+} from '../storage/file-imports.js';
 import { createPerDbValue } from '../storage/per-db-cache.js';
 
-/** `import`: the user names the file. `symbol-use`: it only uses its symbols, which a third file passes on. */
-type FileDependencyRelation = 'import' | 'symbol-use';
+/**
+ * `import`: the user names the file. `path`: it holds its path, as for a worker, and does not import it. `symbol-use`: it
+ * only uses its symbols, which a third file passes on.
+ */
+export type FileDependencyRelation = 'import' | 'path' | 'symbol-use';
 export type FileDependencyDirection = 'forward' | 'reverse';
 
 /** Files directly related to the selected paths in one direction. */
@@ -22,6 +32,7 @@ export function fileDependencies(
 function dependenciesOf(db: ScipDatabase, selected: readonly string[]): Map<string, FileDependencyRelation> {
   const related = new Map<string, FileDependencyRelation>();
   for (const { path, relation } of filesUsedBy(db, selected)) related.set(path, relation);
+  for (const { target } of pathsAmong(loadsFrom(db, idsOf(db, selected)))) related.set(target, 'path');
   for (const { target } of importsFrom(db, selected)) if (target) related.set(target, 'import');
   return related;
 }
@@ -29,9 +40,19 @@ function dependenciesOf(db: ScipDatabase, selected: readonly string[]): Map<stri
 function dependentsOf(db: ScipDatabase, selected: readonly string[]): Map<string, FileDependencyRelation> {
   const related = new Map<string, FileDependencyRelation>();
   for (const { path, relation } of filesUsing(db, selected)) related.set(path, relation);
+  for (const { file } of pathsAmong(loadsOf(db, idsOf(db, selected)))) related.set(file, 'path');
   for (const { file } of importsInto(db, selected)) related.set(file, 'import');
   return related;
 }
+
+const pathsAmong = (loads: readonly FileLoad[]): FileLoad[] => loads.filter(({ byPath }) => byPath);
+
+const idsOf = (db: ScipDatabase, files: readonly string[]): number[] =>
+  db
+    .all<{
+      id: number;
+    }>('SELECT id FROM documents WHERE relative_path IN (SELECT value FROM json_each(?))', JSON.stringify(files))
+    .map(({ id }) => id);
 
 const FILE_GRAPH = createPerDbValue<ReadonlyMap<string, ReadonlySet<string>>>();
 

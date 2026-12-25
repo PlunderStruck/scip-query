@@ -3,7 +3,11 @@ import { getSourceText, splitSearchableSourceLines } from '../../source/source-t
 import type { ScipDatabase } from '../../storage/db.js';
 import { getDefinitionsForFile } from '../../symbols/definition-catalog.js';
 import { dispatchDeclarations } from '../../symbols/dispatch-declarations.js';
-import { fileDependencies, type FileDependencyDirection } from '../../symbols/file-dep-graph.js';
+import {
+  fileDependencies,
+  type FileDependencyDirection,
+  type FileDependencyRelation,
+} from '../../symbols/file-dep-graph.js';
 import { referencingFiles } from '../../symbols/symbol-references.js';
 import { outline, type OutlineNode } from '../navigation/outline.js';
 
@@ -29,8 +33,11 @@ export interface Declared extends Omit<OutlineNode, 'children'> {
 
 export interface ConnectedFile {
   file: string;
-  /** `symbol-use`: no import names the file. Its symbols arrive through a re-export or an inferred type. */
-  relation: 'import' | 'symbol-use';
+  /**
+   * `path`: a string holds the path of the file, as for a worker. `symbol-use`: no import names the file. Its symbols
+   * arrive through a re-export or an inferred type.
+   */
+  relation: FileDependencyRelation;
 }
 
 export function fileMap(db: ScipDatabase, file: string): FileMap {

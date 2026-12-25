@@ -9,6 +9,8 @@ type SourcePosition = Pick<ScipOccurrence, 'startLine' | 'startChar'>;
 interface DeclarationRange extends SymbolMatch {
   startChar: number;
   endChar: number;
+  /** Something runs to make it when its file loads, as for `createStore()`. */
+  isMade: 0 | 1;
   /** Index of the nearest declaration around it, or -1. */
   parent: number;
 }
@@ -26,7 +28,7 @@ export function declarationRanges(db: ScipDatabase, documentId: number, file: st
     const rows = db.all<Omit<DeclarationRange, 'parent'>>(
       `SELECT der.symbol_id AS symbolId, gs.symbol, der.document_id AS documentId, ? AS relativePath,
               der.start_line AS startLine, der.start_char AS startChar,
-              der.end_line AS endLine, der.end_char AS endChar
+              der.end_line AS endLine, der.end_char AS endChar, der.runs = 2 AS isMade
          FROM defn_enclosing_ranges der JOIN global_symbols gs ON gs.id = der.symbol_id
         WHERE der.document_id = ?
         ORDER BY der.start_line, der.start_char, der.end_line DESC, der.end_char DESC`,

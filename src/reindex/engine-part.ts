@@ -2,16 +2,16 @@ import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import type Database from 'better-sqlite3';
 import { isEngineSource } from '../platform/engine.js';
+import { BY_PATH } from '../storage/file-imports.js';
 import type { IndexRecord } from '../storage/index-record.js';
 import type { SourceScan } from './source-scan.js';
 
 /** With more than this share of the documents to redo, indexing all of them is less work. */
 const LARGEST_SHARE = 1 / 4;
 
-/** `imports.form` of a string that holds a path, and `imports.leads` of an import of a package. */
-const PATH_STRING = 5;
 /** `imports.leads` of a path that a file puts together, `./pages/${name}`. */
 const PUT_TOGETHER = 4;
+/** `imports.leads` of an import of a package. */
 const TO_PACKAGE = 1;
 
 /** Hash of what other files can learn from each of these; 0 for one that cannot be read. */
@@ -109,7 +109,7 @@ function documentsAsking(index: Database.Database, names: readonly string[]): st
   return index
     .prepare(
       `SELECT DISTINCT d.relative_path FROM imports i JOIN documents d ON d.id = i.document_id
-        WHERE i.form != ${PATH_STRING} AND EXISTS (SELECT 1 FROM json_each(?)
+        WHERE i.form NOT IN ${BY_PATH} AND EXISTS (SELECT 1 FROM json_each(?)
           WHERE i.specifier = value OR (instr(i.specifier, value) = 1 AND (value = '#' OR substr(i.specifier, length(value) + 1, 1) = '/')))`,
     )
     .pluck()
@@ -138,7 +138,7 @@ function documentsReaching(index: Database.Database, from: readonly string[], mo
          UNION
          SELECT i.document_id FROM reached
            JOIN documents d ON d.id = reached.id
-           JOIN imports i ON i.target_id = d.symbol_id AND i.form != ${PATH_STRING})
+           JOIN imports i ON i.target_id = d.symbol_id AND i.form NOT IN ${BY_PATH})
        SELECT relative_path FROM reached JOIN documents USING (id) LIMIT ?`,
     )
     .pluck()
@@ -181,7 +181,7 @@ export function standsAlone(
 
   // A string with its path does not make a file part of the project. An import does.
   const targets = `SELECT DISTINCT t.relative_path FROM imports i JOIN documents t ON t.symbol_id = i.target_id
-                    WHERE i.form != ${PATH_STRING} AND t.relative_path IN (SELECT value FROM json_each(?))`;
+                    WHERE i.form NOT IN ${BY_PATH} AND t.relative_path IN (SELECT value FROM json_each(?))`;
   const lost = list(index, `${targets} AND i.${old}`, JSON.stringify(unlisted), paths);
   if (!lost.size) return true;
   const stillThere = list(
@@ -192,7 +192,7 @@ export function standsAlone(
   );
   const symbols = list(
     part,
-    `SELECT DISTINCT s.symbol FROM imports i JOIN global_symbols s ON s.id = i.target_id WHERE i.form != ${PATH_STRING}`,
+    `SELECT DISTINCT s.symbol FROM imports i JOIN global_symbols s ON s.id = i.target_id WHERE i.form NOT IN ${BY_PATH}`,
   );
   const symbolOf = index
     .prepare(

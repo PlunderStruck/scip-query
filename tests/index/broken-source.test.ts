@@ -20,7 +20,8 @@ async function survives(files: Files, bytes: Readonly<Record<string, Uint8Array>
         db.all<{ path: string }>('SELECT relative_path AS path FROM documents').map(({ path }) => path),
       );
       for (const path of [...Object.keys(files), ...Object.keys(bytes)]) expect(indexed).toContain(path);
-      const calls = refs(db, 'sound').filter(({ use }) => use === 'call');
+      // By its file, since a damaged piece of this very test may declare another one.
+      const calls = refs(db, 'src/whole/sound.ts/sound').filter(({ use }) => use === 'call');
       expect(calls.map(({ relativePath, line }) => `${relativePath}:${line}`)).toEqual(['src/whole/caller.ts:2']);
       expect(db.get('PRAGMA integrity_check')).toEqual({ integrity_check: 'ok' });
     },

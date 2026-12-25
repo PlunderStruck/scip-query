@@ -88,6 +88,7 @@ const IMPORTS_TABLE: str = "CREATE TABLE imports (
   id INTEGER PRIMARY KEY,
   document_id INTEGER NOT NULL,
   line INTEGER NOT NULL,
+  char INTEGER NOT NULL,
   form INTEGER NOT NULL,
   types_only INTEGER NOT NULL,
   leads INTEGER NOT NULL,
@@ -173,7 +174,7 @@ pub fn Doc.hash(d: Doc, p: project.Program, names: Names) -> u64 {
     for i in d.imports {
         h = mix(h, i.leads.to_u64() << 8 | i.how.to_u64())
         if i.probed.len() != 0 { h = mix(h, hash_bytes(0, std.bytes.of_str(i.probed))) }
-        if i.how == NAMES_FILE && i.target != NO_UNIT { h = mix(h, hash_bytes(0, std.bytes.of_str(p.about(i.target).prefix))) }
+        if is_by_path(i.how) && i.target != NO_UNIT { h = mix(h, hash_bytes(0, std.bytes.of_str(p.about(i.target).prefix))) }
     }
     h = mix(h, hash_bytes(0, d.loose))
     for o in d.overrides {
@@ -523,7 +524,9 @@ fn fill(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, disk
             row.clear()
             row.none()
             row.int(id)
-            row.int(d.lines.at(u.src, m.lo).line.to_u64())
+            let at = d.lines.at(u.src, m.lo)
+            row.int(at.line.to_u64())
+            row.int(at.column.to_u64())
             row.int(m.how.to_u64())
             row.int(if m.types { 1 } else { 0 })
             row.int(m.leads.to_u64())

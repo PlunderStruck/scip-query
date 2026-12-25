@@ -7,6 +7,9 @@ import {
   dispatchImplementations,
   unnamedImplementations,
 } from '../../symbols/dispatch-declarations.js';
+import { FileUsers } from '../../symbols/file-users.js';
+import { placeOfSymbol } from '../../symbols/place-contents.js';
+import { usersOf } from '../../symbols/place-users.js';
 import { findFirstSymbolMatch, librarySymbols } from '../../symbols/symbol-lookup.js';
 import { symbolReferences, type NamedSymbol, type SymbolReference } from '../../symbols/symbol-references.js';
 import { isCallableSymbol, isFunctionLikeSymbol, lookupName, nameInFile } from '../../symbols/symbol-parser.js';
@@ -61,6 +64,20 @@ export function refs(db: ScipDatabase, symbolPattern: string): RefResult[] {
   return [...rows.values()].sort((left, right) =>
     left.relativePath === right.relativePath ? left.line - right.line : left.relativePath < right.relativePath ? -1 : 1,
   );
+}
+
+/** Lines that run a symbol or hand it on with all of its file, without a name for it, such as `lazy(() => import('./page'))`. */
+export function unnamedRefs(db: ScipDatabase, symbolPattern: string): RefResult[] {
+  const match = findFirstSymbolMatch(db, symbolPattern);
+  if (!match) return [];
+  const place = placeOfSymbol(db, match);
+  const uses = usersOf(db, [place]).get(place.id)!.uses;
+  const rows = new FileUsers(db, [[place, uses]]).of(place, uses).map(({ site: { file, line } }) => ({
+    relativePath: file,
+    line,
+    code: codeAt(db, file, line),
+  }));
+  return [...new Map(rows.map((row) => [`${row.relativePath}:${row.line}`, row])).values()];
 }
 
 const codeAt = (db: ScipDatabase, file: string, line: number): string => (getSourceLines(db, file)[line] ?? '').trim();

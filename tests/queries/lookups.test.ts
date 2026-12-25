@@ -3,10 +3,13 @@ import fc from 'fast-check';
 import { expect, test, vi } from 'vitest';
 import { fileMap } from '../../src/queries/map/file-map.js';
 import { code } from '../../src/queries/navigation/code.js';
-import { possibleRefs, refs, relatedMembers } from '../../src/queries/navigation/refs.js';
+import { possibleRefs, refs, relatedMembers, unnamedRefs } from '../../src/queries/navigation/refs.js';
 import { trace, traceBetween } from '../../src/queries/navigation/trace.js';
 import { openIndexForReading } from '../../src/storage/open-index.js';
+import type { ScipDatabase } from '../../src/storage/db.js';
 import { checkProgramsWith } from '../support/check-programs.js';
+import { loadedFiles } from '../support/loaded-files.js';
+import { withProject, type TestProject } from '../support/project.js';
 
 /** What SQLite does at one level of a statement, one loop inside the other. */
 interface PlanRow {
@@ -17,8 +20,10 @@ interface PlanRow {
 
 /** Tables with few rows, one for each file. */
 const SMALL = /^SCAN (?:documents|d)\b/;
+/** The texts that calls hand something on under. A selector can be one of them, and those are not sorted. */
+const TEXTS = /^SCAN k\b/;
 /** Lists that the statement was given or made itself. */
-const GIVEN = /VIRTUAL TABLE|^SCAN (?:same|\d+-ROW|CONSTANT ROW|\(subquery)/;
+const GIVEN = /VIRTUAL TABLE|^SCAN (?:same|given|\d+-ROW|CONSTANT ROW|\(subquery)/;
 
 /**
  * Steps of a plan that read a whole table, or a whole list once for each row of something else. A small table may be
@@ -32,7 +37,7 @@ function slowSteps(plan: readonly PlanRow[]): string[] {
   return [...levels.values()].flatMap((loops) =>
     loops.filter((loop, depth) => {
       if (!loop.startsWith('SCAN')) return false;
-      return depth > 0 || !(GIVEN.test(loop) || (SMALL.test(loop) && loops.length === 1));
+      return depth > 0 || !(GIVEN.test(loop) || TEXTS.test(loop) || (SMALL.test(loop) && loops.length === 1));
     }),
   );
 }
@@ -55,37 +60,63 @@ function asIfLarge(path: string): Database.Database {
   return large;
 }
 
+/** The statements that some questions need, each with the steps that read through a whole table. */
+function slowStatements(project: TestProject, ask: (db: ScipDatabase) => void): Map<string, string[]> {
+  // One that has not looked up anything yet.
+  const db = project.open();
+  const asked = [vi.spyOn(db, 'all'), vi.spyOn(db, 'get')];
+  const index = asIfLarge(project.database);
+  try {
+    ask(db);
+    const statements = new Set(asked.flatMap(({ mock }) => mock.calls.map(([sql]) => sql)));
+    return new Map(
+      [...statements].map((sql) => {
+        const nothing = Array.from(sql.matchAll(/\?/g), () => '[]');
+        return [sql, slowSteps(index.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...nothing) as PlanRow[])];
+      }),
+    );
+  } finally {
+    db.close();
+    index.close();
+  }
+}
+
 test('questions about one thing look things up and never read through a whole table', async () => {
   const asked = new Set<string>();
   await checkProgramsWith(fc.nat(), ({ units, files, project }, at) => {
-    // One that has not looked up anything yet.
-    const db = project.open();
-    const all = vi.spyOn(db, 'all');
-    const get = vi.spyOn(db, 'get');
     const [unit, other] = [units[at % units.length]!, units[(at * 7 + 1) % units.length]!];
-    for (const { selector } of [unit, other]) {
-      refs(db, selector);
-      possibleRefs(db, selector);
-      relatedMembers(db, selector);
-      code(db, [selector, `${unit.file}:${unit.nameLine + 1}`]);
-      trace(db, selector, { room: at % 40 });
-    }
-    traceBetween(db, unit.selector, other.selector, { room: at % 40 });
-    for (const file of Object.keys(files).slice(0, 2)) fileMap(db, file);
-    trace(db, unit.file);
-    const index = asIfLarge(project.database);
-    try {
-      for (const [sql] of [...all.mock.calls, ...get.mock.calls]) {
-        if (asked.has(sql)) continue;
-        asked.add(sql);
-        const nothing = Array.from(sql.matchAll(/\?/g), () => '[]');
-        const plan = index.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...nothing) as PlanRow[];
-        expect({ sql, slow: slowSteps(plan) }).toEqual({ sql, slow: [] });
+    const statements = slowStatements(project, (db) => {
+      for (const { selector } of [unit, other]) {
+        refs(db, selector);
+        unnamedRefs(db, selector);
+        possibleRefs(db, selector);
+        relatedMembers(db, selector);
+        code(db, [selector, `${unit.file}:${unit.nameLine + 1}`]);
+        trace(db, selector, { room: at % 40 });
       }
-    } finally {
-      db.close();
-      index.close();
+      traceBetween(db, unit.selector, other.selector, { room: at % 40 });
+      for (const file of Object.keys(files).slice(0, 2)) fileMap(db, file);
+      trace(db, unit.file);
+    });
+    for (const [sql, slow] of statements) {
+      asked.add(sql);
+      expect({ sql, slow }).toEqual({ sql, slow: [] });
     }
   });
   expect(asked.size).toBeGreaterThan(10);
+});
+
+test('so do questions about files that others load', async () => {
+  await fc.assert(
+    fc.asyncProperty(loadedFiles, ({ files, loaders, taken }) =>
+      withProject(files, (_, project) => {
+        const statements = slowStatements(project, (db) => {
+          for (const { selector } of [...loaders, ...taken]) trace(db, selector);
+          for (const { selector } of taken) unnamedRefs(db, selector);
+          for (const { target } of loaders) fileMap(db, target);
+        });
+        for (const [sql, slow] of statements) expect({ sql, slow }).toEqual({ sql, slow: [] });
+      }),
+    ),
+  );
 });

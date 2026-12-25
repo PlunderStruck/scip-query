@@ -11,7 +11,7 @@ import type { Step, Steps } from '../../symbols/steps.js';
 export interface TraceNode {
   /** Null for a whole file and for code that only a text such as `router.post('/pay')` names. */
   symbol: string | null;
-  /** Name within its file; `(module level)` for code outside any declaration. */
+  /** Name within its file; `(module level)` for code outside any declaration, and the path for a file as a whole. */
   name: string;
   file: string;
   /** Where it is declared, or for code outside any declaration where the use is. Zero-based. */
@@ -26,9 +26,12 @@ export interface TraceNode {
   within: string[];
   /** Who calls a caller, or what a callee calls. */
   next: TraceNode[];
-  /** How many of those are left out, and why: they stand elsewhere in the tree, most of the project uses it, or there is no more room. */
+  /**
+   * How many of those are left out, and why: they stand elsewhere in the tree, most of the project uses it, only the path
+   * of a file leads there, or there is no more room.
+   */
   omitted: number;
-  why?: 'elsewhere' | 'shared' | 'room';
+  why?: 'elsewhere' | 'shared' | 'path' | 'room';
   /** Packages it calls directly. */
   packages: string[];
   /** What it uses of the values that the project makes once when it starts, such as clients, tables and stores. */
@@ -161,10 +164,7 @@ class Direction {
       const helpers = isShared(next);
       const further: Branch[] = [];
       for (const { steps: all, into, node } of level) {
-        // A part that goes nowhere says nothing, but what holds it says where it is.
-        const steps = all.filter(
-          (step) => this.way === 'above' || step.relationship !== 'part' || !this.#isPlain(step),
-        );
+        const steps = all.filter((step) => this.way === 'above' || !this.#saysNothing(step, all));
         const rows = steps.filter((step) => !this.#isPlain(step)).length;
         if (node && (at > depth || rows > free)) {
           if (steps.length > 0) Object.assign(node, { omitted: steps.length, why: 'room' });
@@ -186,13 +186,32 @@ class Direction {
     into.push(node);
     if (only) return [{ steps: only, into: node.next, node }];
     if (own.steps.length === 0) return [];
-    const why = helpers.has(to.id) || (step.shared && !isAll) ? 'shared' : opened.has(to.id) ? 'elsewhere' : null;
+    const why = this.#endsAt(step, helpers, isAll) ?? (opened.has(to.id) ? 'elsewhere' : null);
     if (why) {
       Object.assign(node, { omitted: own.steps.length, why });
       return [];
     }
     opened.add(to.id);
     return [{ steps: own.steps, into: node.next, node }];
+  }
+
+  /** Why the tree does not go on from a step, however much room there is. */
+  #endsAt({ to, relationship, shared }: Step, helpers: ReadonlySet<string>, isAll: boolean): TraceNode['why'] | null {
+    if (helpers.has(to.id) || (shared && !isAll)) return 'shared';
+    return relationship === 'path' && !isAll ? 'path' : null;
+  }
+
+  /**
+   * A part that goes nowhere says nothing, but what holds it says where it is. The same goes for a file beside something in
+   * it, when loading the file does no more than that.
+   */
+  #saysNothing(step: Step, all: readonly Step[]): boolean {
+    const { to, relationship } = step;
+    if (relationship === 'part') return this.#isPlain(step);
+    const beside = to.kind === 'file' ? all.filter((one) => one !== step && one.to.file === to.file) : [];
+    const isSaid = (next: Step): boolean =>
+      (next.relationship === 'part' && this.#isPlain(next)) || beside.some((one) => one.to.id === next.to.id);
+    return beside.length > 0 && this.of(to).steps.every(isSaid);
   }
 
   /** Whether there is nothing to say about a step but its name. */
@@ -207,11 +226,12 @@ function nodeOf(
   { packages, values }: Pick<Steps, 'packages' | 'values'>,
 ) {
   const { symbol, name, file, startLine, kind } = to;
+  const isWhole = kind === 'file' && file !== site.file;
   const node: TraceNode = {
     symbol: symbol?.symbol ?? null,
-    name,
+    name: isWhole ? file : name,
     file,
-    line: kind === 'file' ? site.line : startLine,
+    line: kind === 'file' && !isWhole ? site.line : startLine,
     relationship,
     site,
     ...(through ? { through } : {}),
@@ -381,6 +401,7 @@ class Ways {
     // What hands it over is a step of its own.
     if (only && !isWithin(to, this.goal)) return false;
     if (shared && this.along === 'likely' && !isWithin(to, this.goal)) return false;
+    if (relationship === 'path') return this.along === 'all';
     return this.along === 'all' || relationship !== 'use' || called.isFunction;
   }
 

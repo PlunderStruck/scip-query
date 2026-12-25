@@ -2,6 +2,7 @@ import {
   possibleRefs,
   refs,
   relatedMembers,
+  unnamedRefs,
   type RefResult,
   type RelatedMember,
 } from '../../queries/navigation/refs.js';
@@ -19,9 +20,14 @@ import { failIfUnknown, nothingAbout, symbolNotice, withSymbolResolutionJson } f
 
 interface References {
   all: RefResult[];
+  /** Lines that get it with all of its file. */
+  unnamed: RefResult[];
   possible: ReturnType<typeof possibleRefs>;
   related: RelatedMember[];
 }
+
+/** What `lazy(() => import('./page'))` does. */
+const TAKES_ALL = ['takes its file without naming it', 'take its file without naming it'] as const;
 
 /** Uses printed before `--full`. */
 const USES = 200;
@@ -38,16 +44,23 @@ export const refsCommandDescriptor = queryCommand<References>(
   {
     query: ({ db, args }) => {
       const asked = symbolAsked(db, args);
-      return { all: refs(db, asked), possible: possibleRefs(db, asked), related: relatedMembers(db, asked) };
+      return {
+        all: refs(db, asked),
+        unnamed: unnamedRefs(db, asked),
+        possible: possibleRefs(db, asked),
+        related: relatedMembers(db, asked),
+      };
     },
-    toJson: ({ all, possible, related }, { db, args }) => ({
+    toJson: ({ all, unnamed, possible, related }, { db, args }) => ({
       ...withSymbolResolutionJson(db, symbolAsked(db, args), all, 'references'),
+      unnamed: linesFromOne(unnamed),
       possible: linesFromOne(possible),
       related: linesFromOne(related),
     }),
-    text: ({ all, possible, related }, { db, args, opts }) => {
+    text: ({ all, unnamed, possible, related }, { db, args, opts }) => {
       const asked = symbolAsked(db, args);
-      if (all.length + possible.length + related.length === 0) return [nothingAbout(db, asked, 'No references found.')];
+      if (all.length + unnamed.length + possible.length + related.length === 0)
+        return [nothingAbout(db, asked, 'No references found.')];
       const limit = rowLimit(opts, USES);
       const { match } = resolveSymbol(db, asked);
       const uses = all.filter(isUse);
@@ -61,8 +74,9 @@ export const refsCommandDescriptor = queryCommand<References>(
           ...(match
             ? [`${nameInFile(match.symbol)}  ${displayPathRange(match.relativePath, match.startLine, match.endLine)}`]
             : []),
-          ...usesRows(uses, name, limit),
+          ...(uses.length === 0 && unnamed.length > 0 ? [] : usesRows(uses, name, limit)),
         ],
+        unnamed.length > 0 ? usesRows(unnamed, name, limit, TAKES_ALL) : [],
         ...shown.map(({ symbol, shortName, place, file, line }) => [
           `${ALSO[place]} ${shortName}  ${file}:${displayLine(line)}`,
           ...usesRows(refs(db, symbol!).filter(isUse), name, limit),

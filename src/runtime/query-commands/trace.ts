@@ -131,6 +131,7 @@ const extras = ({ packages, values }: Pick<TraceNode, 'packages' | 'values'>): s
 const WHY: Readonly<Record<NonNullable<TraceNode['why']>, { mark: string; note: (isFull: boolean) => string }>> = {
   elsewhere: { mark: ' ^', note: () => '^ stands elsewhere in the tree with its calls.' },
   shared: { mark: ' *', note: () => '* is used all over the project, so what comes next is left out (--full).' },
+  path: { mark: '', note: () => '(by path): only its path stands there, so what is behind that is left out (--full).' },
   room: { mark: ' +n', note: (isFull) => `+n steps more (${isFull ? '' : '--full, or '}trace that function).` },
 };
 
@@ -166,7 +167,10 @@ class TraceText {
   compactRows(nodes: readonly TraceNode[], file = this.start.file, indent = '  '): string[] {
     const plain = nodes.filter(isPlain);
     const others = nodes.filter((node) => !isPlain(node));
-    const names = plain.map((node) => this.#name(node));
+    // Without its file `default()` could be anything.
+    const names = plain.map((node) =>
+      this.#name(/^default\b/.test(node.name) ? { ...node, name: `${node.file}/${node.name}` } : node),
+    );
     return [
       ...others
         .slice(0, this.limit)
@@ -177,7 +181,7 @@ class TraceText {
   }
 
   #row(node: TraceNode, file: string, indent: string, ofFunction = true): string {
-    const place = `  ${node.file === file ? '' : node.file}:${displayLine(node.line)}`;
+    const place = node.name === node.file ? '' : `  ${node.file === file ? '' : node.file}:${displayLine(node.line)}`;
     const again = node.why === 'elsewhere' || this.ends.some(({ symbol }) => symbol === node.symbol);
     const known = again && this.#placed.has(node.symbol);
     this.#placed.add(node.symbol);
@@ -203,6 +207,8 @@ const HOW: Readonly<Record<TraceNode['relationship'], string>> = {
   'possible-call': ' ?',
   base: ' ?',
   use: ' (passed on)',
+  load: ' (by loading)',
+  path: ' (by path)',
 };
 
 const isPlain = ({ next, omitted, packages, values }: TraceNode): boolean =>

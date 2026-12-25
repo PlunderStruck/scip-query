@@ -9,8 +9,13 @@ import { fewFiles, fileTree, more, type FileEntry } from './file-tree.js';
 /** Up to this many uses are printed with their code, which costs less than opening the files. */
 export const WITH_CODE = 40;
 
-/** Lines that use something, those in tests last. `name` is what they call it. */
-export function usesRows(uses: readonly RefResult[], name: string, limit: number): string[] {
+/** Lines that use something, those in tests last. `name` is what they call it, and `says` what one or many of them do. */
+export function usesRows(
+  uses: readonly RefResult[],
+  name: string,
+  limit: number,
+  says: readonly [one: string, many: string] = ['uses it', 'use it'],
+): string[] {
   if (uses.length === 0) return ['Nothing uses it for certain.'];
   const ordered = [...uses].sort((left, right) => Number(isTest(left)) - Number(isTest(right)));
   const shown = ordered.slice(0, limit);
@@ -19,7 +24,7 @@ export function usesRows(uses: readonly RefResult[], name: string, limit: number
   const entry = (file: string, own: readonly RefResult[]): FileEntry =>
     uses.length <= WITH_CODE ? codeEntry(file, own, name) : lineEntry(file, own);
   return [
-    `${count(uses.length, 'line')} in ${count(files.size + others.length, 'file')} ${uses.length === 1 ? 'uses' : 'use'} it`,
+    `${count(uses.length, 'line')} in ${count(files.size + others.length, 'file')} ${says[uses.length === 1 ? 0 : 1]}`,
     ...fileTree([...files].map(([file, own]) => entry(file, own))),
     ...more(uses.length - shown.length, 'line'),
     ...(others.length > 0 ? ['Other files that use it:', ...fewFiles(others)] : []),

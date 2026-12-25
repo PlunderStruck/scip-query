@@ -203,6 +203,7 @@ export class IndexEditor {
           document,
           target === null ? null : (moduleOf.get(target) ?? null),
           line,
+          0,
           IMPORT_FORMS[form],
           Number(typesOnly),
           target === null ? LEADS_TO_PACKAGE : LEADS_TO_FILE,
@@ -299,7 +300,7 @@ const symbolColumns = (name: string | null, declared: DeclaredSymbol | null | un
 const FUNCTION_COLUMNS =
   'name, start_line, start_char, end_line, end_char, traits, cyclomatic, cognitive, tokens, whole_hash, body_hash, shape_hash, points, sketch';
 const KEYED_COLUMNS = 'start_line, start_char, end_line, end_char, name, key, hands';
-const IMPORT_COLUMNS = 'line, form, types_only, leads, specifier, probed';
+const IMPORT_COLUMNS = 'line, char, form, types_only, leads, specifier, probed';
 const FILL_COLUMNS = 'line, char, end_line, end_char';
 const places = (columns: string): string => columns.replaceAll(/\w+/g, '?');
 

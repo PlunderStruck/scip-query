@@ -1,0 +1,43 @@
+{
+  "acceptedAt": "2026-12-25T06:12:25.040Z",
+  "automaticClassification": "breaking",
+  "baselineDigest": "4d78405db939db79870112835f6761086073eb0e980593ad4aa17268e1910790",
+  "changes": [
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "ConnectedFile changed from interface ConnectedFile { file: string; relation: 'import' | 'symbol-use'; } to interface ConnectedFile { file: string; relation: FileDependencyRelation; }.",
+      "target": "./queries:ConnectedFile"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "TraceNode changed from interface TraceNode { symbol: string | null; name: string; file: string; line: number; relationship: Step['relationship']; site: Step['site']; through?: string; within: string[]... to interface TraceNode { symbol: string | null; name: string; file: string; line: number; relationship: Step['relationship']; site: Step['site']; through?: string; within: string[]....",
+      "target": "./queries:TraceNode"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export unnamedRefs.",
+      "target": "./queries/refs:unnamedRefs"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "TraceNode changed from interface TraceNode { symbol: string | null; name: string; file: string; line: number; relationship: Step['relationship']; site: Step['site']; through?: string; within: string[]... to interface TraceNode { symbol: string | null; name: string; file: string; line: number; relationship: Step['relationship']; site: Step['site']; through?: string; within: string[]....",
+      "target": "./queries/trace:TraceNode"
+    },
+    {
+      "classification": "breaking",
+      "kind": "referenced-signature-changed",
+      "message": "C changed from interface ConnectedFile { file: string; relation: 'import' | 'symbol-use'; } to interface ConnectedFile { file: string; relation: FileDependencyRelation; }.",
+      "target": "map-<hash>.d.ts:C"
+    }
+  ],
+  "classification": "breaking",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "6359fb9df82c279f845e86555db78d86c4bdf7814ca1035dd0ceac69f4e20d91",
+  "reason": "trace says how a file is loaded or named by its path, refs lists lines that take something with its file, and map marks files that are named by a path",
+  "schemaVersion": 1
+}

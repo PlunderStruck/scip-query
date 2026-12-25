@@ -8,8 +8,10 @@ export interface Step {
    * `possible-call`: the call names a member of an interface or a base class, so another implementation may run.
    * `base`: a member of an interface or a base class that this one stands for, so whoever calls that may run this.
    * `use`: names a function or hands it on, or reads a value. `part`: what stands in a file, class or object, or runs under a text.
+   * `load`: runs a file, and gets its default export unless it names something else, as `import('./page')` or a worker does.
+   * `path`: holds the path of a file, and may do something else with it.
    */
-  relationship: 'call' | 'possible-call' | 'base' | 'use' | 'part';
+  relationship: 'call' | 'possible-call' | 'base' | 'use' | 'part' | 'load' | 'path';
   /** Where the first call or use stands. */
   site: { file: string; line: number };
   /** The interface or class whose member the call names, when `to` is only one of those that may run. */
@@ -33,7 +35,7 @@ export interface Steps {
 }
 
 /** Ways to get somewhere, the surest last. */
-const SAYS_LESS: readonly Step['relationship'][] = ['use', 'possible-call', 'base', 'part', 'call'];
+const SAYS_LESS: readonly Step['relationship'][] = ['use', 'path', 'load', 'possible-call', 'base', 'part', 'call'];
 
 /** The steps from or to one place, each other place once: calling something says more than naming it. */
 export class StepList {

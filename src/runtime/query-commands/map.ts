@@ -151,7 +151,9 @@ function startRows(starts: PartsMap['starts'], full: boolean): string[] {
 function fileText({ file, lines, declarations, imports, importedBy, history }: FileMap, full: boolean): string[] {
   const limit = full ? Infinity : FILES;
   const isTest = (path: string): boolean => classifyFile(path) === 'test';
-  const [direct, indirect] = [filesWith(importedBy, 'import'), filesWith(importedBy, 'symbol-use')];
+  const usersBy = (relation: ConnectedFile['relation']): string[] =>
+    importedBy.filter((one) => one.relation === relation).map((one) => one.file);
+  const direct = usersBy('import');
   return sections(
     [
       `${file}, ${count(lines, 'line')}${history ? historyText(history) : ''}`,
@@ -183,16 +185,17 @@ function fileText({ file, lines, declarations, imports, importedBy, history }: F
         limit,
       ),
     ),
-    titled('Uses it without importing it, through a re-export or an inferred type', fewFiles(indirect, limit)),
+    titled('Named by its path in', fewFiles(usersBy('path'), limit)),
+    titled(
+      'Uses it without importing it, through a re-export or an inferred type',
+      fewFiles(usersBy('symbol-use'), limit),
+    ),
     ...(importedBy.length === 0 ? [['No other file uses it.']] : []),
   );
 }
 
 const throughBase = (nodes: FileMap['declarations']): boolean =>
   nodes.some((node) => node.usedThroughBase.length > 0 || throughBase(node.children));
-
-const filesWith = (files: readonly ConnectedFile[], wanted: ConnectedFile['relation']): string[] =>
-  files.filter(({ relation }) => relation === wanted).map(({ file }) => file);
 
 function historyText({ changes, fixChanges, lastChangedAt, partners }: NonNullable<FileMap['history']>): string {
   const last = new Date(lastChangedAt * 1000).toISOString().slice(0, 10);
