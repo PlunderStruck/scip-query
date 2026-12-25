@@ -138,7 +138,7 @@ const isNeed = ({ form, definition }: OccurrenceSpan): boolean =>
 
 function* documents(db: ScipDatabase): Generator<{ file: string; chunks: (Uint8Array | null)[] }> {
   let current: { file: string; chunks: (Uint8Array | null)[] } | undefined;
-  const rows = db.all<{ file: string; chunk: Uint8Array | null }>(
+  const rows = db.each<{ file: string; chunk: Uint8Array | null }>(
     `SELECT d.relative_path AS file, c.occurrences AS chunk
        FROM chunks c JOIN documents d ON d.id = c.document_id ORDER BY c.document_id, c.chunk_index`,
   );

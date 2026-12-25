@@ -83,6 +83,11 @@ export class ScipDatabase {
     return this.statement(sql).all(...params) as T[];
   }
 
+  /** Run a raw SQL query and hand out its rows one by one, for those that are too many to hold at once. */
+  each<T = Record<string, unknown>>(sql: string, ...params: unknown[]): IterableIterator<T> {
+    return this.connection.prepare<unknown[]>(sql).iterate(...params) as IterableIterator<T>;
+  }
+
   /** Run a raw SQL query and return the first row */
   get<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T | undefined {
     return this.statement(sql).get(...params) as T | undefined;

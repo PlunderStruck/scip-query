@@ -1,0 +1,25 @@
+{
+  "acceptedAt": "2026-12-25T06:41:58.455Z",
+  "automaticClassification": "breaking",
+  "baselineDigest": "a8d9f91d09014ce304dbdeb5332ab0109bba26c9318553feab606b0b48244c62",
+  "changes": [
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "ScipDatabase changed from declare class ScipDatabase { readonly config: ScipQueryConfig; readonly generation: IndexSnapshot; private readonly connection; private readonly statements; constructor(config: ... to declare class ScipDatabase { readonly config: ScipQueryConfig; readonly generation: IndexSnapshot; private readonly connection; private readonly statements; constructor(config: ....",
+      "target": ".:ScipDatabase"
+    },
+    {
+      "classification": "breaking",
+      "kind": "referenced-signature-changed",
+      "message": "S changed from declare class ScipDatabase { readonly config: ScipQueryConfig; readonly generation: IndexSnapshot; private readonly connection; private readonly statements; constructor(config: ... to declare class ScipDatabase { readonly config: ScipQueryConfig; readonly generation: IndexSnapshot; private readonly connection; private readonly statements; constructor(config: ....",
+      "target": "db-<hash>.d.ts:S"
+    }
+  ],
+  "classification": "breaking",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "4d78405db939db79870112835f6761086073eb0e980593ad4aa17268e1910790",
+  "reason": "ScipDatabase.each hands out rows one by one, so that dead does not hold every recorded use at once.",
+  "schemaVersion": 1
+}

@@ -1,5 +1,5 @@
 {
-  "digest": "4d78405db939db79870112835f6761086073eb0e980593ad4aa17268e1910790",
+  "digest": "a8d9f91d09014ce304dbdeb5332ab0109bba26c9318553feab606b0b48244c62",
   "kind": "scip-query-api-manifest",
   "schemaVersion": 1,
   "surface": {
@@ -20,7 +20,7 @@
           {
             "kind": "class",
             "name": "ScipDatabase",
-            "signature": "declare class ScipDatabase {\n    readonly config: ScipQueryConfig;\n    readonly generation: IndexSnapshot;\n    private readonly connection;\n    private readonly statements;\n    constructor(config: ScipQueryConfig);\n    symbolNoiseFor(alias: string): string;\n    symbolIds(symbols: Iterable<string>): Map<string, number>;\n    all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T[];\n    get<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T | undefined;\n    close(): void;\n    private statement;\n}"
+            "signature": "declare class ScipDatabase {\n    readonly config: ScipQueryConfig;\n    readonly generation: IndexSnapshot;\n    private readonly connection;\n    private readonly statements;\n    constructor(config: ScipQueryConfig);\n    symbolNoiseFor(alias: string): string;\n    symbolIds(symbols: Iterable<string>): Map<string, number>;\n    all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T[];\n    each<T = Record<string, unknown>>(sql: string, ...params: unknown[]): IterableIterator<T>;\n    get<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T | undefined;\n    close(): void;\n    private statement;\n}"
           },
           {
             "kind": "type",
@@ -794,7 +794,7 @@
         "module": "config-types-<hash>.d.ts"
       },
       {
-        "declaration": "import { S as ScipQueryConfig } from \"./config-types-<hash>.js\";\n\nimport { I as IndexRecord } from \"./index-record-<hash>.js\";\n\ninterface IndexSnapshot {\n    identity: string;\n    databasePath: string;\n    record: IndexRecord | null;\n}\n\ndeclare class ScipDatabase {\n    readonly config: ScipQueryConfig;\n    readonly generation: IndexSnapshot;\n    private readonly connection;\n    private readonly statements;\n    constructor(config: ScipQueryConfig);\n    symbolNoiseFor(alias: string): string;\n    symbolIds(symbols: Iterable<string>): Map<string, number>;\n    all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T[];\n    get<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T | undefined;\n    close(): void;\n    private statement;\n}\n\nexport { ScipDatabase as S };\n",
+        "declaration": "import { S as ScipQueryConfig } from \"./config-types-<hash>.js\";\n\nimport { I as IndexRecord } from \"./index-record-<hash>.js\";\n\ninterface IndexSnapshot {\n    identity: string;\n    databasePath: string;\n    record: IndexRecord | null;\n}\n\ndeclare class ScipDatabase {\n    readonly config: ScipQueryConfig;\n    readonly generation: IndexSnapshot;\n    private readonly connection;\n    private readonly statements;\n    constructor(config: ScipQueryConfig);\n    symbolNoiseFor(alias: string): string;\n    symbolIds(symbols: Iterable<string>): Map<string, number>;\n    all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T[];\n    each<T = Record<string, unknown>>(sql: string, ...params: unknown[]): IterableIterator<T>;\n    get<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T | undefined;\n    close(): void;\n    private statement;\n}\n\nexport { ScipDatabase as S };\n",
         "module": "db-<hash>.d.ts"
       },
       {

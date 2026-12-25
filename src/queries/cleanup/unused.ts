@@ -95,12 +95,40 @@ interface DeclarationRow extends SourceRange {
 type Named = Pick<DeclarationRow, 'file' | 'startLine' | 'startChar' | 'symbol' | 'fileSymbol'>;
 type Method = Pick<DeclarationRow, 'symbol' | 'symbolId' | 'fileSymbol' | 'runs'>;
 
-interface Candidate extends UnusedDeclaration {
-  byDefault: boolean;
+class Candidate implements UnusedDeclaration {
+  readonly file: string;
+  startLine: number;
+  endLine: number;
+  loc = 0;
+  readonly symbol: string;
+  readonly symbolId: number;
+  readonly exported: boolean;
+  readonly byDefault: boolean;
   /** Without it the program does something else, unless this is `Nothing`. */
-  runs: Runs;
+  runs = Runs.Nothing;
   /** Everywhere it is declared: overloads and merged declarations have several. */
-  ranges: SourceRange[];
+  readonly ranges: SourceRange[] = [];
+
+  constructor({ file, startLine, endLine, symbol, symbolId, exported }: DeclarationRow) {
+    this.file = file;
+    this.startLine = startLine;
+    this.endLine = endLine;
+    this.symbol = symbol;
+    this.symbolId = symbolId;
+    this.exported = exported > 0;
+    this.byDefault = exported === 2;
+  }
+
+  /** Working it out takes time, and most candidates turn out to be in use. */
+  get name(): string {
+    return nameInFile(this.symbol);
+  }
+
+  add({ startLine, startChar, endLine, endChar, runs }: DeclarationRow): void {
+    this.loc += endLine - startLine + 1;
+    this.runs ||= runs;
+    this.ranges.push({ startLine, startChar, endLine, endChar });
+  }
 }
 
 export interface Part extends Candidate {
@@ -575,28 +603,36 @@ export class ProjectUse {
   }
   #loadedWholeOnce?: ReadonlySet<string>;
 
-  /** Declarations in judged files in use. Members other than functions are left out. */
+  /** What judged files in use declare outside of anything else, and the methods of that. */
   get #declarations(): readonly DeclarationRow[] {
-    if (this.#declarationsOnce) return this.#declarationsOnce;
-    const judged = new Set(this.judged);
+    return (this.#declarationsOnce ??= [...this.#readDeclarations()]);
+  }
+  #declarationsOnce?: readonly DeclarationRow[];
+
+  /** A large project declares hundreds of thousands of things, most of them inside of others. */
+  *#readDeclarations(): Generator<DeclarationRow> {
     const homes = new Map(
-      [...this.#ids].flatMap(([file, id]) =>
-        judged.has(file) && this.live.has(file) ? [[id, { file, symbol: this.#fileSymbols.get(file)! }]] : [],
+      this.judged.flatMap((file) =>
+        this.live.has(file)
+          ? [[this.#ids.get(file)!, { file, fileSymbol: this.#fileSymbols.get(file)! }] as const]
+          : [],
       ),
     );
-    const rows = this.db.all<Omit<DeclarationRow, 'file' | 'fileSymbol' | 'callable'> & { document: number }>(
+    for (const { document, ...row } of this.db.each<
+      Omit<DeclarationRow, 'file' | 'fileSymbol' | 'callable'> & { document: number }
+    >(
       `SELECT r.symbol_id AS symbolId, g.symbol, r.document_id AS document, r.start_line AS startLine,
               r.start_char AS startChar, r.end_line AS endLine, r.end_char AS endChar, r.exported, r.runs
          FROM defn_enclosing_ranges r JOIN global_symbols g ON g.id = r.symbol_id`,
-    );
-    this.#declarationsOnce = rows.flatMap(({ document, ...row }) => {
+    )) {
       const home = homes.get(document);
-      if (!home || row.symbol === home.symbol) return [];
-      return [{ ...row, file: home.file, fileSymbol: home.symbol, callable: this.#withBody.has(row.symbolId) }];
-    });
-    return this.#declarationsOnce;
+      if (!home) continue;
+      const path = row.symbol.slice(home.fileSymbol.length);
+      const callable = this.#withBody.has(row.symbolId);
+      if (TOP_LEVEL.test(path) || (callable && METHOD.test(path)) || ADDS_ELSEWHERE.test(path))
+        yield { ...row, ...home, callable };
+    }
   }
-  #declarationsOnce?: readonly DeclarationRow[];
 
   /** Functions and methods that are more than a signature. */
   get #withBody(): ReadonlySet<number> {
@@ -711,11 +747,10 @@ export class ProjectUse {
   /** Methods that stand for a member of an interface or a package, or may do. A method of the project can go too. */
   get #inherited(): ReadonlySet<number> {
     if (this.#inheritedOnce) return this.#inheritedOnce;
-    const methods = new Set(this.#declarations.flatMap(({ symbolId, callable }) => (callable ? [symbolId] : [])));
     const above = new Map<number, number[]>();
     const inherited = new Set<number>();
     for (const { member, base } of this.overrides) {
-      if (methods.has(base)) above.set(base, [...(above.get(base) ?? []), member]);
+      if (this.#withBody.has(base)) above.set(base, [...(above.get(base) ?? []), member]);
       else inherited.add(member);
     }
     for (const base of inherited) for (const member of above.get(base) ?? []) inherited.add(member);
@@ -818,31 +853,10 @@ const constructorOf = (symbol: string): string => `${symbol}\`<constructor>\`().
 /** One entry per symbol, from its first declaration, with the lines of all of them counted. */
 function candidates(rows: readonly DeclarationRow[]): Candidate[] {
   const found = new Map<number, Candidate>();
-  for (const { symbolId, symbol, file, startLine, startChar, endLine, endChar, exported, runs } of rows) {
-    const loc = endLine - startLine + 1;
-    const range = { startLine, startChar, endLine, endChar };
-    const known = found.get(symbolId);
-    if (known) {
-      known.loc += loc;
-      known.ranges.push(range);
-      known.runs ||= runs;
-    } else
-      found.set(symbolId, {
-        file,
-        startLine,
-        endLine,
-        loc,
-        symbol,
-        symbolId,
-        // Working it out takes time, and most candidates turn out to be in use.
-        get name() {
-          return nameInFile(symbol);
-        },
-        exported: exported > 0,
-        byDefault: exported === 2,
-        runs,
-        ranges: [range],
-      });
+  for (const row of rows) {
+    let one = found.get(row.symbolId);
+    if (!one) found.set(row.symbolId, (one = new Candidate(row)));
+    one.add(row);
   }
   for (const one of found.values()) {
     if (one.ranges.length === 1) continue;
