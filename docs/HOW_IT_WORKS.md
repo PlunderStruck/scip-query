@@ -49,7 +49,9 @@ A new index is written next to the old one and takes its place in one step. A co
 
 ### Where it is
 
-In `~/.cache/scip-query/projects/`, one folder for each project folder. It is a cache: delete it whenever you like. A new git worktree starts from the index of another one.
+In `~/.cache/scip-query/projects/`, one folder for each project folder. It is a cache: delete it whenever you like.
+
+Each git worktree has an index of its own, so agents in different worktrees see their own changes and do not wait for each other. A new worktree starts from the index of another one. The index of a folder that is gone, such as a removed worktree, is deleted when the next project gets its first index.
 
 ## How accurate it is
 
@@ -66,7 +68,7 @@ In both projects, more than 99.8% of the names agree.
 - **Other declaration**: mostly two types with the same content, where the compiler and the engine pick a different one.
 - **Compiler finds none**: names on values of type `any` or `unknown`, where the engine still sees what the value is.
 
-Beyond that, no tool that reads code sees what only happens at run time: a method called by a computed name, a file that a framework finds by its name, a handler named in a configuration file.
+Beyond that, no tool that reads code sees what only happens at run time: a method called by a computed name, or a handler named in a configuration file.
 
 ### JavaScript
 
@@ -78,6 +80,26 @@ The ways that JavaScript has of its own are read for what they mean:
 - Objects and functions that get their members later, as in `app.use = …`.
 
 JavaScript without types gives less to go on. When a function takes a parameter `user` and no comment says what it is, nothing says what `user.save()` calls. `refs` does not hide this. After the uses it is sure of, it lists the lines that call a method of the same name on a value of unknown type. `dead` does not report a method while there are such lines.
+
+### Requests, links, events and jobs
+
+Much of a system is connected by nothing but a text: a client asks for `/api/pay`, and somewhere a function answers that path. `trace` follows these texts from both ends.
+
+| From                                                                                     | To                                                                                                 | Marked      |
+| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ----------- |
+| A request: `fetch('/api/pay')`, ``api.post(`/members/${id}/pay`)``, `useSWR('/api/pay')` | What answers it: `app.post('/pay', …)`, a router, a controller, or the file of a framework         | `(by text)` |
+| A link or a jump: `<Link href="/pay">`, `router.push('/pay')`, `redirect('/pay')`        | The page: a file of a framework, `<Route path="/pay">` or an entry of a list of routes             | `(by path)` |
+| An event, a message or a job: `bus.emit('order.paid')`, `queue.add('send-email')`        | What waits for that name: `bus.on('order.paid', …)`, `@Process('send-email')`, a table of handlers | `(by text)` |
+
+Where a framework takes the path from the place of a file, as `app/api/members/[id]/route.ts`, `trace` goes by its rules. It knows Next.js, Expo Router, Remix and React Router, SvelteKit, Nuxt and Nitro, Astro, Medusa and SolidStart. The path may have values put in, stand in a constant or in a table of paths, and come after the address of the server.
+
+The two sides are compared as texts, so this is less certain than a call. When more than five routes fit equally well, or more than 25 places wait for a name, it names none. It does not connect:
+
+- names that stand in a database or a configuration file, and events that a `switch` tells apart
+- routes that go by a name of their own, as in `push({ name: 'member' })`
+- a single word that nothing calls a path, as in `{ url: '/users' }`
+
+A request to another company's server is left alone when the code says its address. When it does not, a route of yours with the same path can be taken for it.
 
 ### Vue, Svelte and Astro
 

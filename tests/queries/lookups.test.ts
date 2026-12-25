@@ -20,8 +20,8 @@ interface PlanRow {
 
 /** Tables with few rows, one for each file. */
 const SMALL = /^SCAN (?:documents|d|project_files)\b/;
-/** The texts that calls hand something on under. A selector can be one of them, and those are not sorted. */
-const TEXTS = /^SCAN k\b/;
+/** The texts of calls. A selector can be one of them, or what asks for the path that it answers, and those are not sorted. */
+const TEXTS = /^SCAN (?:k|keyed_calls)\b/;
 /** Lists that the statement was given or made itself. */
 const GIVEN = /VIRTUAL TABLE|^SCAN (?:same|given|\d+-ROW|CONSTANT ROW|\(subquery)/;
 
@@ -53,7 +53,7 @@ function asIfLarge(path: string): Database.Database {
   const update = large.prepare('UPDATE sqlite_stat1 SET stat = ? WHERE rowid = ?');
   for (const { id, stat } of counts)
     update.run(
-      stat.replace(/^\d+/, (rows) => `${Number(rows) * 100_000}`),
+      stat.replace(/^\d+/, (rows) => `${Math.max(1, Number(rows)) * 100_000}`),
       id,
     );
   large.exec('ANALYZE sqlite_schema');

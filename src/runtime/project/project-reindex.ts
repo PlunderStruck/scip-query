@@ -1,5 +1,7 @@
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectConfig, RefreshTrigger } from '../../domain/types.js';
+import { removeAbandonedCaches } from '../../platform/abandoned-caches.js';
 import { resolveCacheDirPath } from '../../platform/cache-layout.js';
 import { listGitWorktrees } from '../../platform/git-worktree.js';
 import type { ReindexOptions, ReindexResult } from '../../reindex/index.js';
@@ -29,7 +31,8 @@ export async function reindexConfiguredProject(
   // Only loaded when there is something to index.
   const { reindex } = await import('../../reindex/index.js');
   const configured = configuredIndexSelection(config);
-  return reindex({
+  const isFirst = !existsSync(dbPath);
+  const result = await reindex({
     ...configured,
     ...options,
     projectRoot,
@@ -38,6 +41,9 @@ export async function reindexConfiguredProject(
     indexerConcurrency: indexerConcurrency ?? config.indexerConcurrency,
     seeds: () => siblingIndexes(projectRoot, config),
   });
+  // Whoever makes a worktree has most likely deleted others.
+  if (isFirst) removeAbandonedCaches();
+  return result;
 }
 
 /** Where the other worktrees of this repository keep their indexes. */

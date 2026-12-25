@@ -72,7 +72,11 @@ const FUNCTIONS: str = "CREATE TABLE functions (
   sketch BLOB,
   FOREIGN KEY (document_id) REFERENCES documents(id)
 )"
-/// Calls that hand something on under a text, such as `router.post('/pay', …)`, or at the top level of a file.
+/// Code that has to do with a text by which something is known elsewhere. `hands` says how: 0 only asks for what the text stands
+/// for, as `fetch('/pay')` does, 1 hands on code under it, as `router.post('/pay', () => …)` does, 2 hands on something with a
+/// name, 3 has code around it that goes by the text, as `task({ id: 'email', run() { … } })` does, and 4 asks for what the
+/// constant holds that it names. The key of a request may begin with its method. Calls at the top level of a file that hand
+/// something on have no text.
 const KEYED_CALLS: str = "CREATE TABLE keyed_calls (
   id INTEGER PRIMARY KEY,
   document_id INTEGER NOT NULL,

@@ -46,6 +46,8 @@ What it sets off, in the order of the code
 
 That took 0.1 seconds in the repository of Vue, and no file had to be opened.
 
+It goes on where the code says no more than a text: from `fetch('/api/pay')` to the route that answers it, also when that is a file of Next.js or Expo Router, from a link to its page, and from an event or a job [to what waits for it](docs/HOW_IT_WORKS.md#requests-links-events-and-jobs).
+
 ## Install
 
 You need Node.js 22 or newer.
@@ -104,7 +106,7 @@ Compared with the TypeScript compiler, name by name, more than 99.8% of the name
 
 The tests write random programs, projects and edits, and compare the answers with the compiler, with the content of a new index, and with plain searches. [Property tests](docs/PROPERTY_TESTING.md) says how.
 
-What it cannot see is what only happens at run time: a method called by a computed name, or a file that a framework loads by its name. The tool knows the conventions of common frameworks, and [`entryRoots`](docs/CONFIGURATION.md#code-that-something-outside-uses) declares the rest.
+What it cannot see is what only happens at run time, such as a method called by a computed name, and what a framework loads by a rule of its own. The tool knows the conventions of common frameworks, and [`entryRoots`](docs/CONFIGURATION.md#code-that-something-outside-uses) declares the rest.
 
 ## Languages
 

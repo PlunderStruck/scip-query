@@ -6,12 +6,14 @@ import type { ScipDatabase } from '../storage/db.js';
 import type { FileLoad } from '../storage/file-imports.js';
 import { codeRunningFor, runningFor, type FillingCode } from './dispatch-declarations.js';
 import { givenBy, unnamedExports, wholeUses } from './file-loads.js';
+import { heldBy } from './held-paths.js';
 import { goesOn, placeOfSymbol, runIn, type Contents } from './place-contents.js';
 import { isWithin, placesOf, type Place } from './places.js';
 import { StepList, type Step, type Steps } from './steps.js';
 import { declarationsNamed, packageOf } from './symbol-lookup.js';
 import { isAccessor, isKey, isMember, nameInFile } from './symbol-parser.js';
 import { isInvocation, type DocumentUse } from './symbol-references.js';
+import { answersTo, type Ask } from './text-asks.js';
 
 /** More classes than this behind one interface say nothing about where a call goes. */
 const FEW = 3;
@@ -63,7 +65,7 @@ class Below {
   }
 
   of(from: Place): Steps {
-    const { parts, direct, loads } = this.contents.get(from.id)!;
+    const { parts, direct, loads, asks } = this.contents.get(from.id)!;
     const found: Found = {
       steps: new StepList(),
       called: [],
@@ -72,18 +74,16 @@ class Below {
       values: new Set(),
     };
     const site = (line: number): { file: string; line: number } => ({ file: from.file, line });
-    const unnamed =
-      from.kind === 'file' && wholeUses(this.db, from.documentId).length > 0
-        ? unnamedExports(this.db, from.documentId)
-        : [];
-    for (const part of [...parts, ...unnamed])
+    for (const part of [...parts, ...this.#unnamedIn(from)])
       found.steps.add({ to: part, relationship: 'part', site: site(part.startLine) });
     // Nothing in an interface runs, but what stands behind it does.
     if (from.symbol && !from.isFunction && isMember(from.symbol.symbol))
       for (const to of this.#running(from.symbol, from))
         found.steps.add({ to, relationship: 'possible-call', site: site(from.startLine) });
-    for (const use of direct) this.#follow(use, from, found);
+    const asked = new Set(asks.map(({ call }) => call.key));
+    for (const use of direct) this.#follow(use, from, found, asked);
     for (const load of loads) this.#load(load, direct, from, found);
+    for (const ask of asks) this.#ask(ask, ask.line, from, found);
     const steps = found.steps.all;
     // `api.load()` names `api` on the way to `load`.
     const reached = [...found.called, ...steps.flatMap(({ to, relationship }) => (relationship === 'use' ? [] : [to]))];
@@ -101,21 +101,31 @@ class Below {
     };
   }
 
-  #follow(use: DocumentUse, from: Place, found: Found): void {
+  /** What a file exports without a name, when something uses the file as a whole. */
+  #unnamedIn = ({ kind, documentId }: Place): readonly Place[] =>
+    kind === 'file' && wholeUses(this.db, documentId).length > 0 ? unnamedExports(this.db, documentId) : [];
+
+  #follow(use: DocumentUse, from: Place, found: Found, asked: ReadonlySet<string>): void {
     const { symbol, form } = use;
-    const match = this.#declared.get(symbol);
     if (form === 'decorator') {
       found.decorators.add(nameInFile(symbol).replace(/\(\)$/, ''));
       return;
     }
-    if (!match) {
-      if (isInvocation(form) && moduleOf(symbol) !== STANDARD) found.packages.add(moduleOf(symbol));
-      return;
-    }
+    const match = this.#declared.get(symbol);
+    if (match) this.#use(use, match, from, found, asked);
+    else if (isInvocation(form) && moduleOf(symbol) !== STANDARD) found.packages.add(moduleOf(symbol));
+  }
+
+  #use(use: DocumentUse, match: SymbolMatch, from: Place, found: Found, asked: ReadonlySet<string>): void {
+    const { form } = use;
     const to = placeOfSymbol(this.db, match);
     if (isWithin(to, from) && !this.#isRunByFile(use, to, from)) return;
     if (isInvocation(form)) this.#call(use, match, to, from, found);
-    else if (form === 'reference' || form === 'key') this.#name(use, to, from, found);
+    else if (form === 'reference' || form === 'key') {
+      this.#name(use, to, from, found);
+      // `PATHS[kind]` may be any of what `PATHS` holds.
+      for (const ask of heldBy(this.db, to)) if (!asked.has(ask.call.key)) this.#ask(ask, use.line, from, found);
+    }
   }
 
   /** A script that ends in `main()` runs that, though it stands in the same file. */
@@ -166,6 +176,13 @@ class Below {
     if (!given || given.file === load.target)
       steps.add({ to: placesOf(this.db, load.targetId, load.target).file, ...how });
     if (given) steps.add({ to: given, ...how });
+  }
+
+  #ask(ask: Ask, line: number, from: Place, { steps }: Found): void {
+    for (const { place: to, isPage } of answersTo(this.db, ask)) {
+      if (isWithin(to, from) || (isTest(to.file) && !isTest(from.file))) continue;
+      steps.add({ to, relationship: isPage ? 'path' : 'text', site: { file: from.file, line } });
+    }
   }
 
   /** What may run for a member, up to a number of places. */

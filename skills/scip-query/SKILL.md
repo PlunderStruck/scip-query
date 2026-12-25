@@ -35,9 +35,9 @@ Name a symbol as `parseConfig`, `Server.start`, `src/config.ts/parseConfig`, `sr
 
 - A name below a folder is a file in it, and a number is a line. The most important rows come first. `… 40 more files (--full)` counts what is left out.
 - What is listed was resolved, not guessed, so there is no need to confirm it with a text search. Lines that may use a method on a value of unknown type stand apart, below the rest.
-- In a trace, `?` marks a call through an interface or a base class, so something else may run. `^` stands elsewhere in the tree with its calls. `[stripe]` is a package it calls, and `with db` a value the project makes once, such as a client or a table.
+- In a trace, `?` marks a call through an interface or a base class, so something else may run. `^` stands elsewhere in the tree with its calls. `[stripe]` is a package it calls, and `with db` a value the project makes once, such as a client or a table. `(by text)` leads from a request, an event or a job to what answers it, and `(by path)` from a link to its page.
 - `Also declared by …` and `Uses may also go through …` name the same member in derived and in base types. Their uses are not in the list. A rename has to change all of them.
-- No command sees a use that happens only by name at run time: an event, a queue, a URL, a computed method name. Search for that name as text to get to the other side.
+- No command sees a name that is only put together at run time or stands in a database: a computed method, the kind of a stored job. Search for it as text to get to the other side.
 
 ## Find out how something works
 

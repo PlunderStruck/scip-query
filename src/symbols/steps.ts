@@ -10,9 +10,10 @@ export interface Step {
    * `use`: names a function or hands it on, or reads a value. `part`: what stands in a file, class or object, or runs under a text.
    * `load`: runs a file, and gets its default export unless it names something else, as `import('./page')` or a worker does.
    * `path`: holds the path of a file, and may do something else with it.
+   * `text`: a request for a path, a message or a job goes to whatever is there under the same text.
    * `decorates`: stands below the decorator, which runs once with the class, and may put something around what it decorates.
    */
-  relationship: 'call' | 'possible-call' | 'base' | 'use' | 'part' | 'load' | 'path' | 'decorates';
+  relationship: 'call' | 'possible-call' | 'base' | 'use' | 'part' | 'load' | 'path' | 'text' | 'decorates';
   /** Where the first call or use stands. */
   site: { file: string; line: number };
   /** The interface or class whose member the call names, when `to` is only one of those that may run. */
@@ -46,6 +47,7 @@ const SAYS_LESS: readonly Step['relationship'][] = [
   'decorates',
   'use',
   'path',
+  'text',
   'load',
   'possible-call',
   'base',

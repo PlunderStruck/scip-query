@@ -69,7 +69,7 @@ const AGENT_INSTRUCTIONS = `## scip-query
 To find your way:
 
 - \`scip-query map\` shows the parts of the project, how they depend on each other and where it starts. \`map <folder>\` does the same inside a folder, and \`map <file>\` shows what a file declares, who uses that and what the file needs.
-- \`scip-query trace <target>\` shows what leads to some code and what it sets off, step by step across files. \`trace <from> <to>\` shows the way from one to the other. A route or a job goes by its text: \`trace 'POST /api/pay'\`.
+- \`scip-query trace <target>\` shows what leads to some code and what it sets off, step by step across files, also from a request to its route and from an event or a job to its handler. \`trace <from> <to>\` shows the way from one to the other. A route or a job goes by its text: \`trace 'POST /api/pay'\`.
 - \`scip-query refs <symbol>\` lists every line that uses it, with the code. For a member of a class or interface it also names the other types that declare it, which a rename has to change too.
 - \`scip-query code <target>\` prints one declaration instead of the whole file.
 

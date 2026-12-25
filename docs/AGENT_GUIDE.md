@@ -21,7 +21,7 @@ scip-query trace chargeCard
 scip-query trace 'POST /api/pay'
 ```
 
-`trace` follows one thing through the system: up to everything that leads to it, down to everything it sets off, step by step and across files. A request goes by its method and path, also when the code has the path in pieces, as in `@Controller('api')` and `@Post('pay')`. A job or a test goes by its text. A function that is handed over as a prop, an option or an entry of a table leads on to the code that calls it there. When you want to know how two things are connected, name both:
+`trace` follows one thing through the system: up to everything that leads to it, down to everything it sets off, step by step and across files. A request goes by its method and path, also when the code has the path in pieces, as in `@Controller('api')` and `@Post('pay')`. A job or a test goes by its text. A function that is handed over as a prop, an option or an entry of a table leads on to the code that calls it there. So does a request to the route that answers it, a link to its page, and an event or a job to the code that waits for it: a trace from a button goes on into the server. When you want to know how two things are connected, name both:
 
 ```bash
 scip-query trace '/api/pay' sendMoney
@@ -120,6 +120,7 @@ What it sets off, in the order of the code
 - `(passed on)` is a function that is handed to somebody else, who calls it.
 - `@Transactional` behind a function is a decorator of it. `trace` does not go into it, because it runs with the class and not with the call. `trace Transactional` does.
 - `?` marks a call through an interface or a base class, where something else may run.
+- `(by text)` is a step from a request, an event or a job to what answers it, and `(by path)` one from a link to its page. The code says only a path or a name there, and both sides have the same.
 - `*`, `^` and `+3` say that steps are left out here: because the whole project uses that function, because its steps stand elsewhere in the tree, or because the answer got long. The last lines of the answer explain the marks it uses.
 - In lists, a folder stands once with its files below it. The most important rows come first, and tests last.
 - `… 40 more files (--full)` says what is left out and how to get it. A default answer is at most about 3,000 tokens long, and 6,000 when it prints source.
@@ -142,7 +143,7 @@ When a name fits several symbols, the answer says which one it took and lists th
 
 - A use that is listed was resolved, not guessed from its name.
 - A use can be missing when its type cannot be worked out: a value typed `any`, or some heavily generic library types. Where it matters that nothing is missed, search for the name as text too.
-- A connection that exists only as text while the program runs is not in the code: a request to a URL, an event by its name, a queue. A trace ends there. For a request, `trace 'POST /its/path'` goes on from the side that answers it. For the others, search for the text.
+- A step `(by text)` or `(by path)` goes by what the code says, and [some texts it does not connect](HOW_IT_WORKS.md#requests-links-events-and-jobs), such as the name of a job that stands in a database. When a trace ends at such a text, search for it, or go on from the other side with `trace 'POST /its/path'`.
 - An answer from a command that failed is no answer: the exit code is 1.
 
 [How it works](HOW_IT_WORKS.md#how-accurate-it-is) has measurements.

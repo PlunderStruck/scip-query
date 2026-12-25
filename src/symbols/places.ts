@@ -119,13 +119,14 @@ export function placesOf(db: ScipDatabase, documentId: number, file: string): Fi
          FROM functions WHERE document_id = ?`,
       documentId,
     );
-    const given = givenCode(db, whole);
+    const declared = declaredPlaces(db, whole, new Set(functions.map(({ id }) => id)));
+    const given = givenCode(db, whole).filter((code) => !declared.some((one) => isAt(one, startOf(code))));
     const waits = (code: Place): boolean =>
       functions.some((one) => holds(one, startOf(code)) && !isAt(one, startOf(code)));
     const inside = nested(whole, [
       ...keyedCalls(db, documentId, file, whole),
       ...given.filter((code) => !waits(code)),
-      ...declaredPlaces(db, whole, new Set(functions.map(({ id }) => id))),
+      ...declared,
     ]);
     const outer = new FilePlaces(whole, inside, functions);
     const others = given
@@ -146,14 +147,22 @@ const startOf = ({ startLine, startChar }: Range): Position => ({ line: startLin
 const isAt = ({ startLine, startChar }: Range, { line, character }: Position): boolean =>
   startLine === line && startChar === character;
 
-/** Code that fills properties, each named like the first of them. */
+/** `name` of the calls that stand for `{ 'order.paid': () => … }`. */
+export const QUOTED = '{}';
+
+/** Code that fills properties, each named like the first of them, or that is there under a text. */
 const givenCode = (db: ScipDatabase, whole: Place): Place[] =>
   db
     .all<Range & { name: string }>(
-      `SELECT f.line AS startLine, f.char AS startChar, f.end_line AS endLine, f.end_char AS endChar,
-              min(g.display_name) AS name
-         FROM fills f JOIN global_symbols g ON g.id = f.base_id
-        WHERE f.document_id = ? AND +f.value_id = 0 GROUP BY f.line, f.char`,
+      `SELECT startLine, startChar, endLine, endChar, coalesce(max(quoted), min(name)) AS name FROM (
+         SELECT f.line AS startLine, f.char AS startChar, f.end_line AS endLine, f.end_char AS endChar,
+                g.display_name AS name, NULL AS quoted
+           FROM fills f JOIN global_symbols g ON g.id = f.base_id WHERE f.document_id = ? AND +f.value_id = 0
+         UNION ALL
+         SELECT start_line, start_char, end_line, end_char, NULL, '''' || key || '''' FROM keyed_calls
+          WHERE document_id = ? AND name = '${QUOTED}'
+       ) GROUP BY startLine, startChar`,
+      whole.documentId,
       whole.documentId,
     )
     .map((code) => ({
@@ -190,6 +199,9 @@ const declaredPlaces = (db: ScipDatabase, whole: Place, functions: ReadonlySet<n
       };
     });
 
+/** The last part of a name such as `list.load()` and `on.'order.paid'()`. */
+const OWN_NAME = /(?:'[^']*'|"[^"]*"|[^.]*?)(?:\(\))?$/;
+
 /** Puts places in the order of the code and says of each what it stands in. */
 function nested(whole: Place, places: readonly Place[]): Place[] {
   const ordered = [...places].sort(
@@ -205,7 +217,7 @@ function nested(whole: Place, places: readonly Place[]): Place[] {
       before = before.around;
     place.around = before;
     if (place.symbol && UNNAMED_MEMBER.test(place.symbol.symbol))
-      place.name = nameWithin(before, place.name.slice(place.name.lastIndexOf('.') + 1));
+      place.name = nameWithin(before, OWN_NAME.exec(place.name)![0]);
     before = place;
   }
   return ordered;
@@ -230,7 +242,7 @@ function keyedCalls(db: ScipDatabase, documentId: number, file: string, whole: P
   const calls = db.all<KeyedCall>(
     `SELECT name, key, hands = 1 AS code,
             start_line AS startLine, start_char AS startChar, end_line AS endLine, end_char AS endChar
-       FROM keyed_calls WHERE document_id = ? ORDER BY id`,
+       FROM keyed_calls WHERE document_id = ? AND hands IN (1, 2) ORDER BY id`,
     documentId,
   );
   const naming = calls.filter(({ code }) => !code);
@@ -239,6 +251,11 @@ function keyedCalls(db: ScipDatabase, documentId: number, file: string, whole: P
 }
 
 type Handed = Omit<KeyedCall, 'code'>;
+
+/** `name` of what shows something under a path: `{ path: '/pay', component: Pay }` and `<Route path="/pay" element={<Pay />}>`. */
+export const PAGE = 'page';
+/** Whether a place is one of those. A page inside of another one has a path of its own, and does not show with it. */
+export const isPageCode = ({ kind, name }: Place): boolean => kind === 'handed' && name.startsWith(`${PAGE}(`);
 
 function placeOfCall(
   { name, key, startLine, startChar, endLine, endChar }: Handed,
@@ -272,9 +289,18 @@ export function handedPlace(db: ScipDatabase, documentId: number, file: string, 
 /** `app.use('/api', router)` names something that runs, and `translate('greeting', name)` a mere value. */
 function thoseNamingCode(db: ScipDatabase, documentId: number, calls: readonly KeyedCall[]): KeyedCall[] {
   const named = occurrencesNear(db, documentId, calls)
-    .filter(({ form = 'reference', definition }) => form === 'reference' && !definition)
-    .map(({ symbol, startLine: line, startChar: character }) => ({ symbol, line, character }));
-  const inside = calls.map((call) => named.filter((use) => holds(call, use)).map(({ symbol }) => symbol));
+    .filter(({ definition }) => !definition)
+    .map(({ symbol, form = 'reference', startLine: line, startChar: character }) => ({
+      symbol,
+      form,
+      line,
+      character,
+    }));
+  // `element={<Pay />}` names what shows, though that looks like a call.
+  const isNamed = (call: KeyedCall, form: string): boolean => form === 'reference' || call.name === PAGE;
+  const inside = calls.map((call) =>
+    named.filter((use) => isNamed(call, use.form) && holds(call, use)).map(({ symbol }) => symbol),
+  );
   const isCode = codeAmong(db, new Set(inside.flat()));
   return calls.filter((_, index) => inside[index]!.some(isCode));
 }

@@ -28,7 +28,8 @@ function kindOf(normalized: string): FileKind {
 
 const TEST_PATH_PATTERNS = [
   /(?:^|\/)(?:e2e|cypress|playwright)\//i,
-  /\.(?:test|spec|test-d|bench)\.[a-z0-9]+$/i,
+  // Also `pay.e2e-spec.ts` and `pay.integration-test.ts`.
+  /\.(?:[a-z0-9]+-)?(?:test|spec|test-d|bench)\.[a-z0-9]+$/i,
   /(?:^|\/)(?:_)?test_[^/]+$/i,
   /(?:^|\/)spec_[^/]+$/i,
   /(?:^|\/)[^/]+_test\.[a-z0-9]+$/i,

@@ -1,11 +1,16 @@
 import { join, posix } from 'node:path';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
+import { askingPrograms } from '../support/asking-program.js';
 import { type Edit, edited, edits } from '../support/edits.js';
 import { contentsOf } from '../support/index-contents.js';
 import { javascriptPrograms } from '../support/javascript.js';
+import { messagePrograms } from '../support/messages.js';
 import { programs } from '../support/program.js';
 import { type Files, TestProject } from '../support/project.js';
+import { FORMS } from '../support/requests.js';
+import { RUNS } from '../support/runs.js';
+import { SERVERS } from '../support/servers.js';
 import { typedPrograms } from '../support/typed-program.js';
 
 /**
@@ -86,3 +91,31 @@ test('refreshing after any edits gives the index a new one would be', async () =
     }),
   );
 });
+
+test('so does a refresh after the texts have changed by which code asks for other code, or where those are', async () => {
+  const programs = fc.oneof(askingPrograms(SERVERS, FORMS), messagePrograms).map(({ files }) => files);
+  await fc.assert(
+    fc.asyncProperty(fc.array(programs, { minLength: 2, maxLength: 3 }), async ([first, ...others]) => {
+      const project = new TestProject(first!);
+      const { 'tsconfig.json': settings } = project.files();
+      const fresh = join(project.root, '../fresh/index.db');
+      try {
+        await project.index();
+        // Only the constants change first, then all else.
+        const paths = others.map((files) => ({ ...first, ...pick(files, ['src/paths.ts', 'src/events.ts']) }));
+        for (const files of [...paths, ...others]) {
+          project.become({ 'tsconfig.json': settings!, ...files });
+          await project.index();
+          await project.index({ force: true, database: fresh });
+          expect(contentsOf(project.database)).toEqual(contentsOf(fresh));
+        }
+      } finally {
+        await project.delete();
+      }
+    }),
+    { numRuns: RUNS },
+  );
+});
+
+const pick = (files: Files, paths: readonly string[]): Files =>
+  Object.fromEntries(Object.entries(files).filter(([path]) => paths.includes(path)));

@@ -2,8 +2,18 @@
 import { groupBy } from '../domain/group-by.js';
 import type { ScipDatabase } from '../storage/db.js';
 import { createPerDbValue } from '../storage/per-db-cache.js';
-import { holds } from './places.js';
-import { isTest, METHODS, methodOf, parseText, readCalls, type TextCall, thoseMeant } from './text-lookup.js';
+import { holds, PAGE } from './places.js';
+import { fits, isOpen, isPlain, isPutIn, names, partsOfPath, wordsOf } from './route-path.js';
+import {
+  isSameCall,
+  isTest,
+  METHODS,
+  methodOf,
+  parseText,
+  readCalls,
+  type TextCall,
+  thoseMeant,
+} from './text-lookup.js';
 
 interface Route {
   call: TextCall;
@@ -11,6 +21,8 @@ interface Route {
   parts: string[];
   /** Where its beginning may show when no text has it, as in `src/members/routes.ts`. */
   place: string;
+  /** Nothing but such as `/api/v1` can stand before its parts, for those of its class are known. */
+  isWhole?: boolean;
 }
 
 interface Likeness {
@@ -18,6 +30,8 @@ interface Likeness {
   isEnd: boolean;
   /** How many parts are the same in a row. */
   same: number;
+  /** How many of those say something, unlike `api` and `v1`. */
+  said: number;
   /** How many of the parts before those its place names, without such as `api` and `v1`. */
   near: number;
   /** Whether its place has a word like those, too. */
@@ -42,8 +56,93 @@ export function callsAtEnd<T>(db: ScipDatabase, text: string, ofKind: (call: Tex
   return found;
 }
 
+/**
+ * Calls that answer a path as a whole: what stands before their own text is what the path of a server begins with, or shows in
+ * the place where they are.
+ */
+export function callsAnswering(
+  db: ScipDatabase,
+  path: string,
+  method: string | undefined,
+  isWanted: (call: TextCall) => boolean,
+): TextCall[] {
+  const wanted = partsOfPath(path);
+  const near = routesNear(db, wanted);
+  const found = near.flatMap((route) => {
+    // A client is told once that all of its paths begin with `/v1`.
+    const parts = COMMON.test(wanted[0]!) ? route.parts : route.parts.slice(commonIn(route.parts));
+    const { isEnd, same, said, near: named } = likeness(wanted, { ...route, parts });
+    const before = wanted.slice(0, Math.max(0, wanted.length - parts.length));
+    const others = before.filter((part) => !COMMON.test(part)).length;
+    const isMeant = others === (route.isWhole ? 0 : named);
+    const isWhole = isEnd && isMeant && same + (methodOf(route.call) ? named : 0) > 0;
+    return isWhole && isWanted(route.call) ? [{ call: route.call, says: said * 10_000 + same * 100 + named }] : [];
+  });
+  const meant = thoseMeant(
+    found.map(({ call }) => call),
+    { name: '', method },
+  );
+  const best = found.filter(({ call }) => meant.includes(call));
+  const most = Math.max(...best.map(({ says }) => says));
+  return best.filter(({ says }) => says === most).map(({ call }) => call);
+}
+/** How many of the parts that a path begins with say nothing about it. */
+const commonIn = (parts: readonly string[]): number => {
+  const first = parts.findIndex((part) => !COMMON.test(part));
+  return first === -1 ? parts.length : first;
+};
+
+/** Routes by the last part that they name, and by how far that is from their end. */
+interface NamedRoutes {
+  /** For each distance, those that name a part there, and the names by their first words. */
+  byDistance: readonly {
+    readonly byName: ReadonlyMap<string, readonly Route[]>;
+    readonly byWord: ReadonlyMap<string, readonly string[]>;
+  }[];
+  /** Those that name nothing which says much. */
+  others: readonly Route[];
+}
+
+/** The routes whose last named part a path has in the same place. */
+function routesNear(db: ScipDatabase, wanted: readonly string[]): Route[] {
+  const { byDistance, others } = NAMED.get(db, () => namedRoutes(routesOf(db)));
+  const near = byDistance.flatMap(({ byName, byWord }, distance) => {
+    const part = wanted.at(-1 - distance);
+    if (part === undefined) return [];
+    if (!isPutIn(part)) return byName.get(part) ?? [];
+    const some = [...new Set(wordsOf(part))].flatMap((word) => byWord.get(word) ?? []);
+    return some.flatMap((name) => (fits(name, part) ? byName.get(name)! : []));
+  });
+  return [...near, ...others];
+}
+const NAMED = createPerDbValue<NamedRoutes>();
+
+function namedRoutes(routes: readonly Route[]): NamedRoutes {
+  const byDistance: Map<string, Route[]>[] = [];
+  const others: Route[] = [];
+  for (const route of routes) {
+    const distance = route.parts.toReversed().findIndex((part) => isPlain(part) && part !== UNKNOWN);
+    const name = route.parts.at(-1 - distance);
+    if (distance === -1 || route.parts.every((part) => COMMON.test(part) || !isPlain(part))) {
+      others.push(route);
+      continue;
+    }
+    while (byDistance.length <= distance) byDistance.push(new Map());
+    const known = byDistance[distance]!.get(name!);
+    if (known) known.push(route);
+    else byDistance[distance]!.set(name!, [route]);
+  }
+  return {
+    byDistance: byDistance.map((byName) => ({
+      byName,
+      byWord: groupBy(byName.keys(), (name) => wordsOf(name)[0] ?? ''),
+    })),
+    others,
+  };
+}
+
 const isAsGood = (one: Likeness, other: Likeness): boolean =>
-  one.same === other.same && one.near === other.near && one.isOne === other.isOne;
+  one.said === other.said && one.same === other.same && one.near === other.near && one.isOne === other.isOne;
 
 /** Calls whose texts have the most parts in common with a text, from its end or its beginning. */
 export const callsWithTextLike = (db: ScipDatabase, text: string, limit: number): TextCall[] =>
@@ -62,6 +161,7 @@ function routesLike(db: ScipDatabase, text: string): (Likeness & { call: TextCal
     .sort(
       (left, right) =>
         Number(right.isEnd) - Number(left.isEnd) ||
+        right.said - left.said ||
         right.same - left.same ||
         right.near - left.near ||
         Number(right.isOne) - Number(left.isOne) ||
@@ -84,32 +184,46 @@ const ROUTES = createPerDbValue<readonly Route[]>();
 
 function readRoutes(db: ScipDatabase): Route[] {
   const isRequest = METHODS.map((method) => `k.name LIKE '%.${method}'`).join(' OR ');
-  const rows = readCalls(db, `(k.key LIKE '%/%' OR k.name LIKE '@%' OR ${isRequest}) ORDER BY k.id`);
+  const rows = readCalls(
+    db,
+    `k.hands IN (1, 2) AND (k.key LIKE '%/%' OR k.name LIKE '@%' OR k.name = 'page' OR ${isRequest}) ORDER BY k.id`,
+  );
   const tests = new Set([...new Set(rows.map(({ file }) => file))].filter(isTest));
   const calls = rows.filter(({ file }) => !tests.has(file));
   const decorators = groupBy(
     calls.filter(({ name, key }) => name.startsWith('@') && key !== ''),
     ({ documentId }) => documentId,
   );
+  const pages = groupBy(calls.filter(isPage), ({ documentId }) => documentId);
   return calls.flatMap((call) => {
-    if (methodOf(call) === undefined || !call.name.startsWith('@'))
-      return call.key.includes('/') || isRouted(call) ? [{ call, parts: partsOf(call.key), place: call.file }] : [];
-    const above = (decorators.get(call.documentId) ?? []).filter((one) => isAround(one, call));
-    // Those of a class stand in the order in which they are written, and the one with the path is mostly the last.
-    const prefix = above.find(({ name }) => ROUTER.test(name)) ?? above.at(-1);
-    return [
-      {
-        call,
-        parts: [...partsOf(prefix?.key ?? '', true), ...partsOf(call.key)],
-        place: `${call.file} ${prefix?.key ?? ''}`,
-      },
-    ];
+    if (isPage(call)) return pageRoute(call, pages.get(call.documentId)!);
+    if (methodOf(call) !== undefined && call.name.startsWith('@'))
+      return decoratedRoute(call, decorators.get(call.documentId) ?? []);
+    return call.key.includes('/') || isRouted(call) ? { call, parts: partsOf(call.key), place: call.file } : [];
   });
+}
+
+/** In `{ path: '/shop', children: [{ path: 'cart', component: Cart }] }` the inner one is `/shop/cart`. */
+function pageRoute(call: TextCall, pages: readonly TextCall[]): Route {
+  const above = pages.filter((one) => isAround(one, call)).map(({ key }) => key);
+  const whole = call.key.startsWith('/') ? call.key : [...above, call.key].join('/');
+  return { call, parts: partsOf(whole), place: call.file };
+}
+
+function decoratedRoute(call: TextCall, decorators: readonly TextCall[]): Route {
+  const above = decorators.filter((one) => isAround(one, call));
+  // Those of a class stand in the order in which they are written, and the one with the path is mostly the last.
+  const prefix = (above.find(({ name }) => ROUTER.test(name)) ?? above.at(-1))?.key ?? '';
+  const from = partsOf(prefix, true);
+  const isWhole = from.length > 0 && !from.includes(UNKNOWN);
+  return { call, parts: [...from, ...partsOf(call.key)], isWhole, place: `${call.file} ${prefix}` };
 }
 
 /** `router.post('members.list', …)` answers requests, and `cache.get('list', …)` does not. */
 const ROUTED = /(?:router|routes?|app|server)\.\w+$/i;
 export const isRouted = ({ name }: TextCall): boolean => ROUTED.test(name);
+
+export const isPage = ({ name }: TextCall): boolean => name === PAGE;
 
 /** `@Controller`, `@RestController`, `@Route` and `@Path`. */
 const ROUTER = /controller|route|path/i;
@@ -124,45 +238,33 @@ const isUnknown = (part: string | undefined): boolean => part === undefined || p
 /** The parts of a path in small letters. */
 function partsOf(key: string, isPrefix = false): string[] {
   if (isPrefix && /^[A-Z][\w$]*\.[\w$.]+$/.test(key)) return [UNKNOWN];
-  return key
-    .replace(/^\w+:\/\/[^/]*/, '')
-    .toLowerCase()
-    .split('/')
-    .filter(Boolean);
+  return partsOfPath(key);
 }
 
-/** What can be anything in a part: `:id`, `{id}`, `[id]`, `$id`, `*` and the `${name}` in `${name}.svg`. */
-const OPEN = /\$?\{[^}]*\}?|\[[^\]]*\]?|^[:$][\w$]*(?:\([^)]*\))?[?*+]?|\*+/g;
-const isOpen = (part: string): boolean => part.replace(OPEN, '') === '';
+/** The parts of the path below which a call hands something on, or nothing when that is no path. */
+export const partsOfCall = (db: ScipDatabase, call: TextCall): readonly string[] | undefined =>
+  BY_DOCUMENT.get(db, () => groupBy(routesOf(db), (route) => route.call.documentId))
+    .get(call.documentId)
+    ?.find((route) => isSameCall(route.call, call))?.parts;
+const BY_DOCUMENT = createPerDbValue<ReadonlyMap<number, readonly Route[]>>();
 
 /** Whether a part of a route is one of a path. */
-function fits(part: string, asked: string | undefined): boolean {
-  if (asked === undefined || part === asked) return asked !== undefined;
-  if (part === UNKNOWN) return isWord(asked);
-  const [first, ...others] = part.split(OPEN);
-  const last = others.pop();
-  if (last === undefined || !asked.startsWith(first!)) return false;
-  let from = first!.length;
-  for (const fixed of others) {
-    const at = asked.indexOf(fixed, from);
-    if (at === -1) return false;
-    from = at + fixed.length;
-  }
-  return asked.slice(from).endsWith(last);
-}
+const isPart = (part: string, asked: string | undefined): boolean =>
+  asked !== undefined && (part === UNKNOWN ? isWord(asked) : fits(part, asked));
 
 function likeness(wanted: readonly string[], { parts, place }: Route): Omit<Likeness, 'isOne'> {
   const [end, start] = [inCommon(wanted.toReversed(), parts.toReversed()), inCommon(wanted, parts)];
   const best = start.same > end.same ? start : end;
   const isEnd = end.length === parts.length;
   const other = wanted.length + parts.length - 2 * best.length;
-  if (!isEnd) return { isEnd, same: best.same, near: 0, isWithin: false, other };
-  const words = new Set(wordsOf(place));
+  if (!isEnd) return { isEnd, same: best.same, said: best.said, near: 0, isWithin: false, other };
+  const words = wordsOf(place);
   const all = wanted.filter((_, at) => isUnknown(parts.at(at - wanted.length)));
   const before = all.filter((part) => !COMMON.test(part));
   const unnamed = before.toReversed().findIndex((part) => !names(words, part));
   const isWithin = all.some((part) => COMMON.test(part) && names(words, part));
-  return { isEnd, same: end.same, near: unnamed === -1 ? before.length : unnamed, isWithin, other };
+  const near = unnamed === -1 ? before.length : unnamed;
+  return { isEnd, same: end.same, said: end.said, near, isWithin, other };
 }
 
 /** What the paths of a whole server begin with, which says little about one of them. */
@@ -171,20 +273,12 @@ const COMMON = /^(?:api|rest|v\d+)$/;
 /** Whether a part says what it is, unlike `7` and `:id`. */
 const isWord = (part: string): boolean => /^[a-z]/.test(part);
 
-/** Whether some words have all of a part of a path, be there one of it or many. */
-const names = (words: ReadonlySet<string>, part: string): boolean => wordsOf(part).every((word) => words.has(word));
-
-const wordsOf = (text: string): string[] =>
-  text
-    .replace(/([a-z])([A-Z])/g, '$1 $2')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .map(singular);
-
-const singular = (word: string): string => word.replace(/(?<=\w{2})s$/, '');
-
-function inCommon(wanted: readonly string[], parts: readonly string[]): { same: number; length: number } {
-  const until = parts.findIndex((part, at) => !fits(part, wanted[at]));
+function inCommon(
+  wanted: readonly string[],
+  parts: readonly string[],
+): Pick<Likeness, 'same' | 'said'> & { length: number } {
+  const until = parts.findIndex((part, at) => !isPart(part, wanted[at]));
   const common = until === -1 ? parts : parts.slice(0, until);
-  return { same: common.filter((part) => part !== UNKNOWN && !isOpen(part)).length, length: common.length };
+  const same = common.filter((part) => part !== UNKNOWN && !isOpen(part));
+  return { same: same.length, said: same.filter((part) => !COMMON.test(part)).length, length: common.length };
 }

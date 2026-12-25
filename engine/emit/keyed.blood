@@ -1,34 +1,57 @@
 namespace emit
 
 /// A call that hands something on under a text, such as `router.post('/pay', …)` or `queue.process('email', …)`, or that stands at
-/// the top level of a file, such as `app.use(…)`. Nobody else has a name for what is handed on.
+/// the top level of a file, such as `app.use(…)`. Nobody else has a name for what is handed on. Or one that only asks for what
+/// stands under a text elsewhere, such as `fetch('/pay')` or `queue.add('email', data)`.
 pub struct Keyed {
-    /// From behind the text to the end of the call. For a decorator, all that it decorates.
+    /// From behind the text to the end of the call. For a decorator, all that it decorates. For what only asks, all of it.
     lo: u32
     hi: u32
     /// Such as `router.post`.
     name: Vec<u8>
-    /// The text, or nothing.
+    /// The text, or nothing. With the method before it for what only asks, where that says one, as in `POST /pay`.
     key: Vec<u8>
     hands: u32
+    method: Vec<u8>
+    /// Whether it says nothing as long as nobody knows its text.
+    needs_key: bool
+    /// The text or the name in the code that says it, or 0.
+    said: u32
 }
 
 /// What it hands on: nothing that runs, the code of a function, or something with a name, which may be one.
 const HANDS_NOTHING: u32 = 0
 const HANDS_CODE: u32 = 1
 const HANDS_NAME: u32 = 2
+/// The code around it goes by the text, as in `task({ id: 'email', run() { … } })`.
+const IS_CALLED: u32 = 3
+/// Nothing, and what it asks for is the text of a constant that it names.
+const ASKS_BY_NAME: u32 = 4
+/// Nothing, and it only says a text, which is worth nothing unless that is a path.
+const SAYS: u32 = 5
 
 /// Longer texts are messages.
 const LONGEST_KEY: u64 = 120
 
+/// A constant that holds the text of an entry, or how that begins.
+@derive(Copy, Eq, Ord)
+struct Constant {
+    /// Its name.
+    node: u32
+    entry: u32
+    /// Where the entry begins once its text is known, or 0.
+    lo: u32
+}
+
 /// `plain` and `typed` say what the names of the file stand for.
 pub fn keyed(p: project.Program, u: project.Unit, plain: Vec<project.Mention>, typed: Vec<project.Mention>) -> Vec<Keyed> {
     let out: Vec<Keyed> = []
-    let constants: Vec<(u32, u32)> = []
+    let constants: Vec<Constant> = []
     let nodes = u.tree.nodes
     for i in 1..nodes.len() {
         let id = i.to_u32()
         let n = nodes[i]
+        if n.kind is .Object | .PropertyAssignment | .JsxAttribute | .JsxSelfClosing | .JsxElement { said_beside(u, id, mut out, mut constants); continue }
         if !(n.kind is .Call | .New) { continue }
         let name = chain(u, ts.child(nodes, id, .Expr))
         if name.len() == 0 { continue }
@@ -39,56 +62,99 @@ pub fn keyed(p: project.Program, u: project.Unit, plain: Vec<project.Mention>, t
             let said = if first == 0 { 0 } else { said_by(u, first) }
             if said != first { key = key_of(u, said) }
             let constant = if said == 0 { 0 } else { constant_in(u, said) }
-            if constant != 0 { constants.push((constant, out.len().to_u32())) }
+            if constant != 0 { constants.push(Constant { node: constant, entry: out.len().to_u32(), lo: 0 }) }
             if key.len() == 0 && constant == 0 && !(first == 0 && is_request(name)) { continue }
             let whole = nodes[u.bound.parent[up.to_u64()].to_u64()]
             let title = b"@".to_vec()
             title.push_bytes(name)
-            out.push(Keyed { lo: whole.lo, hi: whole.hi, name: title, key, hands: HANDS_CODE })
+            out.push(Keyed { lo: whole.lo, hi: whole.hi, name: title, key, hands: HANDS_CODE, method: [], needs_key: constant != 0, said: start_of(u, said) })
             continue
         }
-        let hands = if first == 0 { HANDS_NOTHING } else { handed_on(u, if key.len() == 0 { first } else { nodes[first.to_u64()].next }) }
-        if hands == HANDS_NOTHING { continue }
-        if key.len() == 0 {
-            if !at_top(u, id) { continue }
-            out.push(Keyed { lo: nodes[first.to_u64()].lo, hi: n.hi, name, key, hands })
+        if first == 0 { continue }
+        let f = nodes[first.to_u64()]
+        let hands = handed_on(u, if key.len() == 0 { first } else { f.next })
+        let waits = is_among(WAITS, last_name(name))
+        if hands == HANDS_NOTHING && waits && calls_something(u, f.next) { hands = HANDS_NAME }
+        if hands == HANDS_CODE { called_so(u, id, name, mut out, mut constants) }
+        let constant = constant_in(u, first)
+        let top = at_top(u, id)
+        let behind = if constant == 0 { HANDS_NOTHING } else { handed_on(u, f.next) }
+        if behind == HANDS_NOTHING && constant != 0 && waits && calls_something(u, f.next) { behind = HANDS_NAME }
+        if behind == HANDS_CODE || (behind == HANDS_NAME && waits) {
+            constants.push(Constant { node: constant, entry: out.len().to_u32(), lo: f.hi })
+            // Without its text it is a call like any other.
+            out.push(Keyed { lo: if key.len() == 0 { f.lo } else { f.hi }, hi: n.hi, name, key, hands: if key.len() == 0 { hands } else { behind }, method: [], needs_key: !top, said: start_of(u, first) })
             continue
         }
+        // `queue.add('email', data)` and `postJson('/pay', data)` hand on no code that anybody waits for.
+        let sends = hands == HANDS_NAME && !waits && is_address(key) && asks(last_name(name))
+        if sends || (hands != HANDS_CODE && (hands == HANDS_NOTHING || (key.len() == 0 && !top) || is_among(SENDS, last_name(name)))) { asked_by(u, id, name, mut out, mut constants) }
+        if sends || hands == HANDS_NOTHING || (key.len() == 0 && !top) { continue }
         // `new Map(Object.keys)` says nothing, and neither does a name that no function follows.
-        if !(nodes[first.to_u64()].kind is .Str | .TemplateFull | .Template) && hands != HANDS_CODE { continue }
-        out.push(Keyed { lo: nodes[first.to_u64()].hi, hi: n.hi, name, key, hands })
+        if key.len() != 0 && !(f.kind is .Str | .TemplateFull | .Template) && hands != HANDS_CODE { continue }
+        let start = beginning_of(u, first)
+        if start != 0 { constants.push(Constant { node: start, entry: out.len().to_u32(), lo: 0 }) }
+        out.push(Keyed { lo: if key.len() == 0 { f.lo } else { f.hi }, hi: n.hi, name, key, hands, method: [], needs_key: false, said: start_of(u, first) })
     }
-    if constants.len() == 0 { return out }
+    said_by_texts(u, mut out, mut constants)
     constants.sort()
-    say(p, constants, plain, mut out)
-    say(p, constants, typed, mut out)
-    // Those that nobody can tell the text of are no texts.
+    say(p, u, constants, plain, mut out)
+    say(p, u, constants, typed, mut out)
+    said_by_names(p, u, constants, plain, mut out)
+    said_by_names(p, u, constants, typed, mut out)
     let kept: Vec<Keyed> = []
-    let unsaid: Vec<u32> = []
-    for c in constants { if out[c.1.to_u64()].key.len() == 0 { unsaid.push(c.1) } }
-    unsaid.sort()
-    for i in 0..out.len() { if !has(unsaid, i.to_u32()) { kept.push(out[i].clone()) } }
+    for k in out {
+        if k.key.len() == 0 && k.needs_key { continue }
+        if k.hands == SAYS && !is_said_path(k.key) { continue }
+        if (k.hands == SAYS || k.hands == HANDS_NOTHING || k.hands == ASKS_BY_NAME) && !says_where(k.name, k.key) { continue }
+        let one = k.clone()
+        if k.hands == SAYS { one.hands = HANDS_NOTHING }
+        if k.method.len() != 0 && is_address(k.key) {
+            one.key = []
+            for c in k.method { one.key.push(if c >= 'a' && c <= 'z' { c - 32 } else { c }) }
+            one.key.push(' ')
+            one.key.push_bytes(k.key)
+        }
+        kept.push(one)
+    }
     kept
 }
 
 /// Put the texts of constants in place of their names.
-fn say(p: project.Program, constants: Vec<(u32, u32)>, mentions: Vec<project.Mention>, mut out: Vec<Keyed>) {
+fn say(p: project.Program, u: project.Unit, constants: Vec<Constant>, mentions: Vec<project.Mention>, mut out: Vec<Keyed>) {
+    if constants.len() == 0 { return }
     for m in mentions {
         let at = spot_of(constants, m.node)
         if at == constants.len() { continue }
-        let text = text_behind(p, m.target)
-        if text.len() != 0 { out[constants[at].1.to_u64()].key = text }
+        let text = text_behind(p, m.target, 0)
+        if text.len() == 0 { continue }
+        while at < constants.len() && constants[at].node == m.node {
+            let c = constants[at]
+            let k = out[c.entry.to_u64()].clone()
+            // `${API}/members`, where only the beginning is a constant.
+            if is_open(k.key) {
+                let whole = text.clone()
+                whole.push_bytes(after_open(k.key))
+                k.key = whole
+            } else {
+                k.key = text.clone()
+                if k.hands == HANDS_NOTHING || k.hands == SAYS { k.hands = ASKS_BY_NAME }
+            }
+            if c.lo != 0 { k.lo = c.lo }
+            out[c.entry.to_u64()] = k
+            at += 1
+        }
     }
 }
 
-fn spot_of(constants: Vec<(u32, u32)>, node: u32) -> u64 {
+fn spot_of(constants: Vec<Constant>, node: u32) -> u64 {
     let low: u64 = 0
     let high = constants.len()
     while low < high {
         let middle = (low + high) / 2
-        if constants[middle].0 < node { low = middle + 1 } else { high = middle }
+        if constants[middle].node < node { low = middle + 1 } else { high = middle }
     }
-    if low < constants.len() && constants[low].0 == node { low } else { constants.len() }
+    if low < constants.len() && constants[low].node == node { low } else { constants.len() }
 }
 
 /// What says under which text a decorator puts something: its first argument, or in `{ path: 'members', version: '1' }` and
@@ -121,17 +187,31 @@ fn constant_in(u: project.Unit, id: u32) -> u32 {
     if nodes[at.to_u64()].kind is .Access { ts.child(nodes, at, .Name) } else { 0 }
 }
 
-/// The text that a constant holds, or nothing.
-fn text_behind(p: project.Program, target: project.Ref) -> Vec<u8> {
+/// The text that a constant holds, or nothing. It may begin with that of another one.
+fn text_behind(p: project.Program, target: project.Ref, depth: u32) -> Vec<u8> {
     if target.symbol == 0 || p.about(target.unit).library { return [] }
     let u = p.unit(target.unit)
     let nodes = u.tree.nodes
-    let id = u.bound.decls[u.bound.symbols[target.symbol.to_u64()].first.to_u64()].node
+    let first = u.bound.symbols[target.symbol.to_u64()].first
+    if first == 0 { return [] }
+    let id = u.bound.decls[first.to_u64()].node
     if !(nodes[id.to_u64()].kind is .EnumMember | .PropertyAssignment | .VarDecl | .Property) { return [] }
     let init = ts.child(nodes, id, .Init)
     if init == 0 { return [] }
     let value = ts.unwrapped(u.source(), init)
-    if nodes[value.to_u64()].kind is .Str | .TemplateFull { key_of(u, value) } else { [] }
+    if !(nodes[value.to_u64()].kind is .Str | .TemplateFull | .Template | .Binary) { return [] }
+    let text = beginning_text(u, value)
+    let start = beginning_of(u, value)
+    if start == 0 || depth == 3 || !is_open(text) { return text }
+    let up = u.bound.parent[start.to_u64()]
+    let is_member = nodes[up.to_u64()].kind is .Access && nodes[start.to_u64()].role is .Name
+    if !is_member && u.bound.of[start.to_u64()] == 0 { return text }
+    let meant = if is_member { p.path(target.unit, up) } else { p.named(target.unit, start) }
+    if meant is .Some(one) {
+        let whole = text_behind(p, one, depth + 1)
+        if whole.len() != 0 { whole.push_bytes(after_open(text)); return whole }
+    }
+    text
 }
 
 /// Whether a decorator such as `@Get()` has the method below it answer requests, which it does without a text too.
@@ -150,10 +230,36 @@ fn key_of(u: project.Unit, id: u32) -> Vec<u8> {
     let at = ts.unwrapped(u.source(), id)
     let n = nodes[at.to_u64()]
     let raw = ts.text(u.src, n)
-    if raw.len() > LONGEST_KEY { return [] }
-    for c in raw { if c == '\n' { return [] } }
+    if raw.len() > LONGEST_KEY && !(n.kind is .Template) { return [] }
+    let is_long = raw.len() > LONGEST_KEY
+    for c in raw { if c == '\n' { is_long = true } }
+    if is_long { return if n.kind is .Template && begins_path(raw) { shortened(ts.unquoted(raw)) } else { [] } }
     if n.kind is .Str | .TemplateFull | .Template { return ts.unquoted(raw).to_vec() }
     if n.kind is .Access && raw[0] >= 'A' && raw[0] <= 'Z' { chain(u, at) } else { [] }
+}
+
+/// A path without its query, and without the code of what is put in where it is long even so. Nothing for what is no path then.
+fn shortened(text: [u8]) -> Vec<u8> {
+    let whole = without_query(text, true)
+    let is_plain = whole.len() <= LONGEST_KEY
+    for c in whole { if c == '\n' { is_plain = false } }
+    if is_plain { return whole }
+    let short = without_query(text, false)
+    for c in short { if c == '\n' { return [] } }
+    if short.len() > LONGEST_KEY { [] } else { short }
+}
+
+fn without_query(text: [u8], keeps_code: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let depth: u64 = 0
+    for i in 0..text.len() {
+        let c = text[i]
+        if depth == 0 && c is '?' | '#' { return out }
+        let is_outside = depth == 0
+        if c == '{' && (depth > 0 || (i > 0 && text[i - 1] == '$')) { depth += 1 } else if c == '}' && depth > 0 { depth -= 1 }
+        if keeps_code || (is_outside && depth == 0) { out.push(c) } else if is_outside { out.push_bytes(b"{_}") }
+    }
+    out
 }
 
 /// What a list of arguments hands on to whoever is called.
@@ -169,6 +275,17 @@ fn handed_on(u: project.Unit, from: u32) -> u32 {
         at = nodes[at.to_u64()].next
     }
     out
+}
+
+/// Whether one of a list of arguments is made by a call, as in `checked(pay)`.
+fn calls_something(u: project.Unit, from: u32) -> bool {
+    let at = from
+    while at != 0 {
+        let n = u.tree.nodes[at.to_u64()]
+        if n.role is .Arg && u.tree.nodes[ts.unwrapped(u.source(), at).to_u64()].kind is .Call | .New { return true }
+        at = n.next
+    }
+    false
 }
 
 fn has_code(u: project.Unit, id: u32) -> bool {

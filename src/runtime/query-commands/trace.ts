@@ -164,6 +164,7 @@ const WHY: Readonly<Record<NonNullable<TraceNode['why']>, { mark: string; note: 
   room: { mark: ' +n', note: (isFull) => `+n steps more (${isFull ? '' : '--full, or '}trace that function).` },
 };
 
+const BY_TEXT = '(by text): a request, a message or a job goes there by its path or name, and no call says so.';
 const OPEN = '? goes through an interface, a base class or a property, so something else may run.';
 
 class TraceText {
@@ -221,7 +222,8 @@ class TraceText {
   #name({ symbol, name, relationship, through, omitted, why }: TraceNode, ofFunction = true): string {
     const shown = name.replace(/^(.*)\.<constructor>\(\)$/, 'new $1()');
     if (symbol !== null && symbol === this.start.symbol) return `${shown} (a circle, back at the start)`;
-    if (relationship === 'possible-call' || relationship === 'base') this.notes.add(OPEN);
+    const note = NOTE[relationship];
+    if (note) this.notes.add(note);
     if (why) this.notes.add(WHY[why].note(this.limit === Infinity));
     const mark = why ? WHY[why].mark.replace('n', `${omitted}`) : '';
     // Of a value everybody knows that it is only named.
@@ -238,7 +240,14 @@ const HOW: Readonly<Record<TraceNode['relationship'], string>> = {
   use: ' (passed on)',
   load: ' (by loading)',
   path: ' (by path)',
+  text: ' (by text)',
   decorates: ' (by decorator)',
+};
+
+const NOTE: Readonly<Partial<Record<TraceNode['relationship'], string>>> = {
+  'possible-call': OPEN,
+  base: OPEN,
+  text: BY_TEXT,
 };
 
 const isPlain = ({ next, omitted, decorators, packages, values }: TraceNode): boolean =>

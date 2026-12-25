@@ -1,0 +1,333 @@
+namespace emit
+
+// Code that asks for something by a text that stands elsewhere, and code that says by which text it goes.
+
+/// Functions that send something to whoever waits for its name.
+const SENDS: [str; 25] = [
+    "emit", "emitAsync", "trigger", "triggerAndWait", "batchTrigger", "batchTriggerAndWait", "triggerAndPoll", "send", "sendEvent", "publish", "dispatch", "enqueue",
+    "add", "addJob", "createJob", "notify", "broadcast", "schedule", "invoke", "signal", "produce", "sendToQueue", "startWorkflow", "now", "Queue",
+]
+/// Parts of the names of functions that ask for an address.
+const REQUESTS: [str; 19] = ["fetch", "get", "post", "put", "patch", "delete", "request", "push", "replace", "navigate", "redirect", "open", "load", "api", "swr", "query", "url", "href", "http"]
+/// Parts of the names of functions that only get something as long as nothing else is said, and of those that never do.
+const GETS: [str; 6] = ["fetch", "request", "swr", "query", "load", "api"]
+const CHANGES: [str; 9] = ["post", "put", "patch", "del", "remove", "upload", "send", "submit", "create"]
+/// Functions that have others wait for a text. What they get may be put together first, as in `router.get('/pay', checked(pay))`.
+const WAITS: [str; 18] = [
+    "get", "post", "put", "patch", "delete", "head", "options", "all", "any", "use", "on", "once", "process", "handle", "subscribe", "consume", "addListener", "addEventListener",
+]
+/// Functions that only look at a text.
+const LOOKS: [str; 31] = [
+    "has", "startsWith", "endsWith", "includes", "indexOf", "lastIndexOf", "join", "resolve", "split", "replaceAll", "test", "match", "require", "log", "info", "warn", "error", "debug", "describe", "it",
+    "expect", "equal", "toBe", "concat", "trim", "readFile", "readFileSync", "writeFile", "writeFileSync", "existsSync", "Error",
+]
+/// What an object says the text under, for whoever asks and for what is asked for.
+const SAID_BY: [str; 14] = ["name", "event", "topic", "queue", "type", "channel", "id", "taskIdentifier", "url", "path", "pathname", "endpoint", "href", "to"]
+const CALLED_BY: [str; 8] = ["id", "name", "event", "topic", "queue", "type", "channel", "pattern"]
+/// Attributes and keys that lead somewhere, wherever they stand.
+const LEADS: [str; 5] = ["href", "to", "pathname", "action", "formAction"]
+/// What an object has that says what answers under its path, or shows there.
+const ANSWERS: [str; 3] = ["handler", "handle", "controller"]
+const SHOWS: [str; 7] = ["component", "Component", "element", "lazy", "loader", "action", "render"]
+
+/// Note a call that hands nothing on, when it may ask for something by a text.
+fn asked_by(u: project.Unit, id: u32, name: Vec<u8>, mut out: Vec<Keyed>, mut constants: Vec<Constant>) {
+    let nodes = u.tree.nodes
+    let last = last_name(name)
+    if only_looks(name, last) { return }
+    let first = ts.child(nodes, id, .Arg)
+    let second = nodes[first.to_u64()].next
+    if value_among(u, first, ANSWERS) != 0 || value_among(u, first, SHOWS) != 0 { return }
+    let said = if nodes[ts.unwrapped(u.source(), first).to_u64()].kind is .Object { value_among(u, first, SAID_BY) } else { first }
+    if said == 0 || is_elsewhere(u, first) { return }
+    let n = nodes[id.to_u64()]
+    let method = method_among(u, first, said, 0)
+    if method.len() == 0 && gets(u, last, second) { method = b"GET".to_vec() }
+    note(u, said, Keyed { lo: n.lo, hi: n.hi, name: name.clone(), key: [], hands: HANDS_NOTHING, method, needs_key: true, said: start_of(u, said) }, is_among(SENDS, last) || asks(last), mut out, mut constants)
+}
+
+/// Whether a function asks for nothing, whatever text it gets.
+fn only_looks(name: [u8], last: [u8]) -> bool {
+    if is_among(LOOKS, last) || std.text.from_utf8_lossy(name).starts_with("classList.") { return true }
+    // `lines.push('/** */')` and `seen.add('views')`
+    if (std.slice.eq(last, b"push") || std.slice.eq(last, b"replace")) && !is_called(name, last, ["rout", "nav", "hist", "location"]) { return true }
+    std.slice.eq(last, b"add") && !is_called(name, last, ["queue", "job", "flow"])
+}
+
+/// Whether what a function belongs to is called like one of some things, or is not said.
+fn is_called(name: [u8], last: [u8], ones: [str]) -> bool {
+    let owner = small_text(name[..name.len() - last.len()])
+    if owner.len() == 0 { return true }
+    for one in ones { if std.text.from_utf8_lossy(owner).contains(one) { return true } }
+    false
+}
+
+/// Whether a request such as `fetch('/pay')` and `fetchJson('/pay', { headers })` gets something, for all that is said there.
+fn gets(u: project.Unit, last: [u8], others: u32) -> bool {
+    let nodes = u.tree.nodes
+    let small = small_text(last)
+    let whole = std.text.from_utf8_lossy(small)
+    // `useSWR('/pay', load)` gets it, whatever it is handed.
+    if (whole.contains("swr") || whole.contains("usequery")) && !whole.contains("mutation") { return true }
+    let may = false
+    for one in GETS { if whole.contains(one) { may = true } }
+    for one in CHANGES { if whole.contains(one) { may = false } }
+    let at = others
+    while may && at != 0 {
+        if nodes[at.to_u64()].role is .Arg && (!(nodes[at.to_u64()].kind is .Object) || has_spread(u, at) || has_member(u, at, ["method", "body", "data"]) || value_among(u, at, ["body", "data"]) != 0) { may = false }
+        at = nodes[at.to_u64()].next
+    }
+    may
+}
+
+/// Note something under the text that a node says. A constant is worth a look where `may_name` says so.
+fn note(u: project.Unit, said: u32, move k: Keyed, may_name: bool, mut out: Vec<Keyed>, mut constants: Vec<Constant>) {
+    k.key = beginning_text(u, said)
+    let constant = constant_in(u, said)
+    if constant != 0 {
+        if !may_name { return }
+        constants.push(Constant { node: constant, entry: out.len().to_u32(), lo: 0 })
+    } else if k.key.len() == 0 || (k.hands == HANDS_NOTHING && !says_where(k.name, k.key)) { return }
+    let start = beginning_of(u, said)
+    if start != 0 { constants.push(Constant { node: start, entry: out.len().to_u32(), lo: 0 }) }
+    out.push(move k)
+}
+
+/// Note the names under which a call has the code that it gets, as in `task({ id: 'email', run() { … } })`.
+fn called_so(u: project.Unit, id: u32, name: Vec<u8>, mut out: Vec<Keyed>, mut constants: Vec<Constant>) {
+    let nodes = u.tree.nodes
+    let at = ts.child(nodes, id, .Arg)
+    let count: u32 = 0
+    while at != 0 && count < 2 {
+        let object = ts.unwrapped(u.source(), at)
+        let n = nodes[object.to_u64()]
+        if n.kind is .Object {
+            for i in 0..CALLED_BY.len() {
+                let value = value_among(u, object, CALLED_BY[i..i + 1])
+                if value != 0 { note(u, value, Keyed { lo: n.lo, hi: n.hi, name: name.clone(), key: [], hands: IS_CALLED, method: [], needs_key: true, said: start_of(u, value) }, true, mut out, mut constants) }
+            }
+        }
+        at = nodes[at.to_u64()].next
+        count += 1
+    }
+}
+
+/// Note what no call says: `<Link href="/pay">`, `{ href: '/pay' }`, `{ path: '/pay', component: Pay }`, `<Route path="/pay">`
+/// and `{ 'order.paid': () => … }`.
+fn said_beside(u: project.Unit, id: u32, mut out: Vec<Keyed>, mut constants: Vec<Constant>) {
+    let nodes = u.tree.nodes
+    let n = nodes[id.to_u64()]
+    if n.kind is .PropertyAssignment | .JsxAttribute {
+        let name = ts.text(u.src, nodes[ts.child(nodes, id, .Name).to_u64()])
+        let value = value_of(u, id)
+        if n.kind is .PropertyAssignment && nodes[ts.child(nodes, id, .Name).to_u64()].kind is .Str { quoted(u, id, if value == 0 { n } else { nodes[value.to_u64()] }, value != 0 && is_function(u, ts.unwrapped(u.source(), value)), mut out, mut constants) }
+        if value != 0 && is_among(LEADS, name) { note(u, value, Keyed { lo: n.lo, hi: n.hi, name: name.to_vec(), key: [], hands: HANDS_NOTHING, method: [], needs_key: true, said: start_of(u, value) }, true, mut out, mut constants) }
+        return
+    }
+    let is_object = n.kind is .Object
+    let holder = if is_object { id } else { attributes_of(u, id) }
+    if holder == 0 || (!is_object && !is_route(u, id)) { return }
+    if is_object {
+        let kid = n.first
+        while kid != 0 {
+            let k = nodes[kid.to_u64()]
+            if k.kind is .Method && nodes[ts.child(nodes, kid, .Name).to_u64()].kind is .Str { quoted(u, kid, k, true, mut out, mut constants) }
+            kid = k.next
+        }
+    }
+    let path = value_among(u, holder, ["path", "url"])
+    if path == 0 { return }
+    let shows = !is_object || shows_something(u, holder)
+    if !shows && value_among(u, holder, ANSWERS) == 0 && !has_member(u, holder, ANSWERS) { return }
+    let name = b"page".to_vec()
+    if !shows {
+        let said = value_among(u, holder, ["method"])
+        name = b"route.".to_vec()
+        name.push_bytes(small_text(if said == 0 { b"all".to_vec() } else { key_of(u, said) }))
+    }
+    note(u, path, Keyed { lo: n.lo, hi: n.hi, name, key: [], hands: if has_code(u, id) { HANDS_CODE } else { HANDS_NAME }, method: [], needs_key: true, said: start_of(u, path) }, true, mut out, mut constants)
+}
+
+/// Whether an object has something to show under its path, or others in it have, as in `{ path: '/shop', children: [{ path: 'cart', component: Cart }] }`.
+fn shows_something(u: project.Unit, object: u32) -> bool {
+    if value_among(u, object, SHOWS) != 0 || has_member(u, object, SHOWS) { return true }
+    let nodes = u.tree.nodes
+    let list = value_among(u, object, ["children"])
+    if list == 0 { return false }
+    let kid = nodes[ts.unwrapped(u.source(), list).to_u64()].first
+    while kid != 0 {
+        if nodes[kid.to_u64()].kind is .Object && value_among(u, kid, ["path"]) != 0 && shows_something(u, kid) { return true }
+        kid = nodes[kid.to_u64()].next
+    }
+    false
+}
+
+/// Note the function that an object has under a text that is no name, as in `listen({ 'order.paid': () => … })`.
+fn quoted(u: project.Unit, id: u32, code: ts.Node, is_code: bool, mut out: Vec<Keyed>, mut constants: Vec<Constant>) {
+    if !is_code { return }
+    let said = ts.child(u.tree.nodes, id, .Name)
+    let is_plain = true
+    for c in ts.unquoted(ts.text(u.src, u.tree.nodes[said.to_u64()])) { if !(std.text.is_ascii_alnum(c) || c == '_' || c == '$') { is_plain = false } }
+    if !is_plain { note(u, said, Keyed { lo: code.lo, hi: code.hi, name: b"{}".to_vec(), key: [], hands: IS_CALLED, method: [], needs_key: true, said: start_of(u, said) }, false, mut out, mut constants) }
+}
+
+/// Whether an element is a `<Route>`.
+fn is_route(u: project.Unit, id: u32) -> bool {
+    let nodes = u.tree.nodes
+    let tag = if nodes[id.to_u64()].kind is .JsxElement { ts.child(nodes, id, .Name) } else { id }
+    std.slice.eq(ts.text(u.src, nodes[ts.child(nodes, tag, .Name).to_u64()]), b"Route")
+}
+
+fn attributes_of(u: project.Unit, id: u32) -> u32 {
+    let nodes = u.tree.nodes
+    ts.child(nodes, if nodes[id.to_u64()].kind is .JsxElement { ts.child(nodes, id, .Name) } else { id }, .Attributes)
+}
+
+/// The value of the first of some keys that an object or an element has, or 0.
+fn value_among(u: project.Unit, id: u32, keys: [str]) -> u32 {
+    let nodes = u.tree.nodes
+    let object = ts.unwrapped(u.source(), id)
+    if !(nodes[object.to_u64()].kind is .Object | .JsxAttributes) { return 0 }
+    for key in keys {
+        let kid = nodes[object.to_u64()].first
+        while kid != 0 {
+            if nodes[kid.to_u64()].kind is .PropertyAssignment | .JsxAttribute && std.slice.eq(ts.text(u.src, nodes[ts.child(nodes, kid, .Name).to_u64()]), std.bytes.of_str(key)) { return value_of(u, kid) }
+            kid = nodes[kid.to_u64()].next
+        }
+    }
+    0
+}
+
+/// Whether an object has one of some keys as a method or in short.
+fn has_member(u: project.Unit, object: u32, keys: [str]) -> bool {
+    let nodes = u.tree.nodes
+    let kid = nodes[object.to_u64()].first
+    while kid != 0 {
+        let n = nodes[kid.to_u64()]
+        if n.kind is .Method | .Shorthand {
+            let name = ts.child(nodes, kid, .Name)
+            if is_among(keys, ts.text(u.src, if name == 0 { n } else { nodes[name.to_u64()] })) { return true }
+        }
+        kid = n.next
+    }
+    false
+}
+
+fn has_spread(u: project.Unit, object: u32) -> bool {
+    let kid = u.tree.nodes[object.to_u64()].first
+    while kid != 0 { if u.tree.nodes[kid.to_u64()].kind is .SpreadAssignment { return true }; kid = u.tree.nodes[kid.to_u64()].next }
+    false
+}
+
+/// What a key or an attribute has, without the braces of `href={path}`.
+fn value_of(u: project.Unit, id: u32) -> u32 {
+    let nodes = u.tree.nodes
+    let value = ts.child(nodes, id, .Init)
+    if nodes[value.to_u64()].kind is .JsxExpression { ts.child(nodes, value, .Expr) } else { value }
+}
+
+/// What a node says as far as its code does: `${API}/members/${id}` for `API + '/members/' + id`.
+fn beginning_text(u: project.Unit, id: u32) -> Vec<u8> {
+    let nodes = u.tree.nodes
+    let at = ts.unwrapped(u.source(), id)
+    if !is_sum(nodes[at.to_u64()]) { return key_of(u, at) }
+    let rest: Vec<u32> = []
+    while is_sum(nodes[at.to_u64()]) {
+        if rest.len() == 12 { return [] }
+        rest.push(ts.unwrapped(u.source(), ts.child(nodes, at, .Right)))
+        at = ts.unwrapped(u.source(), ts.child(nodes, at, .Left))
+    }
+    let text = put_in(u, at)
+    for i in 0..rest.len() { text.push_bytes(put_in(u, rest[rest.len() - 1 - i])) }
+    if text.len() > LONGEST_KEY { [] } else { text }
+}
+
+fn is_sum(n: ts.Node) -> bool { n.kind is .Binary && n.flags == ts.OP_PLUS }
+
+/// A part of a text: what it says itself, or its code as in `${id}`.
+fn put_in(u: project.Unit, id: u32) -> Vec<u8> {
+    let n = u.tree.nodes[id.to_u64()]
+    if n.kind is .Str | .TemplateFull | .Template { return key_of(u, id) }
+    let raw = ts.text(u.src, n)
+    let is_plain = raw.len() < 60
+    for c in raw { if c is '\n' | '{' | '}' | '`' { is_plain = false } }
+    let text = b"${".to_vec()
+    if is_plain { text.push_bytes(raw) } else { text.push('_') }
+    text.push('}')
+    text
+}
+
+/// The text or the name that some text begins with, however that is put together.
+fn start_of(u: project.Unit, id: u32) -> u32 {
+    let at = ts.unwrapped(u.source(), id)
+    while is_sum(u.tree.nodes[at.to_u64()]) { at = ts.unwrapped(u.source(), ts.child(u.tree.nodes, at, .Left)) }
+    at
+}
+
+/// The constant that a text begins with, as `API` in `${API}/members`, or 0.
+fn beginning_of(u: project.Unit, id: u32) -> u32 {
+    let nodes = u.tree.nodes
+    let at = start_of(u, id)
+    let n = nodes[at.to_u64()]
+    if at != ts.unwrapped(u.source(), id) { let own = constant_in(u, at); if own != 0 { return own } }
+    if !(n.kind is .Template) || !is_open(ts.unquoted(ts.text(u.src, n))) || n.first == 0 { 0 } else { constant_in(u, n.first) }
+}
+
+/// Whether a text begins with something that is put in, as in `${API}/members`.
+fn is_open(text: [u8]) -> bool { text.len() > 3 && text[0] == '$' && text[1] == '{' }
+
+fn after_open(text: [u8]) -> [u8] {
+    let depth: u64 = 0
+    for i in 1..text.len() {
+        if text[i] == '{' { depth += 1 }
+        if text[i] == '}' { depth -= 1; if depth == 0 { return text[i + 1..] } }
+    }
+    text[text.len()..]
+}
+
+/// Whether a text is an address, or the name of something that a call sends.
+fn says_where(name: [u8], text: [u8]) -> bool {
+    let parted = false
+    let depth: u64 = 0
+    for c in text {
+        // `/members/${id ?? ''}` puts in what it likes.
+        if c == '{' { depth += 1 } else if c == '}' && depth > 0 { depth -= 1 }
+        if depth > 0 { continue }
+        if c is ' ' | '\t' | '<' { return false }
+        if c == '/' { parted = true }
+    }
+    if is_address(text) { return true }
+    let last = last_name(name)
+    if parted && asks(last) && text[0] != '.' && text[0] != '@' && !holds_scheme(text) { return true }
+    if !is_among(SENDS, last) || text.len() < 2 { return false }
+    for c in text { if !(std.text.is_ascii_alnum(c) || c is '_' | '.' | ':' | '/' | '-' | '@' | '#') { return false } }
+    !holds_scheme(text)
+}
+
+/// `/pay`, `${API}/pay` and `http://localhost:3000/pay`, but nothing on the server of somebody else.
+fn is_address(text: [u8]) -> bool {
+    if text.len() == 0 { return false }
+    if text[0] == '/' { return text.len() == 1 || !(text[1] is '/' | '*') }
+    if is_open(text) { let rest = after_open(text); return rest.len() > 1 && rest[0] == '/' }
+    let whole = std.text.from_utf8_lossy(text)
+    whole.starts_with("http://localhost") || whole.starts_with("http://127.0.0.1")
+}
+
+fn holds_scheme(text: [u8]) -> bool {
+    for i in 2..text.len() { if text[i - 2] == ':' && text[i - 1] == '/' && text[i] == '/' { return true } }
+    false
+}
+
+/// Whether a function is called like one that asks for an address, as `fetchJson` and `apiGet` are.
+fn asks(last: [u8]) -> bool {
+    let small = small_text(last)
+    let whole = std.text.from_utf8_lossy(small)
+    for one in REQUESTS { if whole.contains(one) { return true } }
+    false
+}
+
+fn small_text(text: [u8]) -> Vec<u8> {
+    let small: Vec<u8> = []
+    for c in text { small.push(lower_case(c)) }
+    small
+}

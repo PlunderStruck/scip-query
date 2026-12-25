@@ -1,16 +1,19 @@
 /** What goes on to a place in the code. */
 import { classifyFile } from '../domain/file-kind.js';
 import type { ScipDatabase } from '../storage/db.js';
+import { askedAround, asksFor } from './askers.js';
 import { callerAt, isField, makerOf, nameInClass } from './class-fields.js';
 import { hasManyBehind } from './dispatch-declarations.js';
+import { fileRouteOf } from './file-routes.js';
 import { FileUsers } from './file-users.js';
 import { knownPlace, type KnownPlace } from './known-places.js';
 import { placeOfSymbol, startOf } from './place-contents.js';
 import { usersOf, type Site, type Use, type Users, type UsersOptions } from './place-users.js';
-import { isWithin, placesOf, type Place } from './places.js';
+import { isPageCode, isWithin, placesOf, type Place } from './places.js';
 import { StepList, type Step, type Steps } from './steps.js';
 import { isAccessor } from './symbol-parser.js';
 import { documentUses, isInvocation } from './symbol-references.js';
+import type { Ask } from './text-asks.js';
 
 /** Who calls, hands on or reads places. */
 export function stepsAbove(db: ScipDatabase, places: readonly Place[], options: UsersOptions = {}): Map<string, Steps> {
@@ -42,6 +45,7 @@ class Above {
   readonly #classes: ReadonlySet<number>;
   readonly #filled: ReadonlySet<number>;
   readonly #files: FileUsers;
+  readonly #asks: ReadonlyMap<string, readonly Ask[]>;
 
   constructor(
     private readonly db: ScipDatabase,
@@ -54,6 +58,10 @@ class Above {
     this.#files = new FileUsers(
       db,
       all.map(([target, { uses }]) => [target, uses]),
+    );
+    this.#asks = asksFor(
+      db,
+      all.map(([target]) => target),
     );
   }
 
@@ -68,6 +76,7 @@ class Above {
     }
     tests += this.#addUsers(steps, target, uses, putInto);
     if (target.kind === 'file' || target.kind === 'declaration') tests += this.#addFileUsers(steps, target, uses);
+    tests += this.#addAsking(steps, target);
     if (steps.all.length === 0) {
       // Nobody here calls the property, so what is around has to do.
       if (target.kind === 'given') tests += this.#addAround(steps, target);
@@ -131,10 +140,27 @@ class Above {
   #addAround(steps: StepList, target: Place): number {
     const { around, file, startLine, startChar } = target;
     if (!around) return 0;
-    const { place, within } = callerAt(this.db, around, { line: startLine, character: startChar });
+    const asked = isPageCode(target) ? null : askedAround(this.db, around);
+    const { place, within } = asked ?? callerAt(this.db, around, { line: startLine, character: startChar });
     if (place.kind === 'file') return this.#addFileUsers(steps, target, []);
     steps.add({ to: place, relationship: 'part', site: { file, line: startLine }, within });
     return 0;
+  }
+
+  /** What asks for the target by a text. Returns the number of tests. */
+  #addAsking(steps: StepList, target: Place): number {
+    let tests = 0;
+    for (const { call, ...at } of this.#asks.get(target.id) ?? []) {
+      const { file, documentId } = call;
+      const { place, within } = callerAt(this.db, placesOf(this.db, documentId, file).at(at), at);
+      if (isWithin(place, target)) continue;
+      if (this.#isOnlyTest(file, target)) tests += 1;
+      else {
+        const relationship = fileRouteOf(this.db, target.file)?.isPage ? 'path' : 'text';
+        steps.add({ to: place, relationship, site: { file, line: at.line }, within });
+      }
+    }
+    return tests;
   }
 
   #startsSomething(field: Place): boolean {
@@ -218,6 +244,10 @@ class Above {
 
   /** What runs in a class field runs with whoever makes the class. */
   #ownerOf(use: Use, at: Place): KnownPlace {
+    // `{ 'order.paid': () => … }` in a function waits for whoever sends that.
+    const waiting = this.#waitingAt(use);
+    const asked = (waiting && isWithin(waiting, at) && askedAround(this.db, waiting)) || askedAround(this.db, at);
+    if (asked) return asked;
     const isRun = use.form !== 'decorator' && (isInvocation(use.form) || isAccessor(use.symbol.symbol));
     return isRun ? callerAt(this.db, at, use) : knownPlace(this.db, at);
   }

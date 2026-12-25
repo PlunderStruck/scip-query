@@ -100,5 +100,6 @@ When a symbol does not exist, `result` still says so, with `"matched": false` an
 | `use`           | One hands the other on, or reads its value                                                                                                                      |
 | `part`          | One stands in the other                                                                                                                                         |
 | `load`          | One has a file run, with `import './setup'`, `import('./page')` or `new Worker('./pool.ts')`, and may take its default export. The `name` of a file is its path |
-| `path`          | Only the path of the file stands there, as in the configuration of a build                                                                                      |
+| `path`          | Only the path of the file stands there, as in the configuration of a build, or a link leads to that page                                                        |
+| `text`          | One asks for the other by its path or name: [a request, an event or a job](HOW_IT_WORKS.md#requests-links-events-and-jobs)                                      |
 | `decorates`     | One is a decorator of the other. That runs once with the class                                                                                                  |

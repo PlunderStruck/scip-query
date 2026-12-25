@@ -31,7 +31,8 @@ export function knownPlace(db: ScipDatabase, from: Place): KnownPlace {
   return { place, within: [...(requests.length > 0 ? requests : decorators), ...handed.map(({ name }) => name)] };
 }
 
-const isKnown = (db: ScipDatabase, { kind, id, symbol }: Place): boolean =>
+/** Whether people know some code by itself, unlike what a call is handed. */
+export const isKnown = (db: ScipDatabase, { kind, id, symbol }: Place): boolean =>
   kind === 'given' || (kind === 'declaration' && (!UNNAMED_MEMBER.test(id) || isUsed(db, symbol!.symbolId)));
 
 const USED = createPerDbCache<number, boolean>();

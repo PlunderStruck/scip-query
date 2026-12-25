@@ -68,12 +68,15 @@ export function resolveCacheDirPath(projectRoot: string, config?: ProjectConfig)
   if (override) return resolve(override);
   if (config?.dbPath) return resolveConfiguredCacheDir(root, config.dbPath);
   const projectHash = createHash('sha256').update(root).digest('hex').slice(0, 12);
-  return join(userCacheDir(), 'projects', projectHash);
+  return join(projectCachesDir(), projectHash);
 }
 
 /** What belongs to no project. */
 export const userCacheDir = (): string =>
   join(process.env['XDG_CACHE_HOME'] || join(homedir(), '.cache'), 'scip-query');
+
+/** Where the cache folders of all projects are that do not say otherwise. */
+export const projectCachesDir = (): string => join(userCacheDir(), 'projects');
 
 /** Make everything in a cache folder readable by its owner only. */
 export function hardenOwnedCacheTreeIfOwned(projectRoot: string, cacheDir: string): boolean {
@@ -112,7 +115,21 @@ function claimCacheDir(root: string, cacheDir: string): string {
   return physical;
 }
 
+/** The project that a cache folder belongs to, or null when nothing there says so. */
+export function cacheOwner(cacheDir: string): string | null {
+  try {
+    return ownerRecorded(realpathSync(cacheDir));
+  } catch {
+    return null;
+  }
+}
+
 function assertOwned(root: string, physical: string): void {
+  if (ownerRecorded(physical) !== root)
+    throw ownershipError(physical, 'ownership record belongs to a different project');
+}
+
+function ownerRecorded(physical: string): string {
   const owner = join(physical, OWNER_FILE);
   if (!lstatSync(owner, { throwIfNoEntry: false })?.isFile())
     throw ownershipError(physical, 'missing regular ownership record');
@@ -125,15 +142,22 @@ function assertOwned(root: string, physical: string): void {
       `malformed ownership record: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  if (record['schemaVersion'] !== OWNER_SCHEMA_VERSION) throw ownershipError(physical, 'malformed ownership record');
-  if (record['canonicalProjectRoot'] !== root)
-    throw ownershipError(physical, 'ownership record belongs to a different project');
-  if (record['canonicalCacheDir'] !== physical)
+  const { schemaVersion, canonicalProjectRoot: root, canonicalCacheDir } = record;
+  if (schemaVersion !== OWNER_SCHEMA_VERSION || typeof root !== 'string')
+    throw ownershipError(physical, 'malformed ownership record');
+  if (canonicalCacheDir !== physical)
     throw ownershipError(physical, 'ownership record names a different cache directory');
+  return root;
 }
 
+/** What scip-query has not written into a cache folder. */
+const unknownIn = (cacheDir: string): string[] =>
+  readdirSync(cacheDir).filter((name) => !KNOWN_ENTRIES.has(name) && !KNOWN_ENTRY_PATTERN.test(name));
+
+export const holdsOnlyCache = (cacheDir: string): boolean => unknownIn(cacheDir).length === 0;
+
 function assertAdoptable(cacheDir: string): void {
-  const unknown = readdirSync(cacheDir).filter((name) => !KNOWN_ENTRIES.has(name) && !KNOWN_ENTRY_PATTERN.test(name));
+  const unknown = unknownIn(cacheDir);
   if (unknown.length)
     throw ownershipError(cacheDir, `unrecognized existing entries: ${unknown.slice(0, 3).join(', ')}`);
 }

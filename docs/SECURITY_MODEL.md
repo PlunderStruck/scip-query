@@ -19,7 +19,7 @@ The files of the project, its git history, and the declaration files of installe
 
 Nothing else in the project changes. `dead --patch` does not edit your code: it prints a patch.
 
-Only you can read the cache: folders have mode `0700`, files `0600`. A folder with files that `scip-query` did not make is never used as a cache and never cleared. A configuration file cannot send the index outside the project.
+Only you can read the cache: folders have mode `0700`, files `0600`. A folder with files that `scip-query` did not make is never used as a cache and never cleared. The index of a project folder that is gone is deleted when another project gets its first index. A configuration file cannot send the index outside the project.
 
 ## What it runs
 

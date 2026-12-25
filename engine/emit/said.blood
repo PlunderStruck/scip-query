@@ -1,0 +1,168 @@
+namespace emit
+
+// Paths that code says elsewhere than where a call asks for one: "return `/members/${id}`", `{ path: MEMBERS }` and
+// `send(context, 'GET', '/members')`. The code around them has something to do with what is under the path.
+
+const METHODS: [str; 14] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "get", "post", "put", "patch", "delete", "head", "options"]
+/// Keys of what a request is made with.
+const SETTINGS: [str; 5] = ["init", "options", "config", "request", "requestInit"]
+
+/// Note the paths of all texts of a file that no entry has yet.
+fn said_by_texts(u: project.Unit, mut out: Vec<Keyed>, mut constants: Vec<Constant>) {
+    let nodes = u.tree.nodes
+    let known: Vec<u32> = []
+    for i in 0..out.len() { if out[i].said != 0 { known.push(out[i].said) } }
+    known.sort()
+    for i in 1..nodes.len() {
+        let id = i.to_u32()
+        if !(nodes[i].kind is .Str | .TemplateFull | .Template) || !begins_path(ts.text(u.src, nodes[i])) || has_id(known, id) { continue }
+        let start = beginning_of(u, id)
+        if !said_in_passing(u, id, [], mut out) { continue }
+        if start != 0 { constants.push(Constant { node: start, entry: (out.len() - 1).to_u32(), lo: 0 }) }
+    }
+}
+
+/// Note the paths of all constants that a file names where no entry has them yet.
+fn said_by_names(p: project.Program, u: project.Unit, constants: Vec<Constant>, mentions: Vec<project.Mention>, mut out: Vec<Keyed>) {
+    for m in mentions {
+        if m.target.symbol == 0 || !holds_path(p, m.target) || spot_of(constants, m.node) != constants.len() { continue }
+        let key = text_behind(p, m.target, 0)
+        if is_said_path(key) { let _ = said_in_passing(u, m.node, key, mut out) }
+    }
+}
+
+/// Whether a symbol is a constant that begins like a path, which few are.
+fn holds_path(p: project.Program, target: project.Ref) -> bool {
+    if p.about(target.unit).library { return false }
+    let u = p.unit(target.unit)
+    let nodes = u.tree.nodes
+    let first = u.bound.symbols[target.symbol.to_u64()].first
+    if first == 0 { return false }
+    let id = u.bound.decls[first.to_u64()].node
+    if !(nodes[id.to_u64()].kind is .EnumMember | .PropertyAssignment | .VarDecl | .Property) { return false }
+    let init = ts.child(nodes, id, .Init)
+    if init == 0 { return false }
+    let start = start_of(u, init)
+    if nodes[start.to_u64()].kind is .Str | .TemplateFull | .Template { begins_path(ts.text(u.src, nodes[start.to_u64()])) } else { start != ts.unwrapped(u.source(), init) }
+}
+
+/// Whether what is written, quotes and all, begins with `/` or with something that is put in.
+fn begins_path(raw: [u8]) -> bool { raw.len() > 3 && (raw[1] == '/' || (raw[0] == '`' && raw[1] == '$')) }
+
+/// `/members`, `${origin}/api/members`, or `${membersPath(id)}/orders`, whose beginning is a path by its name.
+fn is_said_path(key: [u8]) -> bool {
+    if !is_address(key) { return false }
+    if !is_open(key) { return key[0] == '/' && key.len() > 1 }
+    if std.text.from_utf8_lossy(after_open(key)).starts_with("/api/") { return true }
+    let small = small_text(key[..key.len() - after_open(key).len()])
+    let whole = std.text.from_utf8_lossy(small)
+    whole.contains("path") || whole.contains("route") || whole.contains("prefix")
+}
+
+/// Note a path that stands somewhere, as a text or as the name of a constant that holds `path`, unless code only compares
+/// something with it.
+fn said_in_passing(u: project.Unit, id: u32, path: Vec<u8>, mut out: Vec<Keyed>) -> bool {
+    let nodes = u.tree.nodes
+    let whole = id
+    // Whether what holds the text has nothing else to choose from.
+    let is_all = true
+    let at = id
+    let up = u.bound.parent[at.to_u64()]
+    while true {
+        let role = nodes[at.to_u64()].role
+        let holder = nodes[up.to_u64()]
+        let goes_on = match holder.kind {
+            .Paren | .As | .Satisfies | .NonNull | .TypeAssertion | .Array | .JsxExpression => true,
+            .Access => role is .Name,
+            .Conditional => !(role is .Cond),
+            .Binary => holder.flags == ts.OP_OR || holder.flags == ts.OP_NULLISH || (holder.flags == ts.OP_AND && role is .Right) || (holder.flags == ts.OP_PLUS && role is .Left),
+            _ => false,
+        }
+        if !goes_on { break }
+        if is_sum(holder) { whole = up } else if holder.kind is .Binary | .Conditional | .Array { is_all = false }
+        at = up
+        up = u.bound.parent[at.to_u64()]
+    }
+    let n = nodes[id.to_u64()]
+    let role = nodes[at.to_u64()].role
+    let holder = nodes[up.to_u64()]
+    let name: Vec<u8> = []
+    let method: Vec<u8> = []
+    match holder.kind {
+        .Call | .New => {
+            if !(role is .Arg) { return false }
+            name = chain(u, ts.child(nodes, up, .Expr))
+            let last = last_name(name)
+            if only_looks(name, last) { return false }
+            let first = ts.child(nodes, up, .Arg)
+            method = method_among(u, first, at, 0)
+            if method.len() == 0 && first == at && gets(u, last, nodes[at.to_u64()].next) { method = b"GET".to_vec() }
+        }
+        .PropertyAssignment | .JsxAttribute => {
+            if !(role is .Init) { return false }
+            let object = u.bound.parent[up.to_u64()]
+            if is_elsewhere(u, object) { return false }
+            let key = nodes[ts.child(nodes, up, .Name).to_u64()]
+            name = if key.kind is .Str { ts.unquoted(ts.text(u.src, key)).to_vec() } else { ts.text(u.src, key).to_vec() }
+            name.push(':')
+            method = method_among(u, nodes[object.to_u64()].first, up, 0)
+        }
+        // Whoever names a constant says what it holds.
+        .VarDecl => { if !(role is .Init) || (path.len() == 0 && is_all) { return false } }
+        .Property | .EnumMember | .Parameter | .BindingElement => { if !(role is .Init) { return false } }
+        .Arrow => { if !(role is .Body) { return false } }
+        .Assignment => { if !(role is .Right) { return false } }
+        .Return | .Yield | .ExportAssignment | .Shorthand => {}
+        _ => { return false }
+    }
+    let text = beginning_text(u, whole)
+    if path.len() == 0 {
+        if !is_open(text) && !is_said_path(text) { return false }
+        out.push(Keyed { lo: n.lo, hi: n.hi, name, key: text, hands: SAYS, method, needs_key: true, said: id })
+        return true
+    }
+    let key = path.clone()
+    if whole != id { key.push_bytes(after_open(text)) }
+    out.push(Keyed { lo: n.lo, hi: n.hi, name, key, hands: if whole == id { ASKS_BY_NAME } else { SAYS }, method, needs_key: true, said: id })
+    true
+}
+
+/// The method that stands beside a path among the arguments of a call or the keys of an object: `'POST'`, `{ method: 'POST' }`,
+/// `init('POST', data)` or `{ init: { method: 'POST' } }`.
+fn method_among(u: project.Unit, first: u32, path: u32, depth: u32) -> Vec<u8> {
+    let nodes = u.tree.nodes
+    let kid = first
+    while kid != 0 {
+        let one = nodes[kid.to_u64()]
+        let is_key = one.kind is .PropertyAssignment | .JsxAttribute
+        let value = if is_key { ts.unwrapped(u.source(), value_of(u, kid)) } else if one.role is .Arg { ts.unwrapped(u.source(), kid) } else { 0 }
+        if value != 0 && kid != path {
+            let v = nodes[value.to_u64()]
+            let name = if is_key { ts.text(u.src, nodes[ts.child(nodes, kid, .Name).to_u64()]) } else { b"" }
+            let text = if v.kind is .Str { key_of(u, value) } else { [] }
+            if (!is_key || std.slice.eq(name, b"method")) && is_among(METHODS, text) { return text }
+            if depth < 2 && v.kind is .Object | .Call && (!is_key || is_among(SETTINGS, name)) {
+                let found = method_among(u, v.first, 0, depth + 1)
+                if found.len() != 0 { return found }
+            }
+        }
+        kid = one.next
+    }
+    []
+}
+
+/// Whether an object names the server of somebody else, as in `{ baseURL: 'https://pay.dev', url: '/pay' }`.
+fn is_elsewhere(u: project.Unit, object: u32) -> bool {
+    let base = value_among(u, object, ["baseURL", "baseUrl", "base_url"])
+    base != 0 && holds_scheme(key_of(u, base)) && !is_address(key_of(u, base))
+}
+
+fn has_id(ids: Vec<u32>, id: u32) -> bool {
+    let low: u64 = 0
+    let high = ids.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if ids[middle] < id { low = middle + 1 } else { high = middle }
+    }
+    low < ids.len() && ids[low] == id
+}

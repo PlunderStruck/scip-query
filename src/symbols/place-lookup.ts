@@ -4,22 +4,33 @@ import type { ScipDatabase } from '../storage/db.js';
 import { functionsWhere, type FunctionRow } from '../storage/function-rows.js';
 import { getSourceLines } from '../source/source-text.js';
 import { calledAs, codeRunningFor, filledBy, runningFor } from './dispatch-declarations.js';
-import { type FilePlaces, handedPlace, isWithin, placesOf, type Place } from './places.js';
+import { type FilePlaces, isWithin, placesOf, type Place } from './places.js';
 import { fileAt, filesAt } from '../storage/scip-documents.js';
 import { placeOfSymbol } from './place-contents.js';
 import { resolveSymbol } from './symbol-lookup.js';
 import { symbolReferences } from './symbol-references.js';
 import { isKey } from './symbol-parser.js';
 import { resolveTarget } from './target.js';
-import { callsAtEnd, isRouted } from './route-lookup.js';
-import { callsWithText, isName, isPath, isTest, methodOf, parseText, type TextCall } from './text-lookup.js';
+import { answersOf, fileRoutesFor } from './file-routes.js';
+import { handedBy, isAnswer, type Handed } from './handed.js';
+import { callsAtEnd } from './route-lookup.js';
+import {
+  callsWithText,
+  isName,
+  isPath,
+  isTest,
+  methodOf,
+  parseText,
+  thoseMeant,
+  type TextCall,
+} from './text-lookup.js';
 
 export function resolvePlace(db: ScipDatabase, text: string): Place | null {
   const [, path, number] = /^(.+):(\d+)$/.exec(text) ?? [];
   const file = path ? fileAt(db, path) : null;
   if (file) return placeAtLine(db, text, file, Number(number) - 1);
   // A route such as `/members/:id` is no name, though its end may look like one.
-  const isText = !isName(text) && filesAt(db, text).length === 0;
+  const isText = isRequest(text) || (!isName(text) && filesAt(db, text).length === 0);
   const ways = isText ? [handedCalled, placeOfTarget] : [placeOfTarget, handedCalled];
   for (const placesCalled of [...ways, givenCalled, aroundInner]) {
     const [first] = placesCalled(db, text);
@@ -98,18 +109,38 @@ function placesIn(db: ScipDatabase, file: string): FilePlaces {
 /** What is handed on under a text such as `/pay`, `post('/pay')` or `src/web.ts/router.post('/pay')`. Tests come last. */
 const handedCalled = (db: ScipDatabase, text: string): Place[] => handedUnder(db, text).map(({ place }) => place);
 
-export interface Handed {
-  /** What has the text, such as a call of `router.post`, or `@Post` above a method. */
-  call: TextCall;
-  place: Place;
-  /** Its text is only how the wanted one ends, as `/members/:id` is for `/api/members/7`. */
-  isEnd: boolean;
-}
-
 /** More routes than this that fit a path equally well say nothing about it. */
 const MOST_ROUTES = 5;
 
 export function handedUnder(db: ScipDatabase, text: string): Handed[] {
+  const byFile = isRequest(text) ? answeredByFile(db, text) : [];
+  const byText = handedByText(db, text).filter((one) => byFile.length === 0 || (!one.isEnd && isAnswer(db, one)));
+  return [...byFile, ...byText];
+}
+
+/** `/members`, also where there is a folder of that name, unlike `/home/me/shop/src/members.ts`. */
+const isRequest = (text: string): boolean => isPath(text) && !/\.[cm]?[jt]sx?$/.test(text);
+
+/** What answers a request because of where its file is. */
+function answeredByFile(db: ScipDatabase, text: string): Handed[] {
+  const { key, method } = parseText(text);
+  const answers = fileRoutesFor(db, key.replace(/[?#].*$/s, '')).flatMap((route) =>
+    answersOf(db, route).map(({ method: own, place }) => ({
+      place,
+      isEnd: false,
+      call: { ...place, name: own?.toUpperCase() ?? 'route', key: route.path, hands: 1, isByName: false },
+    })),
+  );
+  const meant = new Set(
+    thoseMeant(
+      answers.map(({ call }) => call),
+      { name: '', method },
+    ),
+  );
+  return answers.filter(({ call }) => meant.has(call));
+}
+
+function handedByText(db: ScipDatabase, text: string): Handed[] {
   const exact = callsUnder(db, text).map((call) => handedBy(db, call));
   const { method } = parseText(text);
   // For `POST /members`, the `@Post()` below `@Controller('/members')` says more than the class.
@@ -137,16 +168,6 @@ function routesAtEnd(db: ScipDatabase, text: string, isWanted: (one: Handed) => 
   });
   return routes.length <= MOST_ROUTES ? routes : [];
 }
-
-const handedBy = (db: ScipDatabase, call: TextCall): Handed => ({
-  call,
-  place: handedPlace(db, call.documentId, call.file, call),
-  isEnd: false,
-});
-
-/** `api.get('/pay', options)` in the client only asks for what `router.get('/pay', pay)` answers. */
-const isAnswer = (db: ScipDatabase, { call, place }: Handed): boolean =>
-  place.kind === 'declaration' || isRouted(call) || placesIn(db, place.file).running.includes(place);
 
 /** Code that fills a property, by what is around it: `actionFlip.perform` in `const actionFlip = register({ perform() { … } })`. */
 export function givenCalled(db: ScipDatabase, text: string): Place[] {

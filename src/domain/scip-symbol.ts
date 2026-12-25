@@ -238,7 +238,7 @@ export function nameInFile(raw: string): string {
 }
 
 /** A name as people write it, without what an indexer adds to tell accessors and unnamed objects apart. */
-export const plainName = ({ name }: ScipDescriptor): string => name.replace(/^<[gs]et>|\$\d+$|^["'<]|["'>]$/g, '');
+export const plainName = ({ name }: ScipDescriptor): string => name.replace(/^<[gs]et>|^["'<]|["'>]?(?:\$\d+)?$/g, '');
 
 /** What people call a symbol. `null` for parameters and for what has no name of its own. The engine names its own symbols. */
 export function lookupName(raw: string): string | null {

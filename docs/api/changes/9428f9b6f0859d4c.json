@@ -1,0 +1,19 @@
+{
+  "acceptedAt": "2026-12-25T18:09:30.063Z",
+  "automaticClassification": "uncertain",
+  "baselineDigest": "9428f9b6f0859d4c5b8126a4901dd55fccb143327ccb12eda48be77f428db4e1",
+  "changes": [
+    {
+      "classification": "uncertain",
+      "kind": "entry-declaration-changed",
+      "message": "Referenced declarations changed for ./queries/trace; review their variance and runtime meaning.",
+      "target": "./queries/trace"
+    }
+  ],
+  "classification": "breaking",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "a6e6df1478d82e320177264e080b697fd3a21d4e672702faec09b255caf2c4ba",
+  "reason": "Steps of a trace have the relationship text, for what a request, a link, an event or a job reaches by its path or name",
+  "schemaVersion": 1
+}
