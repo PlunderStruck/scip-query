@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import {
   buildApiSurface,
   checkApiContract,
@@ -214,6 +214,7 @@ function surface(declaration: string) {
 
 function fixtureRoot(): string {
   const root = mkdtempSync(join(tmpdir(), 'scip-query-api-contract-'));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'dist'), { recursive: true });
   return root;
 }
