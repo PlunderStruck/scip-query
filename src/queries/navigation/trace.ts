@@ -189,14 +189,15 @@ class Direction {
     const node = nodeOf(step, own);
     into.push(node);
     if (only) return [{ steps: only, into: node.next, node }];
-    if (own.steps.length === 0) return [];
+    const steps = step.relationship === 'base' ? own.steps.filter(({ isAbove }) => !isAbove) : own.steps;
+    if (steps.length === 0) return [];
     const why = this.#endsAt(step, helpers, isAll) ?? (opened.has(to.id) ? 'elsewhere' : null);
     if (why) {
-      Object.assign(node, { omitted: own.steps.length, why });
+      Object.assign(node, { omitted: steps.length, why });
       return [];
     }
     opened.add(to.id);
-    return [{ steps: own.steps, into: node.next, node }];
+    return [{ steps, into: node.next, node }];
   }
 
   /** Why the tree does not go on from a step, however much room there is. */
@@ -508,7 +509,7 @@ class Ways {
     return targets.flatMap((target) =>
       above
         .get(target.called.id)!
-        .steps.filter((step) => this.#counts(step, target.called))
+        .steps.filter((step) => this.#counts(step, target.called) && !(step.isAbove && target.called !== target.place))
         .map((step) => ({ ...target, step })),
     );
   }

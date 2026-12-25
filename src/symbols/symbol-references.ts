@@ -200,5 +200,6 @@ export function relayedCalls(db: ScipDatabase, symbols: readonly NamedSymbol[]):
 const DOCUMENT_USES = createPerDbCache<number, readonly DocumentUse[]>(1024);
 
 /** Forms that run what they name, as opposed to naming, importing or passing it on. */
-export const isInvocation = (form: UseForm): boolean =>
-  form === 'call' || form === 'construct' || form === 'render' || form === 'decorator';
+export const isInvocation = (form: UseForm): boolean => INVOKING.has(form);
+
+const INVOKING: ReadonlySet<UseForm> = new Set(['call', 'super-call', 'construct', 'render', 'decorator']);

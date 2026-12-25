@@ -90,7 +90,8 @@ class Above {
       const shared = use.shared && !only;
       const { isOneOfMany } = use;
       const { place: to, within } = user;
-      steps.add({ to, relationship: relationshipOf(use), site, within, shared, isOneOfMany, only });
+      const isAbove = use.form === 'super-call';
+      steps.add({ to, relationship: relationshipOf(use), site, within, shared, isOneOfMany, isAbove, only });
     }
     return tests;
   }

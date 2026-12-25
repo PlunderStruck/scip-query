@@ -29,6 +29,7 @@ export interface RefResult {
 /** Most informative use wins when one line holds several. */
 const USE_PRIORITY: Readonly<Record<SymbolReference['form'], number>> = {
   call: 0,
+  'super-call': 0,
   construct: 0,
   render: 0,
   decorator: 0,

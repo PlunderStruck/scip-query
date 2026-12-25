@@ -21,6 +21,8 @@ export interface Step {
   shared?: boolean | undefined;
   /** The call names a member that many classes declare again, so it may run any of those. */
   isOneOfMany?: boolean | undefined;
+  /** The call goes by `super`, so it runs this method and none that a class below declares. */
+  isAbove?: boolean | undefined;
   /** Of all that leads to `to`, what hands it the function that it calls here. Others make it call something else. */
   only?: Step[] | undefined;
   /** Calls such as `router.post('/pay')` that the site stands in, within the place that uses the other. */
@@ -63,12 +65,7 @@ export class StepList {
     this.#steps.set(step.to.id, {
       ...saysMore,
       within,
-      // One use that goes further is enough.
-      ...(known && {
-        shared: known.shared && step.shared,
-        isOneOfMany: known.isOneOfMany && step.isOneOfMany,
-        only: known.only && step.only && merged([...known.only, ...step.only]),
-      }),
+      ...(known && limitsOf(known, step)),
     });
   }
 
@@ -76,6 +73,14 @@ export class StepList {
     return [...this.#steps.values()];
   }
 }
+
+/** What holds for two uses of the same: one that goes further is enough. */
+const limitsOf = (one: Omit<Step, 'within'>, other: Omit<Step, 'within'>): Partial<Step> => ({
+  shared: one.shared && other.shared,
+  isOneOfMany: one.isOneOfMany && other.isOneOfMany,
+  isAbove: one.isAbove && other.isAbove,
+  only: one.only && other.only && merged([...one.only, ...other.only]),
+});
 
 function merged(all: readonly Step[]): Step[] {
   const steps = new StepList();

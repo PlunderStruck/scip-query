@@ -435,6 +435,75 @@ test('a trace between two places says when so much leads there that it only look
   );
 });
 
+test('super runs the method above and nothing else, and any other call may run what a class below declares', async () => {
+  const classes = fc.array(
+    fc.record({
+      /** Which of the classes before it is above it. */
+      above: fc.nat(99),
+      declares: fc.boolean(),
+      body: fc.constantFrom('', 'super', 'this'),
+    }),
+    { minLength: 2, maxLength: 7 },
+  );
+  await fc.assert(
+    fc.asyncProperty(classes, async (shapes) => {
+      const all = shapes.map(({ above, declares, body }, at) => ({
+        name: `C${at}`,
+        above: at === 0 ? null : above % at,
+        declares: declares || at === 0,
+        body: at === 0 && body === 'super' ? '' : body,
+      }));
+      const isBelow = (one: number, other: number): boolean => {
+        const { above } = all[one]!;
+        return above !== null && (above === other || isBelow(above, other));
+      };
+      /** The class whose `run` an instance of a class has. */
+      const ownerOf = (at: number): number => (all[at]!.declares ? at : ownerOf(all[at]!.above!));
+      const lines = all.map(({ name, above, declares, body }, at) => {
+        const call = { '': '', super: 'super.run();', this: `this.go${at}();` }[body];
+        const run = declares ? `run() { ${call} }` : '';
+        return `export class ${name}${above === null ? '' : ` extends C${above}`} { ${run} go${at}() { this.run(); } }`;
+      });
+      await withProject({ 'src/main.ts': `${lines.join('\n')}\n` }, (db) => {
+        for (const [at, { above, declares, body }] of all.entries()) {
+          const possible = all.flatMap((one, other) =>
+            one.declares && isBelow(other, ownerOf(at)) ? [`C${other}.run()`] : [],
+          );
+          const goes = trace(db, `C${at}.go${at}`)!.callees.map(({ name }) => name);
+          // With more than three, only what the call names is a step.
+          expect(goes.sort()).toEqual([...(possible.length > 3 ? [] : possible), `C${ownerOf(at)}.run()`].sort());
+          if (!declares) continue;
+          const { callees, callers } = trace(db, `C${at}.run`)!;
+          if (body === 'super')
+            expect(callees.map(({ name, relationship }) => [name, relationship])).toEqual([
+              [`C${ownerOf(above!)}.run()`, 'call'],
+            ]);
+          const users = all.flatMap((one, other) => [
+            ...(ownerOf(other) === at || isBelow(at, ownerOf(other)) ? [`C${other}.go${other}()`] : []),
+            ...(one.declares && one.body === 'super' && ownerOf(one.above!) === at ? [`C${other}.run()`] : []),
+          ]);
+          expect(callers.map(({ name }) => name).sort()).toEqual(users.sort());
+          for (const [other, one] of all.entries())
+            if (one.declares && one.body === 'super' && other !== at) {
+              const { relation } = traceBetween(db, `C${other}.run`, `C${at}.run`, { room: 40 })!;
+              /** Whoever calls the first may run one below it. Then `super` leads on, or whatever `this` may run. */
+              const reached = new Set(all.flatMap((_, next) => (next === other || isBelow(next, other) ? [next] : [])));
+              for (const now of reached) {
+                if (all[now]!.body === 'super') reached.add(ownerOf(all[now]!.above!));
+                if (all[now]!.body === 'this')
+                  for (const [next, { declares: isThere }] of all.entries())
+                    if (isThere && (next === ownerOf(now) || isBelow(next, ownerOf(now)))) reached.add(next);
+              }
+              if (reached.has(at)) expect(relation).toBe('leads');
+              else expect(relation).not.toBe('leads');
+            }
+        }
+      });
+    }),
+    { numRuns: RUNS },
+  );
+});
+
 test('ways lead through tests only from a test', async () => {
   await fc.assert(
     fc.asyncProperty(fc.array(fc.boolean(), { minLength: 2, maxLength: 7 }), async (inTests) => {

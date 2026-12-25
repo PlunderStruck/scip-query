@@ -207,6 +207,8 @@ const NAMES_KEY: u32 = 8
 const TYPES_IT: u32 = 9
 /// `Post` in `@Post('/pay')`, which runs with the class and not when what it stands before is called.
 const DECORATES: u32 = 10
+/// `super.save()`, which runs the method above and never one of a class below.
+const CALLS_ABOVE: u32 = 11
 
 /// How the name or path of a module is used. As a plain mention its whole content goes somewhere.
 fn module_use(u: project.Unit, node: u32, use_: u32) -> u32 {
@@ -247,11 +249,18 @@ fn use_of(u: project.Unit, node: u32) -> u32 {
     let called = nodes[at.to_u64()].role is .Expr
     match nodes[up.to_u64()].kind {
         .Decorator => if called { DECORATES } else { MENTIONS_IT },
-        .Call | .TaggedTemplate => if !called { MENTIONS_IT } else if is_decorator(u, up) { DECORATES } else { CALLS },
+        .Call | .TaggedTemplate => if !called { MENTIONS_IT } else if is_decorator(u, up) { DECORATES } else if is_of_super(u, node) { CALLS_ABOVE } else { CALLS },
         .New => if called { CONSTRUCTS } else { MENTIONS_IT },
         .JsxOpening | .JsxSelfClosing => RENDERS,
         _ => MENTIONS_IT,
     }
+}
+
+/// Whether a name is that of a member of `super`.
+fn is_of_super(u: project.Unit, node: u32) -> bool {
+    let nodes = u.tree.nodes
+    let up = u.bound.parent[node.to_u64()]
+    nodes[up.to_u64()].kind is .Access && nodes[ts.child(nodes, up, .Expr).to_u64()].kind is .Super
 }
 
 /// Whether a call makes a decorator.

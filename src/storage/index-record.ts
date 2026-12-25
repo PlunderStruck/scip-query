@@ -3,7 +3,7 @@ import type Database from 'better-sqlite3';
 import type { LastRefreshMetadata, SupportedLanguage } from '../domain/types.js';
 
 /** Raise when the tables, or what the indexers write into them, change. Older indexes are then rebuilt. */
-export const INDEX_FORMAT = 17;
+export const INDEX_FORMAT = 18;
 
 /** What the rows of an index describe, stored beside them and written in the same transaction. */
 export interface IndexRecord {

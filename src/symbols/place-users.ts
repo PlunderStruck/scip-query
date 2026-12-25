@@ -135,8 +135,9 @@ class PlaceUsers {
 
   #standingFor = ({ symbolId }: SymbolMatch): readonly SymbolMatch[] => this.#above.get(symbolId)!;
 
+  /** Calls that may run something else than the symbol itself, as `super.save()` never does. */
   #callsOf = (symbolId: number): SymbolReference[] =>
-    this.#uses.get(symbolId)!.filter(({ form }) => isInvocation(form));
+    this.#uses.get(symbolId)!.filter(({ form }) => isInvocation(form) && form !== 'super-call');
 
   /** Calls of what a place stands for, `direct` without another property in between. */
   #calledBy(bases: readonly SymbolMatch[], direct: ReadonlySet<number> = new Set()): Pick<Users, 'uses' | 'through'> {

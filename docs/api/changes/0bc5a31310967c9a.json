@@ -1,0 +1,25 @@
+{
+  "acceptedAt": "2026-12-25T11:41:23.334Z",
+  "automaticClassification": "uncertain",
+  "baselineDigest": "0bc5a31310967c9a5e917d0cafa3df11b201d76e2c032e39cb16d7fdf809cc3a",
+  "changes": [
+    {
+      "classification": "uncertain",
+      "kind": "entry-declaration-changed",
+      "message": "Referenced declarations changed for ./queries/refs; review their variance and runtime meaning.",
+      "target": "./queries/refs"
+    },
+    {
+      "classification": "uncertain",
+      "kind": "entry-declaration-changed",
+      "message": "Referenced declarations changed for ./queries/trace; review their variance and runtime meaning.",
+      "target": "./queries/trace"
+    }
+  ],
+  "classification": "breaking",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "886c7e1d3534781442b80244f4805cf6450ac649ed81fc4cb0e90d0a33e01f7d",
+  "reason": "a use can be a super-call, which runs the method above",
+  "schemaVersion": 1
+}

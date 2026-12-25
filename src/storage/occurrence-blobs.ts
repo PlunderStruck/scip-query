@@ -2,10 +2,12 @@
  * `qualifier`: `ns` in `ns.member`, where the use is of the member.
  * `key`: a property where a value is made, as `name` in `{ name: 1 }` or `<Tag name="1">`.
  * `type`: only a type says it, so that nothing is left of it when the code runs.
+ * `super-call`: `save` in `super.save()`, which runs the method above and never one of a class below.
  * `decorator`: `Post` in `@Post('/pay')`, which runs with the class, and not when what it stands before is called.
  */
 export type UseForm =
   | 'call'
+  | 'super-call'
   | 'construct'
   | 'render'
   | 'import'
@@ -98,6 +100,7 @@ const FORMS: readonly (UseForm | undefined)[] = [
   'key',
   'type',
   'decorator',
+  'super-call',
 ];
 
 function readChunk(bytes: Uint8Array, wanted?: (symbol: number | string) => boolean): StoredOccurrence[] {

@@ -8,7 +8,7 @@ import { codeRunningFor, runningFor, type FillingCode } from './dispatch-declara
 import { givenBy, unnamedExports, wholeUses } from './file-loads.js';
 import { goesOn, placeOfSymbol, runIn, type Contents } from './place-contents.js';
 import { isWithin, placesOf, type Place } from './places.js';
-import { StepList, type Steps } from './steps.js';
+import { StepList, type Step, type Steps } from './steps.js';
 import { declarationsNamed, packageOf } from './symbol-lookup.js';
 import { isAccessor, isKey, isMember, nameInFile } from './symbol-parser.js';
 import { isInvocation, type DocumentUse } from './symbol-references.js';
@@ -122,9 +122,16 @@ class Below {
   #isRunByFile = ({ form }: DocumentUse, to: Place, from: Place): boolean =>
     !this.whole && from.kind === 'file' && (to.isFunction || isInvocation(form));
 
-  #call({ symbol, line }: DocumentUse, match: SymbolMatch, to: Place, from: Place, { steps, called }: Found): void {
-    called.push(to);
+  #call({ symbol, line, form }: DocumentUse, match: SymbolMatch, to: Place, from: Place, found: Found): void {
+    found.called.push(to);
     const site = { file: from.file, line };
+    if (form === 'super-call') found.steps.add({ to, relationship: 'call', site, isAbove: true });
+    else this.#dispatch(match, to, from, site, found.steps);
+  }
+
+  /** The step to what a call names, and those to what may run for that. */
+  #dispatch(match: SymbolMatch, to: Place, from: Place, site: Step['site'], steps: StepList): void {
+    const { symbol } = match;
     const others = [...this.#running(match, from, FEW + 1)];
     const some = others.length <= FEW;
     const behind = [this.#behind, this.#codeBehind].reduce(
