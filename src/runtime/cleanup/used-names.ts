@@ -22,6 +22,7 @@ function collectNames(source: TypeScript.SourceFile, leavesOut: (node: TypeScrip
   const hasTypesInComments = /\.[cm]?jsx?$/.test(source.fileName);
   const visit = (node: TypeScript.Node): void => {
     if (isAboutAnotherFile(node) || leavesOut(node)) return;
+    if (ts.isImportTypeNode(node)) return node.typeArguments?.forEach(visit);
     if (ts.isIdentifier(node) && !names.has(node.text) && isUse(node)) names.add(node.text);
     // The compiler hangs the comments in front of a node on it, but not among its children.
     if (hasTypesInComments) (node as { jsDoc?: TypeScript.JSDoc[] }).jsDoc?.forEach(visit);
@@ -31,7 +32,7 @@ function collectNames(source: TypeScript.SourceFile, leavesOut: (node: TypeScrip
   return names;
 }
 
-/** `import`, `require`, and `export { name } from './x'`, which is about a name of the other file. */
+/** `import`, `require`, and `export { name } from './x'`, which are about names of the other file. */
 const isAboutAnotherFile = (node: TypeScript.Node): boolean =>
   ts.isImportDeclaration(node) ||
   (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined) ||
