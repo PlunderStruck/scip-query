@@ -4,6 +4,7 @@ import { groupBy } from '../../domain/group-by.js';
 import { architectureBoundaryForFile } from '../../domain/architecture-config.js';
 import { indexedDocumentPaths, projectPaths } from '../../storage/scip-documents.js';
 import type { ScipDatabase } from '../../storage/db.js';
+import { componentFiles } from '../../symbols/component-uses.js';
 import { fileGraph } from '../../symbols/file-dep-graph.js';
 import { resolveFile } from '../../symbols/target.js';
 import { fileMap, type FileMap } from './file-map.js';
@@ -20,7 +21,7 @@ export interface PartsMap {
   /** Files the parts are made of. */
   files: number;
   /** Files that are in no part unless nothing else was asked about. */
-  leftOut: Record<LeftOut | 'example', number>;
+  leftOut: Record<LeftOut | 'example' | 'component', number>;
   /** Their links lead to each other and, in the map of a folder, to the folders around it. */
   parts: MapPart[];
   /** What code outside uses, most used first. Empty for a whole project. */
@@ -48,7 +49,7 @@ export function map(db: ScipDatabase, target?: string): PartsMap | FileMap {
   const code = indexedDocumentPaths(db).filter((file) => !file.endsWith('.json'));
   const boundaryOf = (file: string): string | null => architectureBoundaryForFile(architecture, file);
   if (target === undefined && architecture?.boundaries.length) {
-    const { counted, made, leftOut } = programAmong(db, code);
+    const { counted, made, leftOut } = programAmong(db, code, () => true);
     const others = counted.filter((file) => !boundaryOf(file));
     const outside = folderParts(others, MOST_PARTS - architecture.boundaries.length);
     const whole = { of: null, basis: 'boundaries', leftOut } as const;
@@ -56,7 +57,7 @@ export function map(db: ScipDatabase, target?: string): PartsMap | FileMap {
   }
   const owned = target === undefined ? [] : code.filter((file) => boundaryOf(file) === target);
   if (owned.length > 0) {
-    const { counted, made, leftOut } = programAmong(db, owned);
+    const { counted, made, leftOut } = programAmong(db, owned, (file) => boundaryOf(file) === target);
     return partsMap(
       db,
       { of: target!, basis: 'folders', leftOut },
@@ -68,19 +69,22 @@ export function map(db: ScipDatabase, target?: string): PartsMap | FileMap {
   }
   const folder = target === undefined ? '' : folderNamed(db, code, target);
   if (folder === null) return fileMap(db, resolveFile(db, target!));
-  const below = folder ? code.filter((file) => file.startsWith(`${folder}/`)) : code;
-  const { counted, made, leftOut } = programAmong(db, below);
+  const isBelow = (file: string): boolean => !folder || file.startsWith(`${folder}/`);
+  const { counted, made, leftOut } = programAmong(db, code.filter(isBelow), isBelow);
   return partsMap(db, { of: folder || null, basis: 'folders', leftOut }, counted, made, folderParts(counted), (file) =>
     branch(file, folder),
   );
 }
 
-/** Leaves out tests, examples and generated files, except where there is nothing else. */
-function programAmong(db: ScipDatabase, files: readonly string[]): Program {
+/** Leaves out tests, examples and generated files, except where there is nothing else, and says how many components there are. */
+function programAmong(db: ScipDatabase, files: readonly string[], isInside: (file: string) => boolean): Program {
   const byRole = groupBy(files, (file) => roleOf(db, file));
   const of = (role: FileRole): readonly string[] => byRole.get(role) ?? [];
-  if (of(null).length === 0) return { counted: files, made: [], leftOut: { test: 0, example: 0, generated: 0 } };
-  const leftOut = { test: of('test').length, example: of('example').length, generated: of('generated').length };
+  const component = componentFiles(db).filter(isInside).length;
+  if (of(null).length === 0)
+    return { counted: files, made: [], leftOut: { test: 0, example: 0, generated: 0, component } };
+  const [test, example, generated] = [of('test').length, of('example').length, of('generated').length];
+  const leftOut = { test, example, generated, component };
   return { counted: of(null), made: of('generated'), leftOut };
 }
 
@@ -91,7 +95,7 @@ interface Program {
   leftOut: PartsMap['leftOut'];
 }
 
-type FileRole = keyof PartsMap['leftOut'] | null;
+type FileRole = LeftOut | 'example' | null;
 
 const roleOf = (db: ScipDatabase, file: string): FileRole =>
   sourceRole(db, file) ?? (isExample(file) ? 'example' : null);

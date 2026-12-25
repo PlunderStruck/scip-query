@@ -1,6 +1,7 @@
 import { changesWithEverything, fileHistory, type FileHistory } from '../../analysis/git-history.js';
 import { getSourceText, splitSearchableSourceLines } from '../../source/source-text.js';
 import type { ScipDatabase } from '../../storage/db.js';
+import { componentUses, type ComponentUse } from '../../symbols/component-uses.js';
 import { getDefinitionsForFile } from '../../symbols/definition-catalog.js';
 import { dispatchDeclarations } from '../../symbols/dispatch-declarations.js';
 import {
@@ -35,19 +36,20 @@ export interface ConnectedFile {
   file: string;
   /**
    * `path`: a string holds the path of the file, as for a worker. `symbol-use`: no import names the file. Its symbols
-   * arrive through a re-export or an inferred type.
+   * arrive through a re-export or an inferred type. `component`: the text of a component such as `Card.vue` uses it.
    */
-  relation: FileDependencyRelation;
+  relation: FileDependencyRelation | 'component';
 }
 
 export function fileMap(db: ScipDatabase, file: string): FileMap {
   const definitions = getDefinitionsForFile(db, file);
   const above = dispatchDeclarations(db, definitions);
   const users = referencingFiles(db, [...definitions, ...[...above.values()].flat()]);
+  const inComponents = componentUses(db, definitions);
   const ids = new Map(definitions.map(({ symbol, symbolId }) => [symbol, symbolId]));
   const withUsers = ({ children, ...node }: OutlineNode): Declared => {
     const id = ids.get(node.symbol ?? '') ?? -1;
-    const usedBy = users.get(id) ?? new Set();
+    const usedBy = new Set([...(users.get(id) ?? []), ...filesOf(inComponents.get(id))]);
     const through = new Set((above.get(id) ?? []).flatMap(({ symbolId }) => [...(users.get(symbolId) ?? [])]));
     return {
       ...node,
@@ -62,10 +64,17 @@ export function fileMap(db: ScipDatabase, file: string): FileMap {
     lines: splitSearchableSourceLines(getSourceText(db, file)).length,
     declarations: outline(db, file).map(withUsers),
     imports: connected(db, 'forward', file),
-    importedBy: connected(db, 'reverse', file),
+    importedBy: [
+      ...connected(db, 'reverse', file),
+      ...[...new Set([...inComponents.values()].flatMap(filesOf))]
+        .sort()
+        .map((component) => ({ file: component, relation: 'component' as const })),
+    ],
     history: fileHistory(db.config.projectRoot, file, (other) => !changesWithEverything(db, other)),
   };
 }
+
+const filesOf = (uses: readonly ComponentUse[] = []): string[] => uses.map(({ file }) => file);
 
 const connected = (db: ScipDatabase, direction: FileDependencyDirection, file: string): ConnectedFile[] =>
   [...fileDependencies(db, direction, [file])]

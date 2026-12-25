@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import { extname } from 'node:path';
-import { LANGUAGE_SOURCE_EXTENSIONS } from '../../domain/project-input.js';
+import { isComponent, LANGUAGE_SOURCE_EXTENSIONS } from '../../domain/project-input.js';
 import type { SupportedLanguage } from '../../domain/types.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { withDb } from './cli-context.js';
@@ -13,6 +13,8 @@ export interface IndexContents {
   symbols: number;
   /** Source files of an indexed language that its indexer said nothing about. */
   leftOut: { language: SupportedLanguage; files: string[]; of: number }[];
+  /** Files such as `Card.vue`. Only their text is searched, when somebody asks who uses something. */
+  components: number;
 }
 
 export const indexContents = (path: string, freshness: IndexFreshness): IndexContents =>
@@ -32,9 +34,10 @@ const contentsOf = (db: ScipDatabase, path: string, { incomplete = [] }: IndexFr
     ...db.get<{ symbols: number; files: number }>(
       'SELECT (SELECT count(*) FROM global_symbols) AS symbols, (SELECT count(*) FROM documents) AS files',
     )!,
+    components: without.filter(isComponent).length,
     leftOut: indexed.flatMap(({ language, files: known }) => {
-      const files = without.filter((path) =>
-        LANGUAGE_SOURCE_EXTENSIONS[language]?.includes(extname(path).toLowerCase()),
+      const files = without.filter(
+        (path) => !isComponent(path) && LANGUAGE_SOURCE_EXTENSIONS[language]?.includes(extname(path).toLowerCase()),
       );
       return files.length > 0 && !failed.has(language) ? [{ language, files, of: known + files.length }] : [];
     }),

@@ -73,9 +73,13 @@ const LANGUAGE_ADDITIONAL_INDEX_INPUTS = {
   clojure: [],
 } satisfies Record<SupportedLanguage, readonly string[]>;
 
+/** Files that hold code beside markup. The index has nothing of what is in them. */
+const COMPONENTS = ['.vue', '.svelte', '.astro'];
+export const isComponent = (path: string): boolean => COMPONENTS.some((ending) => path.toLowerCase().endsWith(ending));
+
 export const LANGUAGE_SOURCE_EXTENSIONS: Record<SupportedLanguage, readonly string[]> = {
   typescript: ['.ts', '.tsx', '.mts', '.cts'],
-  javascript: ['.js', '.jsx', '.mjs', '.cjs', '.vue'],
+  javascript: ['.js', '.jsx', '.mjs', '.cjs', ...COMPONENTS],
   java: ['.java'],
   scala: ['.scala'],
   kotlin: ['.kt', '.kts'],

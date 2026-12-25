@@ -19,7 +19,7 @@ interface PlanRow {
 }
 
 /** Tables with few rows, one for each file. */
-const SMALL = /^SCAN (?:documents|d)\b/;
+const SMALL = /^SCAN (?:documents|d|project_files)\b/;
 /** The texts that calls hand something on under. A selector can be one of them, and those are not sorted. */
 const TEXTS = /^SCAN k\b/;
 /** Lists that the statement was given or made itself. */

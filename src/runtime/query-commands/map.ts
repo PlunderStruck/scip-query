@@ -184,6 +184,7 @@ function fileText({ file, lines, declarations, imports, importedBy, history }: F
         limit,
       ),
     ),
+    titled('Used by components, found in their text', fewFiles(usersBy('component'), limit)),
     titled('Named by its path in', fewFiles(usersBy('path'), limit)),
     titled(
       'Uses it without importing it, through a re-export or an inferred type',

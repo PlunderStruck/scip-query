@@ -75,8 +75,12 @@ export function describeExamination(report: DoctorReport): string[] {
 function describeIndex({ reason, remedy, lastRefresh }: IndexFreshness, index: IndexContents | null): string[] {
   const lines = [`Index:     ${reason}${remedy ? ` ${remedy}` : ''}`];
   if (index) {
-    const { files, symbols, bytes, path, leftOut } = index;
+    const { files, symbols, bytes, path, leftOut, components } = index;
     lines.push(`Holds:     ${count(files, 'file')}, ${count(symbols, 'symbol')} (${formatBytes(bytes)}, ${path})`);
+    if (components > 0)
+      lines.push(
+        `Not read:  ${count(components, 'component')} (.vue, .svelte, .astro). Answers find what they use in their text.`,
+      );
     for (const { language, files, of } of leftOut)
       lines.push(
         `Left out:  ${language}: ${files.length} of ${count(of, 'file')}, such as ${files[0]}. ` +

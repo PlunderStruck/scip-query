@@ -108,7 +108,7 @@ What it cannot see is what only happens at run time: a method called by a comput
 
 ## Languages
 
-TypeScript and JavaScript, with JSX, are what it is made for. A native engine in the package indexes them.
+TypeScript and JavaScript, with JSX, are what it is made for. A native engine in the package indexes them. In Vue, Svelte and Astro files it [finds what uses your TypeScript](docs/HOW_IT_WORKS.md#vue-svelte-and-astro), but does not read their own code.
 
 For Java, Scala, Kotlin, Rust, Python, Go, Ruby, C, C++, C#, Visual Basic, Dart, PHP and Clojure it uses [other indexers](docs/HOW_IT_WORKS.md#other-languages) and answers the same questions about uses and dependencies. These are slower, and most need to be installed first. `health`, `review` and `similar` do not cover them.
 

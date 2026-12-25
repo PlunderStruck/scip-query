@@ -2,6 +2,7 @@ import type { ScipDatabase } from '../../storage/db.js';
 import type { SymbolMatch } from '../../domain/types.js';
 import { getSourceLines } from '../../source/source-text.js';
 import { looseUses } from '../../storage/loose-names.js';
+import { componentMembers, componentUses } from '../../symbols/component-uses.js';
 import {
   dispatchDeclarations,
   dispatchImplementations,
@@ -91,7 +92,21 @@ const codeAt = (db: ScipDatabase, file: string, line: number): string => (getSou
 export function possibleRefs(db: ScipDatabase, symbolPattern: string): { relativePath: string; line: number }[] {
   const symbol = findFirstSymbolMatch(db, symbolPattern)?.symbol;
   const name = symbol && isCallableSymbol(symbol) && nameInFile(symbol).includes('.') && lookupName(symbol);
-  return (name ? looseUses(db, name) : []).map(({ file, line }) => ({ relativePath: file, line }));
+  const uses = name ? [...looseUses(db, name), ...componentMembers(db, name)] : [];
+  return uses.map(({ file, line }) => ({ relativePath: file, line }));
+}
+
+/** The same in components such as `Card.vue`, which the index has nothing of. Their text says what they import. */
+export function componentRefs(db: ScipDatabase, symbolPattern: string): RefResult[] {
+  const match = findFirstSymbolMatch(db, symbolPattern);
+  return (match ? (componentUses(db, [match]).get(match.symbolId) ?? []) : []).map(
+    ({ file, line, code, isImport }) => ({
+      relativePath: file,
+      line,
+      code,
+      use: isImport ? 'import' : 'reference',
+    }),
+  );
 }
 
 export interface RelatedMember {

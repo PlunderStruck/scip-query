@@ -2,6 +2,7 @@
 import type { ScipDatabase } from '../storage/db.js';
 import type { ScipDescriptor, SymbolMatch, SymbolResolution } from '../domain/types.js';
 import { classifyFile } from '../domain/file-kind.js';
+import { isComponent } from '../domain/project-input.js';
 import { createPerDbCache } from '../storage/per-db-cache.js';
 import { fileAt } from '../storage/scip-documents.js';
 import { fileOccurrences } from '../storage/scip-occurrences.js';
@@ -323,6 +324,8 @@ const FILE = /^(?=.*[/\\]|.*\.(?:[cm]?[jt]sx?|json)(?::|$))(?:.*[/\\])?([^/\\:]+
 /** Says that no symbol fits a pattern, and what may have been meant. */
 export function nothingFits(db: ScipDatabase, text: string): string {
   if (fileAt(db, text)) return `'${text}' is a file, and this asks for a symbol in one.`;
+  const [, path = text] = PLACE.exec(text) ?? [];
+  if (isComponent(path)) return `The code of components like '${path}' is not read, only searched for what it uses.`;
   const what = !FILE.test(text)
     ? `Nothing is called '${text}'.`
     : PLACE.test(text)

@@ -3,6 +3,7 @@ import { groupBy } from '../../domain/group-by.js';
 import type { IndexedDefinition } from '../../domain/types.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { functionsIn } from '../../storage/function-rows.js';
+import { componentUses } from '../../symbols/component-uses.js';
 import { getDefinitionsForFile } from '../../symbols/definition-catalog.js';
 import { dispatchDeclarations } from '../../symbols/dispatch-declarations.js';
 import { isModuleLikeSymbol, nameInFile } from '../../symbols/symbol-parser.js';
@@ -44,8 +45,9 @@ export function affectedFiles(
   const users = referencingFiles(db, [...touched, ...[...above.values()].flat()]);
   const isChanged = new Set(all);
   const found = new Map<string, { uses: Set<string>; mayUse: Set<string> }>();
+  const inComponents = componentUses(db, touched);
   const add = (kind: 'uses' | 'mayUse', symbolId: number, name: string): void => {
-    for (const file of users.get(symbolId) ?? []) {
+    for (const file of [...(users.get(symbolId) ?? []), ...(inComponents.get(symbolId) ?? []).map((use) => use.file)]) {
       if (isChanged.has(file)) continue;
       const known = found.get(file) ?? { uses: new Set(), mayUse: new Set() };
       known[kind].add(name);

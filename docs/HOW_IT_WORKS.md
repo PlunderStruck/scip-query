@@ -79,6 +79,12 @@ The ways that JavaScript has of its own are read for what they mean:
 
 JavaScript without types gives less to go on. When a function takes a parameter `user` and no comment says what it is, nothing says what `user.save()` calls. `refs` does not hide this. After the uses it is sure of, it lists the lines that call a method of the same name on a value of unknown type. `dead` does not report a method while there are such lines.
 
+### Vue, Svelte and Astro
+
+The engine does not read `.vue`, `.svelte` and `.astro` files. So that answers about your TypeScript stay right, `refs`, `trace`, `map <file>` and `review` search the text of these components. They look for components that import a name from its file, or from one that passes it on, and list the lines with the name in scripts and in what the markup binds, such as `:items="cart"` or `{cart.total}`. Where Nuxt or `unplugin-auto-import` make names known everywhere, a component needs no import. Answers list these lines on their own, because they are found by text and not by the compiler's rules.
+
+An alias such as `@/money` is compared by the end of its path, within the package of the component if it can be. Uses are missed when a file passes a name on under another one. The code inside components does not appear in `map`, `health`, `similar` or `dead`. `dead` keeps what a component names or imports.
+
 ## Other languages
 
 For other languages, `scip-query` runs an indexer that writes the [SCIP](https://github.com/sourcegraph/scip) format, and copies the result into the same index.

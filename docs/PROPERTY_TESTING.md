@@ -37,6 +37,7 @@ A property test makes up inputs and checks a rule that must hold for all of them
 | `queries/routes`           | Controllers and routers whose paths are texts, constants, enums or objects, begin above the class or in another file, beside code that asks for the same paths                                                                                 | What the generator wrote: a request must lead to the code that answers it                                                                                             |
 | `queries/at-run-time`      | Programs that load modules by paths put together, from lists and folders, through a function that gets the folder, and in processes of their own                                                                                               | What the program prints before and after `dead` took out what it names                                                                                                |
 | `queries/related`          | Classes and interfaces that extend and implement each other, also through `Partial`, aliases and mixins                                                                                                                                        | What the generator knows about who inherits from whom                                                                                                                 |
+| `queries/components`       | Vue, Svelte and Astro files that import names, defaults and whole files in every way, beside the same code in TypeScript                                                                                                                       |
 | `cli/answers`              | Projects of up to 5,000 files where every list gets long                                                                                                                                                                                       | The JSON: no row is lost, what is left out is counted, and the text stays short                                                                                       |
 | `cli/folders`              | Projects in folders, below repositories, ignored folders and settings                                                                                                                                                                          | The same command, asked at the root                                                                                                                                   |
 | `cli/*`                    | Command lines, setups of a home folder, suppressions                                                                                                                                                                                           | What the documentation promises                                                                                                                                       |
@@ -50,7 +51,11 @@ npx vitest run tests/index/refresh.test.ts
 PROPERTY_RUNS=2000 npx vitest run tests/index/refresh.test.ts
 ```
 
-Each property tries 60 cases, or as many as `PROPERTY_RUNS` says. Every run tries new ones, so a run that passes is no proof. To try 2,000 of each, start the workflow `Test` by hand on GitHub without naming a test, or run the whole suite with `PROPERTY_RUNS=2000` and `--testTimeout=20000000`, which takes hours.
+Each property tries 60 cases, or as many as `PROPERTY_RUNS` says. Every run tries new ones, so a run that passes is no proof. To try 2,000 of each, start the workflow `Test` by hand on GitHub without naming a test, or run the whole suite here, which takes hours:
+
+```bash
+PROPERTY_RUNS=2000 npx vitest run --testTimeout=20000000
+```
 
 ## See a failure again
 

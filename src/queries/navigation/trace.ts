@@ -1,6 +1,7 @@
 /** What leads to a place in the code and what it sets off, step by step across the project, and the way from one to another. */
 import { getSourceLines } from '../../source/source-text.js';
 import type { ScipDatabase } from '../../storage/db.js';
+import { componentUses, type ComponentUse } from '../../symbols/component-uses.js';
 import { isWithin, placesOf, type Place } from '../../symbols/places.js';
 import { resolvePlace } from '../../symbols/place-lookup.js';
 import { stepsAbove } from '../../symbols/steps-above.js';
@@ -57,6 +58,8 @@ export interface Trace extends Traced {
   /** What leads to it. Without uses in tests, whose number is `tests`. */
   callers: TraceNode[];
   tests: number;
+  /** Lines of components such as `Card.vue` that use it, or what leads to it. The index has nothing of what leads to those. */
+  components: { name: string; symbol: string; uses: ComponentUse[] }[];
   /** What it sets off, in the order of the code. */
   callees: TraceNode[];
 }
@@ -88,6 +91,7 @@ export function trace(
   above.know(stepsAbove(db, [from], { whole: true }));
   below.know(stepsBelow(db, [from], { whole: true }));
   const { decorators, packages, values } = below.of(from);
+  const callers = above.walk(from, { depth, room, helpers, isShared: () => new Set() });
   const lines = from.kind === 'file' ? [] : getSourceLines(db, from.file).slice(from.startLine, from.endLine + 1);
   return {
     ...described(from),
@@ -95,8 +99,9 @@ export function trace(
     decorators,
     packages,
     values,
-    callers: above.walk(from, { depth, room, helpers, isShared: () => new Set() }),
+    callers,
     tests: above.of(from).tests,
+    components: usedByComponents(db, from, callers),
     callees: below.walk(from, {
       depth,
       room,
@@ -104,6 +109,30 @@ export function trace(
       isShared: helpers ? () => new Set() : (places) => usedInMany(db, places),
     }),
   };
+}
+
+/** Components end a way up, so each function on it may have some of its own. */
+function usedByComponents(db: ScipDatabase, from: Place, callers: readonly TraceNode[]): Trace['components'] {
+  const names = new Map<string, string>();
+  const add = ({ symbol, name }: { symbol: string | null; name: string }): void => {
+    if (symbol && !names.has(symbol)) names.set(symbol, name);
+  };
+  const addAll = (nodes: readonly TraceNode[]): void => {
+    nodes.forEach(add);
+    nodes.forEach((node) => addAll(node.next));
+  };
+  if (from.kind === 'file') placesOf(db, from.documentId, from.file).inside.map(described).forEach(add);
+  else add(described(from));
+  addAll(callers);
+  const ids = db.symbolIds(names.keys());
+  const uses = componentUses(
+    db,
+    [...ids.values()].map((symbolId) => ({ symbolId })),
+  );
+  return [...names].flatMap(([symbol, name]) => {
+    const own = uses.get(ids.get(symbol)!);
+    return own ? [{ name, symbol, uses: own }] : [];
+  });
 }
 
 const described = ({ symbol, name, file, startLine, endLine, kind }: Place): Traced => ({

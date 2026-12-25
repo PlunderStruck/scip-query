@@ -17,7 +17,7 @@ import {
 } from '../command-kit/command-execution.js';
 import { linesFromOne } from '../command-kit/json-output.js';
 import { displayLine, displayPathRange, sections, titled } from '../command-kit/render.js';
-import { fewNames, more } from './file-tree.js';
+import { fewEntries, fewNames, linesPerFile, more } from './file-tree.js';
 import { possibleRows } from './related-uses.js';
 import { nothingAbout, placeNotice, withSymbolResolutionJson } from './symbol-resolution.js';
 
@@ -27,6 +27,8 @@ const ROWS = 40;
 const FULL_ROWS = 2_000;
 /** Packages, values and calls around a use named beside a function. */
 const FEW = 5;
+/** Components named for each function before `--full`. */
+const COMPONENTS = 8;
 /** Functions without calls of their own named below the one that calls them. */
 const MOST = 12;
 
@@ -84,7 +86,7 @@ export const traceCommandDescriptor: CommandDescriptor = queryCommand<Trace | Tr
 const isTrace = (result: Trace | TraceBetween): result is Trace => 'callers' in result;
 
 function oneTrace(db: ScipDatabase, asked: string, found: Trace, limit: number): string[] {
-  const { callers, callees, tests, startLine, source, symbol } = found;
+  const { callers, callees, components, tests, startLine, source, symbol } = found;
   const text = new TraceText(found, limit);
   const inTests = tests > 0 ? `${count(tests, 'use')} in tests` : '';
   const up = callers.length > 0 ? text.rows(callers) : [];
@@ -97,11 +99,24 @@ function oneTrace(db: ScipDatabase, asked: string, found: Trace, limit: number):
     ],
     callers.length > 0
       ? [`What leads to it${inTests ? `, besides ${inTests}` : ''}`, ...up]
-      : [inTests ? `Nothing leads to it but ${inTests}.` : 'Nothing in the project leads to it.'],
+      : components.length > 0
+        ? []
+        : [inTests ? `Nothing leads to it but ${inTests}.` : 'Nothing in the project leads to it.'],
+    componentRows(components, limit),
     possibleRows(symbol ? possibleRefs(db, symbol) : [], limit === Infinity),
     down,
     [...text.notes],
   );
+}
+
+/** Components that use the code or what leads to it, each with the lines. */
+function componentRows(components: Trace['components'], limit: number): string[] {
+  const rows = components.flatMap(({ name, uses }) => {
+    const files = linesPerFile(uses.filter(({ isImport }) => !isImport));
+    const most = limit === Infinity ? Infinity : COMPONENTS;
+    return files.length > 0 ? [`  ${name}`, ...fewEntries(files, most, '    ')] : [];
+  });
+  return titled('Used by components, found in their text', rows);
 }
 
 function waysBetween(

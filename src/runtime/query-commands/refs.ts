@@ -1,4 +1,5 @@
 import {
+  componentRefs,
   possibleRefs,
   refs,
   relatedMembers,
@@ -22,12 +23,17 @@ interface References {
   all: RefResult[];
   /** Lines that get it with all of its file. */
   unnamed: RefResult[];
+  /** Lines of components, which the index does not have. */
+  components: RefResult[];
   possible: ReturnType<typeof possibleRefs>;
   related: RelatedMember[];
 }
 
 /** What `lazy(() => import('./page'))` does. */
 const TAKES_ALL = ['takes its file without naming it', 'take its file without naming it'] as const;
+
+/** Found by what a component imports, because the index has nothing of it. */
+const IN_COMPONENTS = ['uses it, by the text of a component', 'use it, by the text of components'] as const;
 
 /** Uses printed before `--full`. */
 const USES = 200;
@@ -47,19 +53,21 @@ export const refsCommandDescriptor = queryCommand<References>(
       return {
         all: refs(db, asked),
         unnamed: unnamedRefs(db, asked),
+        components: componentRefs(db, asked),
         possible: possibleRefs(db, asked),
         related: relatedMembers(db, asked),
       };
     },
-    toJson: ({ all, unnamed, possible, related }, { db, args }) => ({
+    toJson: ({ all, unnamed, components, possible, related }, { db, args }) => ({
       ...withSymbolResolutionJson(db, symbolAsked(db, args), all, 'references'),
       unnamed: linesFromOne(unnamed),
+      components: linesFromOne(components),
       possible: linesFromOne(possible),
       related: linesFromOne(related),
     }),
-    text: ({ all, unnamed, possible, related }, { db, args, opts }) => {
+    text: ({ all, unnamed, components, possible, related }, { db, args, opts }) => {
       const asked = symbolAsked(db, args);
-      if (all.length + unnamed.length + possible.length + related.length === 0)
+      if (all.length + unnamed.length + components.length + possible.length + related.length === 0)
         return [nothingAbout(db, asked, 'No references found.')];
       const limit = rowLimit(opts, USES);
       const { match } = resolveSymbol(db, asked);
@@ -74,9 +82,10 @@ export const refsCommandDescriptor = queryCommand<References>(
           ...(match
             ? [`${nameInFile(match.symbol)}  ${displayPathRange(match.relativePath, match.startLine, match.endLine)}`]
             : []),
-          ...(uses.length === 0 && unnamed.length > 0 ? [] : usesRows(uses, name, limit)),
+          ...(uses.length === 0 && unnamed.length + components.length > 0 ? [] : usesRows(uses, name, limit)),
         ],
         unnamed.length > 0 ? usesRows(unnamed, name, limit, TAKES_ALL) : [],
+        components.length > 0 ? usesRows(components, name, limit, IN_COMPONENTS) : [],
         ...shown.map(({ symbol, shortName, place, file, line }) => [
           `${ALSO[place]} ${shortName}  ${file}:${displayLine(line)}`,
           ...usesRows(refs(db, symbol!).filter(isUse), name, limit),

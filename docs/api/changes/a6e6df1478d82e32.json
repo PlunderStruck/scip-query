@@ -1,0 +1,61 @@
+{
+  "acceptedAt": "2026-12-25T16:32:25.658Z",
+  "automaticClassification": "breaking",
+  "baselineDigest": "a6e6df1478d82e320177264e080b697fd3a21d4e672702faec09b255caf2c4ba",
+  "changes": [
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "ConnectedFile changed from interface ConnectedFile { file: string; relation: FileDependencyRelation; } to interface ConnectedFile { file: string; relation: FileDependencyRelation | 'component'; }.",
+      "target": "./queries:ConnectedFile"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "PartsMap changed from interface PartsMap { kind: 'project' | 'folder'; of: string | null; basis: 'boundaries' | 'folders'; files: number; leftOut: Record<LeftOut | 'example', number>; parts: MapPart[... to interface PartsMap { kind: 'project' | 'folder'; of: string | null; basis: 'boundaries' | 'folders'; files: number; leftOut: Record<LeftOut | 'example' | 'component', number>; p....",
+      "target": "./queries:PartsMap"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "Trace changed from interface Trace extends Traced { source: string | null; decorators: string[]; packages: string[]; values: string[]; callers: TraceNode[]; tests: number; callees: TraceNode[]; } to interface Trace extends Traced { source: string | null; decorators: string[]; packages: string[]; values: string[]; callers: TraceNode[]; tests: number; components: { name: stri....",
+      "target": "./queries:Trace"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "PartsMap changed from interface PartsMap { kind: 'project' | 'folder'; of: string | null; basis: 'boundaries' | 'folders'; files: number; leftOut: Record<LeftOut | 'example', number>; parts: MapPart[... to interface PartsMap { kind: 'project' | 'folder'; of: string | null; basis: 'boundaries' | 'folders'; files: number; leftOut: Record<LeftOut | 'example' | 'component', number>; p....",
+      "target": "./queries/map:PartsMap"
+    },
+    {
+      "classification": "additive",
+      "kind": "export-added",
+      "message": "Added export componentRefs.",
+      "target": "./queries/refs:componentRefs"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "Trace changed from interface Trace extends Traced { source: string | null; decorators: string[]; packages: string[]; values: string[]; callers: TraceNode[]; tests: number; callees: TraceNode[]; } to interface Trace extends Traced { source: string | null; decorators: string[]; packages: string[]; values: string[]; callers: TraceNode[]; tests: number; components: { name: stri....",
+      "target": "./queries/trace:Trace"
+    },
+    {
+      "classification": "breaking",
+      "kind": "referenced-signature-changed",
+      "message": "C changed from interface ConnectedFile { file: string; relation: FileDependencyRelation; } to interface ConnectedFile { file: string; relation: FileDependencyRelation | 'component'; }.",
+      "target": "map-<hash>.d.ts:C"
+    },
+    {
+      "classification": "breaking",
+      "kind": "referenced-signature-changed",
+      "message": "P changed from interface PartsMap { kind: 'project' | 'folder'; of: string | null; basis: 'boundaries' | 'folders'; files: number; leftOut: Record<LeftOut | 'example', number>; parts: MapPart[... to interface PartsMap { kind: 'project' | 'folder'; of: string | null; basis: 'boundaries' | 'folders'; files: number; leftOut: Record<LeftOut | 'example' | 'component', number>; p....",
+      "target": "map-<hash>.d.ts:P"
+    }
+  ],
+  "classification": "breaking",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "0bc5a31310967c9a5e917d0cafa3df11b201d76e2c032e39cb16d7fdf809cc3a",
+  "reason": "refs, trace and map also name what Vue, Svelte and Astro files use",
+  "schemaVersion": 1
+}
