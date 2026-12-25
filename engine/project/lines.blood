@@ -1,30 +1,51 @@
 namespace project
 
-/// Where each line starts, and whether offsets count the same in bytes and in UTF-16.
-pub struct Lines { starts: Vec<u32>, ascii: bool }
+/// Where each line starts, and where offsets in bytes run ahead of those in UTF-16.
+pub struct Lines { starts: Vec<u32>, wide: Vec<Wide> }
+
+/// Where a character of more than one byte ends, and how far bytes are ahead of UTF-16 units from there on.
+@derive(Copy)
+struct Wide { end: u32, ahead: u32 }
 
 pub fn Lines.of(src: [u8]) -> Lines {
     let starts: Vec<u32> = Vec.with_capacity(src.len() / 32 + 4)
     starts.push(0)
-    let ascii = true
+    let wide: Vec<Wide> = []
+    let ahead: u32 = 0
     let i: u64 = 0
     while i < src.len() {
         let c = src[i]
         if c == '\n' { starts.push(i.to_u32() + 1) }
         else if c == '\r' { if !(i + 1 < src.len() && src[i + 1] == '\n') { starts.push(i.to_u32() + 1) } }
         else if c >= 128 {
-            ascii = false
             if c == 0xE2 && i + 2 < src.len() && src[i + 1] == 0x80 && src[i + 2] is 0xA8 | 0xA9 { starts.push(i.to_u32() + 3) }
+            let whole: u32 = if c < 192 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
+            let bytes: u32 = 1
+            while bytes < whole && i + bytes.to_u64() < src.len() && src[i + bytes.to_u64()] >= 128 && src[i + bytes.to_u64()] < 192 { bytes += 1 }
+            // Bytes that make no character are read as one that says so.
+            ahead += bytes - if bytes == 4 { 2 } else { 1 }
+            i += bytes.to_u64()
+            wide.push(Wide { end: i.to_u32(), ahead })
+            continue
         }
         i += 1
     }
-    Lines { starts: move starts, ascii }
+    Lines { starts: move starts, wide: move wide }
 }
 
-@derive(Copy)
+/// How far bytes are ahead of UTF-16 units at an offset.
+fn Lines.ahead(l: Lines, offset: u32) -> u32 {
+    let lo: u64 = 0
+    let hi = l.wide.len()
+    while lo < hi { let mid = (lo + hi) / 2; if l.wide[mid].end <= offset { lo = mid + 1 } else { hi = mid } }
+    if lo == 0 { 0 } else { l.wide[lo - 1].ahead }
+}
+
+@derive(Copy, Eq, Ord)
 pub struct Place { line: u32, column: u32 }
 
 pub fn Lines.at(l: Lines, src: [u8], offset: u32) -> Place {
+    let _ = src
     let lo: u64 = 0
     let hi = l.starts.len() - 1
     while lo < hi {
@@ -32,15 +53,15 @@ pub fn Lines.at(l: Lines, src: [u8], offset: u32) -> Place {
         if l.starts[mid] <= offset { lo = mid } else { hi = mid - 1 }
     }
     let start = l.starts[lo]
-    if l.ascii { return Place { line: lo.to_u32(), column: offset - start } }
-    Place { line: lo.to_u32(), column: units(src[start.to_u64()..offset.to_u64()]) }
+    if l.wide.len() == 0 { return Place { line: lo.to_u32(), column: offset - start } }
+    Place { line: lo.to_u32(), column: offset - start - (l.ahead(offset) - l.ahead(start)) }
 }
 
 /// The opposite of `at`.
 pub fn Lines.offset(l: Lines, src: [u8], line: u32, column: u32) -> u32 {
     if line.to_u64() >= l.starts.len() { return src.len().to_u32() }
     let at = l.starts[line.to_u64()]
-    if l.ascii { return at + column }
+    if l.wide.len() == 0 { return at + column }
     let left = column
     while left != 0 && at.to_u64() < src.len() {
         let c = src[at.to_u64()]
@@ -48,14 +69,4 @@ pub fn Lines.offset(l: Lines, src: [u8], line: u32, column: u32) -> u32 {
         at += if c < 128 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
     }
     at
-}
-
-/// Length in UTF-16 units. A byte order mark at the start counts as one, as it does for the compiler.
-priv fn units(text: [u8]) -> u32 {
-    let n: u32 = 0
-    for i in 0..text.len() {
-        let c = text[i]
-        if c < 128 || c >= 192 { n += if c >= 240 { 2 } else { 1 } }
-    }
-    n
 }

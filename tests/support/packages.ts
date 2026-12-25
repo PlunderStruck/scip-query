@@ -22,7 +22,8 @@ function declarations(style: Style, gives: string): string {
   const held = `export interface Held<T> {\n  held: ${gives};\n}\n`;
   if (style === 'names') return `${held}export declare function wrap<T>(value: T): Held<T>;\n`;
   if (style === 'default') return `${held}export default function wrap<T>(value: T): Held<T>;\n`;
-  const inside = `  interface Held<T> {\n    held: ${gives};\n  }\n  function wrap<T>(value: T): Held<T>;\n`;
+  const deep = `  namespace deep {\n    interface Inner<T> {\n      inner: ${gives};\n    }\n  }\n`;
+  const inside = `  interface Held<T> {\n    held: ${gives};\n    deep: deep.Inner<T>;\n  }\n  function wrap<T>(value: T): Held<T>;\n${deep}`;
   if (style === 'namespace') return `declare namespace api {\n${inside}}\nexport = api;\n`;
   return `declare function wrap<T>(value: T): wrap.Held<T>;\ndeclare namespace wrap {\n  interface Held<T> {\n    held: ${gives};\n  }\n}\nexport = wrap;\n`;
 }
@@ -210,6 +211,16 @@ interface Plan {
   readers: Reader[];
 }
 
+/** What a file of the project adds to a package, and code that needs it beside what was there. */
+function additions(path: string, style: Style, at: number): string {
+  const nested = style === 'namespace';
+  const deep = `  namespace deep {\n    interface Inner<T> {\n      more${at}: T;\n    }\n    interface New${at}<T> {\n      fresh: T;\n    }\n  }\n`;
+  const block = `declare module '${path}' {\n  interface Held<T> {\n    added${at}: T;\n  }\n${nested ? deep : ''}}\n`;
+  const reading = `export const more = (one: import('${path}').Held<Red>) => [one.added${at}.mate.id, one.held.id];\n`;
+  if (!nested) return block + reading;
+  return `${block}${reading}export const deeper = (one: import('${path}').Held<Red>) => [one.deep.inner.id, one.deep.more${at}.id];\nexport const fresh = (one: import('${path}').deep.New${at}<Red>) => one.fresh.id;\n`;
+}
+
 const nameOf = ({ scoped }: Package, at: number): string => (scoped ? `@team/pack${at}` : `pack${at}`);
 
 function install({ options, special, esm, all, readers }: Plan): Installed {
@@ -312,10 +323,7 @@ function install({ options, special, esm, all, readers }: Plan): Installed {
       later: `export const it = async (red: Red) => (await import('${from}')).wrap(red).held.id;\n`,
       required: `import pack = require('${from}');\nexport const it = (red: Red) => pack.wrap(red).held.id;\n`,
     };
-    const more =
-      adds && !own && how === 'named' && one.style === 'names' && !one.passes
-        ? `declare module '${path}' {\n  interface Held<T> {\n    added${at}: T;\n  }\n}\nexport const more = (red: Red) => wrap(red).added${at}.mate.id;\n`
-        : '';
+    const more = adds && !own && !(one.style === 'names' && one.passes) ? additions(path, one.style, at) : '';
     files[`${folder}/use${at}${ending}`] = `${start}${parts[how]}${more}`;
   });
   return { files, links };

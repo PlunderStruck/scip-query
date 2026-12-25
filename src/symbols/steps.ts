@@ -14,6 +14,10 @@ export interface Step {
   site: { file: string; line: number };
   /** The interface or class whose member the call names, when `to` is only one of those that may run. */
   through?: string;
+  /** The call names a property that much else fills, so what leads to it says little of what comes before. */
+  shared?: boolean | undefined;
+  /** Of all that leads to `to`, what hands it the function that it calls here. Others make it call something else. */
+  only?: Step[] | undefined;
   /** Calls such as `router.post('/pay')` that the site stands in, within the place that uses the other. */
   within: string[];
 }
@@ -28,6 +32,9 @@ export interface Steps {
   tests: number;
 }
 
+/** Ways to get somewhere, the surest last. */
+const SAYS_LESS: readonly Step['relationship'][] = ['use', 'possible-call', 'base', 'part', 'call'];
+
 /** The steps from or to one place, each other place once: calling something says more than naming it. */
 export class StepList {
   readonly #steps = new Map<string, Step>();
@@ -35,11 +42,26 @@ export class StepList {
   add(step: Omit<Step, 'within'> & { within?: readonly string[] }): void {
     const known = this.#steps.get(step.to.id);
     const within = [...new Set([...(known?.within ?? []), ...(step.within ?? [])])];
-    if (known && (known.relationship !== 'use' || step.relationship === 'use')) known.within = within;
-    else this.#steps.set(step.to.id, { ...step, within });
+    const saysMore =
+      known && SAYS_LESS.indexOf(known.relationship) >= SAYS_LESS.indexOf(step.relationship) ? known : step;
+    this.#steps.set(step.to.id, {
+      ...saysMore,
+      within,
+      // One use that goes further is enough.
+      ...(known && {
+        shared: known.shared && step.shared,
+        only: known.only && step.only && merged([...known.only, ...step.only]),
+      }),
+    });
   }
 
   get all(): Step[] {
     return [...this.#steps.values()];
   }
+}
+
+function merged(all: readonly Step[]): Step[] {
+  const steps = new StepList();
+  all.forEach((step) => steps.add(step));
+  return steps.all;
 }

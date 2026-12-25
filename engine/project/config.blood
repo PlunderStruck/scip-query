@@ -43,7 +43,9 @@ pub struct Config {
     declarations: str = ""
     top: Option<str> = .None
     chooses: bool = false
-    /// The files this was read from, relative to the root when they are below it.
+    /// Other tsconfigs that it refers to, relative to the root.
+    references: Vec<str> = []
+    /// The files this was read from, its own first, relative to the root when they are below it.
     sources: Vec<str> = []
 }
 
@@ -87,6 +89,8 @@ fn Config.apply(mut c: Config, root: str, older: str, path: str, owner: str, dep
     if texts(top, "include") is .Some(list) { c.include = placed(list, local, from, root); c.chooses = true }
     if texts(top, "exclude") is .Some(list) { c.exclude = placed(list, local, from, root) }
     if texts(top, "files") is .Some(list) { c.files = placed(list, local, from, root); c.chooses = true }
+    // What it extends has no say in this.
+    c.references = referred(top, local, root)
     if (top.get_field("compilerOptions") ?? .None) is .Some(options) {
         let base = here.clone()
         if (options.opt_str("baseUrl") ?? .None) is .Some(url) { base = normalize(join(here, url)) }
@@ -189,6 +193,20 @@ fn placed(list: Vec<str>, folder: str, owner: str, root: str) -> Vec<str> {
     out
 }
 
+/// The paths under `references`, each to a file.
+fn referred(top: std.json.Cursor, folder: str, root: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if (top.get_field("references") ?? .None) is .Some(list) {
+        while (list.next_elem() ?? .None) is .Some(item) {
+            if (item.opt_str("path") ?? .None) is .Some(path) {
+                let to = within(root, normalize(join(folder, path)))
+                out.push(if to.ends_with(".json") { to } else { join(to, "tsconfig.json") })
+            }
+        }
+    }
+    out
+}
+
 fn texts(c: std.json.Cursor, key: str) -> Option<Vec<str>> {
     if (c.get_field(key) ?? .None) is .Some(list) {
         let out: Vec<str> = []
@@ -232,6 +250,24 @@ pub fn plain_json(src: [u8]) -> Vec<u8> {
     }
     out
 }
+
+/// Whether it takes no file at all.
+pub fn Config.is_empty(c: Config) -> bool { c.chooses && c.include.len() == 0 && c.files.len() == 0 }
+
+/// Whether it can take files of `folder`, going by the folders its patterns start with.
+pub fn Config.may_select_in(c: Config, folder: str) -> bool {
+    if !c.chooses { return nested(c.folder, folder) }
+    for file in c.files { if nested(folder_of(file), folder) { return true } }
+    for pattern in c.include {
+        let fixed = pattern.clone()
+        while (try fixed.find("*")).ok() is .Some(_) || (try fixed.find("?")).ok() is .Some(_) { fixed = folder_of(fixed) }
+        if nested(fixed, folder) { return true }
+    }
+    false
+}
+
+/// Whether one of two folders is the other or inside it.
+fn nested(a: str, b: str) -> bool { a == b || a.len() == 0 || b.len() == 0 || a.starts_with("$b/") || b.starts_with("$a/") }
 
 /// Whether the config picks `path`, a source file under the root.
 pub fn Config.selects(c: Config, path: str) -> bool {

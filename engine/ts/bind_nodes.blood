@@ -580,11 +580,18 @@ fn holds_values(s: Source, body: u32) -> bool {
 
 fn Binder.specifier(mut b: Binder, s: Source, node: u32) {
     let hash = key_name(s, node)
-    for i in 0..b.b.specifiers.len() {
-        if b.b.specifiers[i].hash == hash { b.b.of[node.to_u64()] = i.to_u32(); return }
+    let above = s.nodes[b.b.parent[node.to_u64()].to_u64()]
+    let by: AskedBy = match above.kind {
+        .ExternalModuleReference => .Require,
+        .Call => if s.nodes[above.first.to_u64()].kind is .ImportKeyword { .ImportCall } else { .Require },
+        _ => .Import,
     }
-    b.b.of[node.to_u64()] = b.b.specifiers.len().to_u32()
-    b.b.specifiers.push(Specifier { hash, node })
+    let known = b.asked.place(hash ^ (match by { .Import => 0, .ImportCall => 1, .Require => 2 }))
+    if b.asked.values[known] == 0 {
+        b.b.specifiers.push(Specifier { hash, node, by })
+        b.asked.values[known] = b.b.specifiers.len().to_u32()
+    }
+    b.b.of[node.to_u64()] = b.asked.values[known] - 1
 }
 
 fn Binder.export(mut b: Binder, table: u32, name: u64, via: Via, target: u32) {

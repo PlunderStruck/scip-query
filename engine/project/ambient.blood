@@ -63,6 +63,8 @@ fn Program.ambient(p: Program) -> Vec<Question> needs { std.sys.Fs } {
         let u = p.units[i]
         if !used.contains(u.config) && p.configs[u.config.to_u64()].selects(u.path) { used.push(u.config) }
     }
+    // The language is there also when no tsconfig takes a file.
+    if used.len() == 0 && p.units.len() != 0 { used.push(p.units[0].config) }
     for id in used {
         let c = p.configs[id.to_u64()]
         let folder = join(p.root, c.folder)
@@ -123,8 +125,11 @@ fn Program.merge_all(mut p: Program, blocks: Vec<Ref>) {
             continue
         }
         if target == here { continue }
+        // With `export = R`, what a block adds goes into `R`.
+        let whole = Ref { unit: target.unit, symbol: 0 }
+        if p.exported(target, ts.EQUALS) is .Some(value) { whole = value }
+        if whole.symbol != 0 { p.merge([whole, block]) } else { p.merge_block(target, here) }
         p.additions.push_entry(target, here)
-        p.merge_block(target, here)
     }
 }
 

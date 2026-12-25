@@ -1,0 +1,101 @@
+namespace project
+
+/// All tsconfigs a project reads, and which of them each file goes by.
+struct Settings {
+    configs: Vec<Config>
+    /// Which of them was read from which path.
+    known: Map<str, u32>
+    /// For those that refer to others: which of these can take the files around them.
+    choices: Map<u32, Choice>
+}
+
+/// What the files that have one tsconfig nearest can go by. That one comes first, and then the order is that of editors.
+struct Choice {
+    ids: Vec<u32>
+    /// What each of them refers to in turn.
+    beyond: Vec<Vec<u32>>
+}
+
+/// The first stands for files without any.
+fn Settings.new() -> Settings { Settings { configs: [Config.empty("")], known: Map.new(), choices: Map.new() } }
+
+fn Settings.add(mut s: Settings, move c: Config) -> u32 {
+    let at = s.configs.len().to_u32()
+    if c.sources.len() != 0 { s.known.insert(c.sources[0].clone(), at) }
+    s.configs.push(move c)
+    at
+}
+
+/// Read what the tsconfigs of the folders refer to, and what that refers to.
+fn Settings.follow(mut s: Settings, root: str, older: str) needs { std.sys.Fs } {
+    let folders = s.configs.len()
+    let at: u64 = 0
+    // The list grows on the way.
+    while at < s.configs.len() {
+        for path in s.configs[at].references.clone() {
+            if s.known.contains(path) { continue }
+            let c = Config { folder: folder_of(path) }
+            c.apply(root, older, join(root, path), folder_of(path), 0)
+            if c.sources.len() != 0 { s.known.insert(path.clone(), s.add(move c)) }
+        }
+        at += 1
+    }
+    let refers: Vec<Vec<u32>> = Vec.with_capacity(s.configs.len())
+    for c in s.configs {
+        let ids: Vec<u32> = []
+        for path in c.references { if s.known.get_cloned(path) is .Some(id) { ids.push(id) } }
+        refers.push(move ids)
+    }
+    for id in 0..folders.to_u32() {
+        if refers[id.to_u64()].len() != 0 { s.choices.insert(id, s.choice(refers, id)) }
+    }
+}
+
+fn Settings.choice(s: Settings, refers: Vec<Vec<u32>>, nearest: u32) -> Choice {
+    let folder = s.configs[nearest.to_u64()].folder
+    let ids: Vec<u32> = [nearest]
+    for id in reached(refers, nearest) { if s.configs[id.to_u64()].may_select_in(folder) { ids.push(id) } }
+    let beyond: Vec<Vec<u32>> = []
+    for id in ids {
+        let further: Vec<u32> = []
+        for other in reached(refers, id) { if ids.contains(other) { further.push(other) } }
+        beyond.push(move further)
+    }
+    Choice { ids: move ids, beyond: move beyond }
+}
+
+/// What a tsconfig refers to, then what those refer to, and so on, without itself.
+fn reached(refers: Vec<Vec<u32>>, from: u32) -> Vec<u32> {
+    let seen: Vec<bool> = Vec.filled(refers.len(), false)
+    seen[from.to_u64()] = true
+    let out: Vec<u32> = refers[from.to_u64()].clone()
+    let kept: Vec<u32> = []
+    let at: u64 = 0
+    while at < out.len() {
+        let id = out[at]
+        at += 1
+        if seen[id.to_u64()] { continue }
+        seen[id.to_u64()] = true
+        kept.push(id)
+        for next in refers[id.to_u64()] { out.push(next) }
+    }
+    kept
+}
+
+/// What `file` goes by, given the tsconfig of the nearest folder that has one.
+fn Settings.of(s: Settings, nearest: u32, file: str) -> u32 { if s.choices.get_view(nearest) is .Some(choice) { choice.pick(s.configs, file) } else { nearest } }
+
+/// Often the nearest does nothing but refer to others. As in an editor, it is the first that takes the file and
+/// refers to no other one that does.
+fn Choice.pick(c: Choice, configs: Vec<Config>, file: str) -> u32 {
+    let first: Option<u32> = .None
+    for i in 0..c.ids.len() {
+        if !configs[c.ids[i].to_u64()].selects(file) { continue }
+        let further = false
+        for other in c.beyond[i] { if configs[other.to_u64()].selects(file) { further = true; break } }
+        if !further { return c.ids[i] }
+        if first is .None { first = .Some(c.ids[i]) }
+    }
+    if first is .Some(id) { return id }
+    if c.ids.len() > 1 && configs[c.ids[0].to_u64()].is_empty() { c.ids[1] } else { c.ids[0] }
+}

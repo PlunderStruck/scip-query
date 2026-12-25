@@ -74,8 +74,8 @@ export function trace(
 ): Trace | null {
   const from = resolvePlace(db, target);
   if (!from) return null;
-  const below = new Direction((places) => stepsBelow(db, places));
-  const above = new Direction((places) => stepsAbove(db, places));
+  const below = new Direction('below', (places) => stepsBelow(db, places));
+  const above = new Direction('above', (places) => stepsAbove(db, places));
   // Whoever uses a method uses the class.
   above.know(stepsAbove(db, [from], { whole: true }));
   below.know(stepsBelow(db, [from], { whole: true }));
@@ -106,9 +106,9 @@ const described = ({ symbol, name, file, startLine, endLine, kind }: Place): Tra
 
 const NOTHING: Steps = { steps: [], packages: [], values: [], tests: 0 };
 
-/** A place in the tree whose steps are to be added, and the row it has there. */
+/** Steps to be added to the tree, below the row of the place that they go out from. */
 interface Branch {
-  place: Place;
+  steps: readonly Step[];
   into: TraceNode[];
   node?: TraceNode;
 }
@@ -117,7 +117,10 @@ interface Branch {
 class Direction {
   readonly #known = new Map<string, Steps>();
 
-  constructor(private readonly read: (places: readonly Place[]) => Map<string, Steps>) {}
+  constructor(
+    private readonly way: 'above' | 'below',
+    private readonly read: (places: readonly Place[]) => Map<string, Steps>,
+  ) {}
 
   of(place: Place): Steps {
     // Nothing leads to the code of a file but whatever starts it.
@@ -143,22 +146,24 @@ class Direction {
     const found: TraceNode[] = [];
     const opened = new Set([from.id]);
     let free = room;
-    let level: Branch[] = [{ place: from, into: found }];
+    let level: Branch[] = [{ steps: this.of(from).steps, into: found }];
     for (let at = 1; level.length > 0; at++) {
-      const next = level.flatMap(({ place }) => this.of(place).steps.map(({ to }) => to));
+      const next = level.flatMap(({ steps }) => steps.map(({ to }) => to));
       this.load(next);
       const helpers = isShared(next);
       const further: Branch[] = [];
-      for (const { place, into, node } of level) {
-        // A part that goes nowhere is no part of a way.
-        const steps = this.of(place).steps.filter((step) => step.relationship !== 'part' || !this.#isPlain(step));
+      for (const { steps: all, into, node } of level) {
+        // A part that goes nowhere says nothing, but what holds it says where it is.
+        const steps = all.filter(
+          (step) => this.way === 'above' || step.relationship !== 'part' || !this.#isPlain(step),
+        );
         const rows = steps.filter((step) => !this.#isPlain(step)).length;
         if (node && (at > depth || rows > free)) {
           if (steps.length > 0) Object.assign(node, { omitted: steps.length, why: 'room' });
           continue;
         }
         free -= rows;
-        further.push(...steps.flatMap((step) => this.#grow(step, into, opened, helpers)));
+        further.push(...steps.flatMap((step) => this.#grow(step, into, opened, helpers, room === Infinity)));
       }
       level = further;
     }
@@ -166,19 +171,20 @@ class Direction {
   }
 
   /** Adds a step to the tree. Returns it when its own steps are still to come. */
-  #grow(step: Step, into: TraceNode[], opened: Set<string>, helpers: ReadonlySet<string>): Branch[] {
-    const { to } = step;
+  #grow(step: Step, into: TraceNode[], opened: Set<string>, helpers: ReadonlySet<string>, isAll: boolean): Branch[] {
+    const { to, only } = step;
     const own = this.of(to);
     const node = nodeOf(step, own);
     into.push(node);
+    if (only) return [{ steps: only, into: node.next, node }];
     if (own.steps.length === 0) return [];
-    const why = helpers.has(to.id) ? 'shared' : opened.has(to.id) ? 'elsewhere' : null;
+    const why = helpers.has(to.id) || (step.shared && !isAll) ? 'shared' : opened.has(to.id) ? 'elsewhere' : null;
     if (why) {
       Object.assign(node, { omitted: own.steps.length, why });
       return [];
     }
     opened.add(to.id);
-    return [{ place: to, into: node.next, node }];
+    return [{ steps: own.steps, into: node.next, node }];
   }
 
   /** Whether there is nothing to say about a step but its name. */
@@ -249,8 +255,7 @@ export function traceBetween(
   const [from, to] = [resolvePlace(db, first), resolvePlace(db, second)];
   if (!from || !to) return null;
   const between = { from: described(from), to: described(to) };
-  // Reading a value that holds a function says less than a call does.
-  for (const along of ['calls', 'all'] as const) {
+  for (const along of ['likely', 'calls', 'all'] as const) {
     const [toSecond, toFirst] = [new Ways(db, to, from, along, room), new Ways(db, from, to, along, room)];
     if (toSecond.exist) return { ...between, relation: 'leads', start: between.from, ...toSecond.fromGoal() };
     if (toFirst.exist) return { ...between, relation: 'led', start: between.to, ...toFirst.fromGoal() };
@@ -315,7 +320,8 @@ class Ways {
     private readonly db: ScipDatabase,
     private readonly end: Place,
     private readonly goal: Place,
-    private readonly along: 'calls' | 'all',
+    /** `calls`: reading a value that holds a function says less than a call does. `likely`: nor by properties that much else fills. */
+    private readonly along: 'likely' | 'calls' | 'all',
     private readonly room: number,
   ) {
     this.reached.set(end.id, { place: end, distance: 0, steps: [] });
@@ -362,9 +368,12 @@ class Ways {
   }
 
   /** Whether a step above a place belongs on a way to the end. */
-  #counts({ to, relationship }: Step, called: Place): boolean {
-    const readsValue = relationship === 'use' && !called.isFunction;
-    return !isWithin(to, this.end) && !(readsValue && this.along === 'calls');
+  #counts({ to, relationship, shared, only }: Step, called: Place): boolean {
+    if (isWithin(to, this.end)) return false;
+    // What hands it over is a step of its own.
+    if (only && !isWithin(to, this.goal)) return false;
+    if (shared && this.along === 'likely' && !isWithin(to, this.goal)) return false;
+    return this.along === 'all' || relationship !== 'use' || called.isFunction;
   }
 
   #note(step: Step, to: Place, distance: number, found: Reached[]): void {

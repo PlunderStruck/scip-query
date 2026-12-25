@@ -4,7 +4,8 @@ namespace infer
 pub struct Call {
     /// The signature chosen so far; 0 while none is.
     sig: u32
-    done: bool
+    /// How deep it is being worked out; 0 when it is done.
+    working: u64
     /// What its type parameters look like so far.
     guess: Guess
     /// Given by `f<A, B>(…)`.
@@ -41,7 +42,8 @@ fn Checker.call_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n: 
     if k.kind is .Ident && says(p, unit, callee, b"require") && p.path(unit, callee) is .None { return UNSURE }
     let call = c.resolve(p, unit, id)
     if call == MISSING { return UNSURE }
-    if !c.calls[call.to_u64()].done { c.cut += 1; return UNSURE }
+    let working = c.calls[call.to_u64()].working
+    if working != 0 { c.rest_on(working); return UNSURE }
     c.calls[call.to_u64()].result
 }
 
@@ -63,17 +65,17 @@ fn Checker.resolve_now(mut c: Checker, p: project.Program, unit: u32, id: u32) -
         if settled != MISSING { return settled }
     }
     let n = node_of(p, unit, id)
+    if !c.enter() { return MISSING }
     // From before the callee: one that was cut short leaves this call unclear as well.
-    let before = c.cut
+    let rested = c.begin()
     let base = called_base(p, unit, n)
     let made = n.kind is .New || base != 0
     let callee = c.type_of(p, unit, if base != 0 { kid(p, unit, base, .Expr) } else { n.first })
     // Working out the callee may have led back here.
     let again = c.call_ids.get(key)
-    if again != MISSING { return again }
+    if again != MISSING { let _ = c.finish(rested); c.leave(); return again }
     let call = c.calls.len().to_u32()
-    c.calls.push(Call { sig: 0, done: false, guess: Guess.new(0, []), mapper: 0, result: UNSURE, unit, node: id, hint: MISSING })
-    if !c.enter() { c.calls[call.to_u64()].done = true; return call }
+    c.calls.push(Call { sig: 0, working: c.depth, guess: Guess.new(0, []), mapper: 0, result: UNSURE, unit, node: id, hint: MISSING })
     c.call_ids.put(key, call)
     let around = c.nested_from
     c.nested_from = c.nested.len()
@@ -103,10 +105,10 @@ fn Checker.resolve_now(mut c: Checker, p: project.Program, unit: u32, id: u32) -
         }
     }
     c.calls[call.to_u64()].result = result
-    c.calls[call.to_u64()].done = true
+    c.calls[call.to_u64()].working = 0
     c.nested_from = around
+    if !c.finish(rested) && (result == UNSURE || c.fuel == 0) { c.call_ids.put(key, MISSING) }
     c.leave()
-    if c.cut != before && result == UNSURE { c.call_ids.put(key, MISSING) }
     call
 }
 
@@ -361,7 +363,7 @@ fn Checker.call_mapper(mut c: Checker, p: project.Program, call: u32, last: bool
 
 /// Whether the result is the parameter itself, or a union with it.
 fn Checker.returns_bare(c: Checker, p: project.Program, s: Type, symbol: u32) -> bool {
-    let _ = c.cut
+    let _ = c.rests
     let t = kid(p, s.a, s.b, .Type)
     if t == 0 { return false }
     bare_in(p, s.a, t, symbol)
@@ -384,7 +386,7 @@ fn Checker.wants_literal_kind(mut c: Checker, p: project.Program, t0: u32) -> bo
 }
 
 fn Guess.clone_of(g: Guess) -> Guess {
-    Guess { unit: g.unit, params: g.params.clone(), seen: g.seen.clone(), taken: g.taken.clone(), id: g.id }
+    Guess { unit: g.unit, params: g.params.clone(), seen: g.seen.clone(), fresh: g.fresh.clone(), wide: g.wide.clone(), taken: g.taken.clone(), id: g.id, from: Sources { fresh: g.from.fresh, fixed: g.from.fixed.clone() } }
 }
 
 /// Try one signature: learn its type parameters from the arguments, then see whether they fit. When `exact`, stop at a loose fit.
@@ -526,7 +528,7 @@ fn Checker.learn_argument(mut c: Checker, p: project.Program, unit: u32, call: u
             if i + 1 != params.len() { return }
             let elements: Vec<u32> = []
             let holds: Vec<u32> = []
-            for k in i..args.len() { let t = c.type_of(p, unit, args[k].node); if args[k].spread { elements.push(t); holds.push(SPREAD) } else { elements.push(c.widen(t)); holds.push(REQUIRED) } }
+            for k in i..args.len() { let t = c.type_of(p, unit, args[k].node); if args[k].spread { elements.push(t); holds.push(SPREAD) } else { elements.push(c.stored(p, unit, args[k].node, t)); holds.push(REQUIRED) } }
             have = c.tuple(elements, holds, false)
             want = raw
         }
@@ -539,7 +541,7 @@ fn Checker.learn_argument(mut c: Checker, p: project.Program, unit: u32, call: u
         if args[i].spread { return }
     }
     let g = c.calls[call.to_u64()].guess.clone_of()
-    c.learn(p, mut g, have, want, false)
+    c.learn_from(p, mut g, unit, args[i].node, have, want)
     c.calls[call.to_u64()].guess = move g
 }
 
@@ -881,8 +883,14 @@ fn Checker.is_told_by(mut c: Checker, p: project.Program, options: Vec<u32>, nam
 /// The type expected of the expression at `id`, or MISSING when nothing asks for one.
 /// With `open`, type parameters of calls around it are left as they are.
 pub fn Checker.expected(mut c: Checker, p: project.Program, unit: u32, id: u32, open: bool) -> u32 {
-    if !c.enter() { return MISSING }
+    let asking = c.asking
+    let key = mix(mix(pair(unit, id), if open { 0xE1 } else { 0xE0 }), mix(pair(asking.unit, asking.at), if asking.by_all { 1 } else { 0 }))
+    if c.waits_for(key) || !c.enter() { return MISSING }
+    c.open(key)
+    let around = c.begin()
     let t = c.expected_now(p, unit, id, open)
+    c.close(key)
+    let _ = c.finish(around)
     c.leave()
     t
 }
@@ -1114,7 +1122,7 @@ fn Checker.expected_argument(mut c: Checker, p: project.Program, unit: u32, call
         let hinted = if m == 0 { t } else { c.swap(p, t, m) }
         return if !inside { hinted } else { c.with_learned(p, call, unit, c.asking.at, hinted) }
     }
-    let done = c.calls[call.to_u64()].done
+    let done = c.calls[call.to_u64()].working == 0
     let m = c.expected_mapper(p, call, done)
     c.swap(p, t, m)
 }
@@ -1146,7 +1154,7 @@ fn Checker.expected_mapper(mut c: Checker, p: project.Program, call: u32, done: 
 fn Checker.with_learned(mut c: Checker, p: project.Program, call: u32, unit: u32, id: u32, t: u32) -> u32 {
     if !c.at(t).open || c.calls[call.to_u64()].mapper != 0 { return t }
     // A call that is through has learned from this place as well.
-    let g = if c.calls[call.to_u64()].done || c.has_learned_from(p, call, unit, id) { c.learned_elsewhere(p, call, unit, id) } else { c.calls[call.to_u64()].guess.clone_of() }
+    let g = if c.calls[call.to_u64()].working == 0 || c.has_learned_from(p, call, unit, id) { c.learned_elsewhere(p, call, unit, id) } else { c.calls[call.to_u64()].guess.clone_of() }
     let m: u32 = 0
     for i in 0..g.params.len() { let v = c.settle(p, g, i, true); m = c.with(m, g.unit, g.params[i], if v is MISSING | UNSURE { c.param(0, 0) } else { v }) }
     if m == 0 { t } else { c.swap(p, t, m) }
@@ -1271,10 +1279,10 @@ pub fn Checker.props_of_tag(mut c: Checker, p: project.Program, unit: u32, tag: 
     let known = c.expression_types.get(key)
     if known != MISSING { return known }
     if !c.enter() { return UNSURE }
-    let before = c.cut
+    let around = c.begin()
     let t = c.find_props(p, unit, tag)
+    if c.finish(around) { c.expression_types.put(key, t) }
     c.leave()
-    if c.cut == before { c.expression_types.put(key, t) }
     t
 }
 
@@ -1323,7 +1331,7 @@ fn Checker.tag_props(mut c: Checker, p: project.Program, unit: u32, tag: u32, si
     // `<List items={…} render={item => …} />`: learn from the plain attributes first.
     let given = c.arguments(p, unit, tag, 0)
     let call = c.calls.len().to_u32()
-    c.calls.push(Call { sig, done: false, guess: Guess.new(s.a, open), mapper: 0, result: UNSURE, unit, node: tag, hint: 0 })
+    c.calls.push(Call { sig, working: c.depth, guess: Guess.new(s.a, open), mapper: 0, result: UNSURE, unit, node: tag, hint: 0 })
     if given.len() != 0 { let m = c.filled_params(p, s, params, given); return c.swap(p, props, m) }
     let list = kid(p, unit, tag, .Attributes)
     let g = Guess.new(s.a, c.calls[call.to_u64()].guess.params.clone())
@@ -1336,7 +1344,7 @@ fn Checker.tag_props(mut c: Checker, p: project.Program, unit: u32, tag: u32, si
         if !c.at(want).open { continue }
         let v = attribute_value(p, unit, a)
         let have = if v == 0 { TRUE } else { c.type_of(p, unit, v) }
-        c.learn(p, mut g, have, want, false)
+        c.learn_from(p, mut g, unit, if v == 0 { a } else { v }, have, want)
     }
     c.calls[call.to_u64()].guess = move g
     let m = c.expected_mapper(p, call, false)

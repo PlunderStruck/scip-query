@@ -42,7 +42,7 @@ export interface SymbolResolution {
 
 /**
  * A full definition record: SymbolMatch plus per-symbol metadata
- * (leaf name, parent type, kind, documentation, enclosing symbol).
+ * (leaf name, parent type, documentation, enclosing symbol).
  * Used by the catalog APIs (`getDefinitionsForFile`, `getAllDefinitions`,
  * `getScopedDefinitions`) so consumers don't have to re-derive any of
  * these per-record.
@@ -52,7 +52,6 @@ export interface IndexedDefinition extends SymbolMatch {
   parentTypeName: string | null;
   isFunctionLike: boolean;
   isTypeLike: boolean;
-  kind: number | null;
   documentation: string | null;
   enclosingSymbol: string | null;
   /** Whether its own file exports it by name; null when the indexer of its language does not say. */

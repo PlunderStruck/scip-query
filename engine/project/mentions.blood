@@ -73,10 +73,15 @@ pub fn Program.mentions(p: Program, id: u32) -> Vec<Mention> {
         let f = b.free[i]
         if blocks { if p.in_merged_space(id, f.node, f.name) is .Some(target) { out.push(Mention { node: f.node, target }); continue } }
         if p.globals.get_view(f.name) is .Some(refs) {
+            // Many files can declare more of one thing, and any of them speaks for all.
+            let last = Ref { unit: 0xFFFFFFFF, symbol: 0 }
             for k in 0..refs.len() {
                 // What a library declares for everyone is not worth an entry.
                 if p.about(refs[k].unit).library { continue }
-                if p.follow(refs[k]) is .Some(target) { out.push(Mention { node: f.node, target }) }
+                if p.follow(refs[k]) is .Some(target) {
+                    let home = p.home(target)
+                    if home != last { out.push(Mention { node: f.node, target }); last = home }
+                }
             }
         }
     }

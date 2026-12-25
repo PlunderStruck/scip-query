@@ -21,7 +21,7 @@ scip-query trace chargeCard
 scip-query trace '/api/pay'
 ```
 
-`trace` follows one thing through the system: up to everything that leads to it, down to everything it sets off, step by step and across files. A route, a job or a test goes by its text. When you want to know how two things are connected, name both:
+`trace` follows one thing through the system: up to everything that leads to it, down to everything it sets off, step by step and across files. A route, a job or a test goes by its text. A function that is handed over as a prop, an option or an entry of a table leads on to the code that calls it there. When you want to know how two things are connected, name both:
 
 ```bash
 scip-query trace '/api/pay' sendMoney

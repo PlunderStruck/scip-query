@@ -1,6 +1,5 @@
-import { count } from '../../domain/wording.js';
 import type { ScipDatabase } from '../../storage/db.js';
-import { handedCalled } from '../../symbols/place-lookup.js';
+import { givenCalled, handedCalled } from '../../symbols/place-lookup.js';
 import { librarySymbols, nearestNames, nothingFits, resolveSymbol } from '../../symbols/symbol-lookup.js';
 import { lookupName, nameInFile } from '../../symbols/symbol-parser.js';
 import type { SymbolMatch, SymbolResolution } from '../../domain/types.js';
@@ -61,12 +60,13 @@ export function placeNotice(
   { symbol, name, file, startLine }: { symbol: string | null; name: string; file: string; startLine: number },
 ): string[] {
   if (symbol !== null) return symbolNotice(db, asked);
-  const others = handedCalled(db, asked).filter((one) => one.file !== file || one.startLine !== startLine);
+  const all = [...handedCalled(db, asked), ...givenCalled(db, asked)];
+  const others = all.filter((one) => one.file !== file || one.startLine !== startLine);
   if (others.length === 0 || name === file) return [];
   const places = others.slice(0, OTHERS).map((one) => `${one.name} (${one.file}:${displayLine(one.startLine)})`);
   const rest = others.length > OTHERS ? `; ${others.length - OTHERS} more` : '';
   return [
-    `${count(others.length + 1, 'call')} fit '${asked}'. Others: ${places.join('; ')}${rest}. Name one like that.`,
+    `${others.length + 1} places fit '${asked}'. Others: ${places.join('; ')}${rest}. Name one like that, or by its file and line.`,
   ];
 }
 

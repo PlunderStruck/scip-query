@@ -8,7 +8,8 @@ const DOCUMENTS: str = "CREATE TABLE documents (
   hash INTEGER,
   face INTEGER,
   symbol_id INTEGER,
-  loose TEXT
+  loose TEXT,
+  settings TEXT
 )"
 const CHUNKS: str = "CREATE TABLE chunks (
   id INTEGER PRIMARY KEY,
@@ -19,11 +20,12 @@ const CHUNKS: str = "CREATE TABLE chunks (
   occurrences BLOB NOT NULL,
   FOREIGN KEY (document_id) REFERENCES documents(id)
 )"
+/// `hash` is what a symbol is looked up by. Names are long, and an index of them would take as much room again.
 const SYMBOLS: str = "CREATE TABLE global_symbols (
   id INTEGER PRIMARY KEY,
-  symbol TEXT NOT NULL UNIQUE,
+  symbol TEXT NOT NULL,
+  hash INTEGER NOT NULL,
   display_name TEXT,
-  kind INTEGER,
   documentation TEXT,
   enclosing_symbol TEXT
 )"
@@ -106,6 +108,29 @@ const OVERRIDES: str = "CREATE TABLE overrides (
   FOREIGN KEY (document_id) REFERENCES documents(id)
 ) WITHOUT ROWID"
 
+/// What fills a property: a function, or another property. `value_id` is 0 for code nobody has a name for, which stands right there.
+const FILLS: str = "CREATE TABLE fills (
+  base_id INTEGER NOT NULL,
+  value_id INTEGER NOT NULL,
+  document_id INTEGER NOT NULL,
+  line INTEGER NOT NULL,
+  char INTEGER NOT NULL,
+  end_line INTEGER NOT NULL,
+  end_char INTEGER NOT NULL,
+  PRIMARY KEY (base_id, value_id, document_id, line, char),
+  FOREIGN KEY (document_id) REFERENCES documents(id)
+) WITHOUT ROWID"
+
+/// Calls of variables that hold what a property held.
+const RELAYS: str = "CREATE TABLE relays (
+  base_id INTEGER NOT NULL,
+  document_id INTEGER NOT NULL,
+  line INTEGER NOT NULL,
+  char INTEGER NOT NULL,
+  PRIMARY KEY (base_id, document_id, line, char),
+  FOREIGN KEY (document_id) REFERENCES documents(id)
+) WITHOUT ROWID"
+
 /// Pages and entries made from a run of documents.
 struct Part {
     documents: Vec<(u64, u32)>
@@ -127,10 +152,10 @@ struct Part {
 }
 
 /// Pages made from a run of symbols.
-struct Slice { symbols: Vec<(u64, u32)>, names: store.Branch, called: Vec<Called>, mentions: store.Branch, spare: Vec<u32>, failed: bool }
+struct Slice { symbols: Vec<(u64, u32)>, by_hash: Vec<u64>, called: Vec<Called>, mentions: store.Branch, spare: Vec<u32>, failed: bool }
 
 /// What went into a database.
-pub struct Saved { documents: u64, symbols: u64, names: u64, chunks: u64, mentions: u64, bodies: u64, functions: u64, keyed: u64, imports: u64, overrides: u64, pages: u64, failed: bool }
+pub struct Saved { documents: u64, symbols: u64, names: u64, chunks: u64, mentions: u64, bodies: u64, functions: u64, keyed: u64, imports: u64, overrides: u64, fills: u64, relays: u64, pages: u64, failed: bool }
 
 /// Documents from `from` up to `to`, and the ids their first rows get.
 @derive(Copy)
@@ -156,6 +181,11 @@ pub fn Doc.hash(d: Doc, p: project.Program, names: Names) -> u64 {
         h = mix(h, if o.decl == 0 { 1 } else { names.hashes[member.to_u64() - 1] })
         h = mix(h, if o.base_decl == 0 { 1 } else { names.hashes[names.of(o.base_unit, o.base_decl).to_u64() - 1] })
     }
+    for f in d.fills {
+        h = mix(h, names.hashes[names.of(f.base_unit, f.base_decl).to_u64() - 1])
+        h = mix(h, if f.decl == 0 { 1 } else { names.hashes[names.of(f.unit, f.decl).to_u64() - 1] })
+    }
+    for r in d.relays { h = mix(h, names.hashes[names.of(r.base_unit, r.base_decl).to_u64() - 1]) }
     // Small enough for a JavaScript number.
     h >> 12
 }
@@ -175,7 +205,7 @@ pub fn save(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, 
     let made = std.tasks.par_map(slices) { s => slice(p, names, parts, disk, s, symbols) }
 
     let w = store.Pages.new()
-    let saved = Saved { documents: docs.len(), symbols, names: 0, chunks: 0, mentions: 0, bodies: 0, functions: 0, keyed: 0, imports: 0, overrides: 0, pages: 0, failed: false }
+    let saved = Saved { documents: docs.len(), symbols, names: 0, chunks: 0, mentions: 0, bodies: 0, functions: 0, keyed: 0, imports: 0, overrides: 0, fills: 0, relays: 0, pages: 0, failed: false }
     let documents: Vec<(u64, u32)> = []
     let chunks: Vec<(u64, u32)> = []
     let bodies: Vec<(u64, u32)> = []
@@ -205,7 +235,7 @@ pub fn save(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, 
         spans.push(move x.spans)
     }
     let rows: Vec<(u64, u32)> = []
-    let named: Vec<store.Branch> = []
+    let by_hash: Vec<u64> = []
     let called: Vec<Vec<Called>> = []
     let users: Vec<store.Branch> = []
     for one in move made {
@@ -213,7 +243,7 @@ pub fn save(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, 
         for e in x.symbols { rows.push(e) }
         for e in x.spare { w.spare.push(e) }
         if x.failed { saved.failed = true }
-        named.push(move x.names)
+        by_hash.append_copy(x.by_hash)
         called.push(move x.called)
         users.push(move x.mentions)
     }
@@ -229,9 +259,7 @@ pub fn save(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, 
     schema.push(("index", "idx_chunks_line_range", "chunks", lines_root, "CREATE INDEX idx_chunks_line_range ON chunks(document_id, start_line, end_line)"))
     let symbols_root = store.table_root(mut w, disk, rows)
     schema.push(("table", "global_symbols", "global_symbols", symbols_root, SYMBOLS.clone()))
-    if !names.ordered { named = [sorted_names(p, names, mut w, disk)] }
-    let names_root = store.index_root(mut w, disk, named)
-    schema.push(("index", "sqlite_autoindex_global_symbols_1", "global_symbols", names_root, ""))
+    schema.push(("index", "idx_global_symbols_hash", "global_symbols", pair_index(by_hash, mut w, disk), "CREATE INDEX idx_global_symbols_hash ON global_symbols(hash)"))
     for list in called { saved.names += list.len() }
     schema.push(("index", "idx_global_symbols_name", "global_symbols", lookup_index(p, names, called, mut w, disk), "CREATE INDEX idx_global_symbols_name ON global_symbols(display_name COLLATE NOCASE) WHERE display_name IS NOT NULL"))
     let mentions_root = store.index_root(mut w, disk, mentions)
@@ -270,22 +298,42 @@ pub fn save(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, 
     schema.push(("index", "idx_imports_target", "imports", pair_index(by_target, mut w, disk), "CREATE INDEX idx_imports_target ON imports(target_id) WHERE target_id IS NOT NULL"))
     schema.push(("index", "idx_imports_probed", "imports", pair_index(probed, mut w, disk), "CREATE INDEX idx_imports_probed ON imports(document_id) WHERE probed IS NOT NULL"))
     schema.push(("index", "idx_documents_symbol", "documents", pair_index(modules, mut w, disk), "CREATE INDEX idx_documents_symbol ON documents(symbol_id)"))
-    let overrides: Vec<(u64, u64, u64, u64)> = []
+    let overrides: Vec<Entry> = []
+    let filled: Vec<Entry> = []
+    let relayed: Vec<Entry> = []
     for i in 0..docs.len() {
         for o in docs[i].overrides {
             let member = if o.decl == 0 { 0 } else { names.of(o.unit, o.decl).to_u64() }
             let base = if o.base_decl == 0 { 0 } else { names.of(o.base_unit, o.base_decl).to_u64() }
-            overrides.push((base, member, i + 1, o.line.to_u64()))
+            overrides.push(Entry { a: base, b: member, c: i + 1, d: o.line.to_u64() })
         }
+        for f in docs[i].fills {
+            let value = if f.decl == 0 { 0 } else { names.of(f.unit, f.decl).to_u64() }
+            filled.push(Entry { a: names.of(f.base_unit, f.base_decl).to_u64(), b: value, c: i + 1, d: f.lo.line.to_u64(), e: f.lo.column.to_u64(), f: f.hi.line.to_u64(), g: f.hi.column.to_u64() })
+        }
+        for r in docs[i].relays { relayed.push(Entry { a: names.of(r.base_unit, r.base_decl).to_u64(), b: i + 1, c: r.line.to_u64(), d: r.column.to_u64() }) }
     }
-    schema.push(("table", "overrides", "overrides", sorted_index(mut overrides, mut w, disk), OVERRIDES.clone()))
+    schema.push(("table", "overrides", "overrides", sorted_index(mut overrides, 4, mut w, disk), OVERRIDES.clone()))
     saved.overrides = overrides.len()
-    let turned: Vec<(u64, u64, u64, u64)> = []
-    for o in overrides { turned.push((o.1, o.0, o.2, o.3)) }
-    schema.push(("index", "idx_overrides_member", "overrides", sorted_index(mut turned, mut w, disk), "CREATE INDEX idx_overrides_member ON overrides(member_id)"))
+    let turned: Vec<Entry> = []
+    for o in overrides { turned.push(Entry { a: o.b, b: o.a, c: o.c, d: o.d }) }
+    schema.push(("index", "idx_overrides_member", "overrides", sorted_index(mut turned, 4, mut w, disk), "CREATE INDEX idx_overrides_member ON overrides(member_id)"))
     turned.clear()
-    for o in overrides { turned.push((o.2, o.0, o.1, o.3)) }
-    schema.push(("index", "idx_overrides_document", "overrides", sorted_index(mut turned, mut w, disk), "CREATE INDEX idx_overrides_document ON overrides(document_id)"))
+    for o in overrides { turned.push(Entry { a: o.c, b: o.a, c: o.b, d: o.d }) }
+    schema.push(("index", "idx_overrides_document", "overrides", sorted_index(mut turned, 4, mut w, disk), "CREATE INDEX idx_overrides_document ON overrides(document_id)"))
+    schema.push(("table", "fills", "fills", sorted_index(mut filled, 7, mut w, disk), FILLS.clone()))
+    saved.fills = filled.len()
+    turned.clear()
+    for f in filled { turned.push(Entry { a: f.b, b: f.a, c: f.c, d: f.d, e: f.e }) }
+    schema.push(("index", "idx_fills_value", "fills", sorted_index(mut turned, 5, mut w, disk), "CREATE INDEX idx_fills_value ON fills(value_id)"))
+    turned.clear()
+    for f in filled { turned.push(Entry { a: f.c, b: f.a, c: f.b, d: f.d, e: f.e }) }
+    schema.push(("index", "idx_fills_document", "fills", sorted_index(mut turned, 5, mut w, disk), "CREATE INDEX idx_fills_document ON fills(document_id)"))
+    schema.push(("table", "relays", "relays", sorted_index(mut relayed, 4, mut w, disk), RELAYS.clone()))
+    saved.relays = relayed.len()
+    turned.clear()
+    for r in relayed { turned.push(Entry { a: r.b, b: r.a, c: r.c, d: r.d }) }
+    schema.push(("index", "idx_relays_document", "relays", sorted_index(mut turned, 4, mut w, disk), "CREATE INDEX idx_relays_document ON relays(document_id)"))
     let stats_root = statistics(saved, mut w, disk)
     schema.push(("table", "sqlite_stat1", "sqlite_stat1", stats_root, "CREATE TABLE sqlite_stat1(tbl,idx,stat)"))
     w.close(disk)
@@ -361,6 +409,8 @@ fn fill(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, disk
         row.int(d.face)
         row.int(names.of(d.unit, 0).to_u64())
         if d.loose.len() == 0 { row.none() } else { row.text(d.loose) }
+        let read = p.configs[u.config.to_u64()].sources
+        if read.len() == 0 { row.none() } else { row.text(std.bytes.of_str(read[0])) }
         row.into(mut out)
         documents.add(mut w, disk, id, out)
 
@@ -563,16 +613,17 @@ fn encode(d: Doc, u: project.Unit, names: Names, from: u64, to: u64, mut locals:
 fn slice(p: project.Program, names: Names, parts: Vec<Part>, disk: store.Disk, s: (u64, u64), total: u64) -> Slice needs { std.sys.Fs } {
     let w = store.Pages.new()
     let rows = store.Rows.new()
-    let keys = store.Keys.new()
+    let by_hash: Vec<u64> = Vec.with_capacity(s.1 - s.0)
     let row = store.Record.new()
     let out: Vec<u8> = []
     let words: Vec<u8> = []
     let prefix: Vec<u8> = []
+    let start = ts.HASH_START
     let of: u32 = 0xFFFFFFFF
     let called: Vec<Called> = []
     for i in s.0..s.1 {
         let owner = names.owners[i]
-        if owner.0 != of { of = owner.0; prefix = std.bytes.of_str(p.about(of).prefix) }
+        if owner.0 != of { of = owner.0; prefix = std.bytes.of_str(p.about(of).prefix); start = ts.hash_text(ts.HASH_START, prefix) }
         let name = tail(p, owner.0, owner.1)
         words.clear()
         words.push_bytes(b"```ts\n")
@@ -581,20 +632,15 @@ fn slice(p: project.Program, names: Names, parts: Vec<Part>, disk: store.Disk, s
         row.clear()
         row.none()
         row.joined(prefix, name)
+        let hash = ts.hash_text(start, name).to_u64()
+        row.int(hash)
+        by_hash.push(hash << 32 | (i + 1))
         let known_as = lookup_name(p, owner.0, owner.1)
         if known_as.len() == 0 { row.none() } else { row.text(known_as); called.push(Called { letters: first_letters(known_as), symbol: i.to_u32() + 1 }) }
-        row.none()
         if told { row.text(words) } else { row.none() }
         row.none()
         row.into(mut out)
         rows.add(mut w, disk, i + 1, out)
-        if names.ordered {
-            row.clear()
-            row.joined(prefix, name)
-            row.int(i + 1)
-            row.into(mut out)
-            keys.add(mut w, disk, out)
-        }
     }
     let used: Vec<u64> = []
     for part in parts {
@@ -614,7 +660,7 @@ fn slice(p: project.Program, names: Names, parts: Vec<Part>, disk: store.Disk, s
         users.add(mut w, disk, out)
     }
     let open = s.1 != total
-    Slice { symbols: rows.finish(mut w, disk), names: keys.finish(mut w, disk, open), called, mentions: users.finish(mut w, disk, open), spare: w.drain(disk), failed: w.failed }
+    Slice { symbols: rows.finish(mut w, disk), by_hash, called, mentions: users.finish(mut w, disk, open), spare: w.drain(disk), failed: w.failed }
 }
 
 fn lower(sorted: Vec<u64>, x: u64) -> u64 {
@@ -644,25 +690,6 @@ fn path_index(p: project.Program, docs: Vec<Doc>, mut w: store.Pages, disk: stor
     store.index_root(mut w, disk, [keys.finish(mut w, disk, false)])
 }
 
-/// The index by name, for the rare project where one file's names start with another's whole name.
-fn sorted_names(p: project.Program, names: Names, mut w: store.Pages, disk: store.Disk) -> store.Branch needs { std.sys.Fs } {
-    let order: Vec<u32> = []
-    for i in 0..names.owners.len() { order.push(i.to_u32()) }
-    order.sort_by { a, b => if before(p, names.owners[a.to_u64()], names.owners[b.to_u64()]) { .Less } else if a == b { .Equal } else { .Greater } }
-    let keys = store.Keys.new()
-    let row = store.Record.new()
-    let out: Vec<u8> = []
-    for i in order {
-        let owner = names.owners[i.to_u64()]
-        row.clear()
-        row.joined(std.bytes.of_str(p.about(owner.0).prefix), tail(p, owner.0, owner.1))
-        row.int(i.to_u64() + 1)
-        row.into(mut out)
-        keys.add(mut w, disk, out)
-    }
-    keys.finish(mut w, disk, false)
-}
-
 /// An index of pairs, the key in the upper half.
 fn pair_index(pairs: Vec<u64>, mut w: store.Pages, disk: store.Disk) -> u32 needs { std.sys.Fs } {
     let sorted = pairs.clone()
@@ -680,8 +707,12 @@ fn pair_index(pairs: Vec<u64>, mut w: store.Pages, disk: store.Disk) -> u32 need
     store.index_root(mut w, disk, [keys.finish(mut w, disk, false)])
 }
 
-/// An index of rows of four numbers, each row once.
-fn sorted_index(mut all: Vec<(u64, u64, u64, u64)>, mut w: store.Pages, disk: store.Disk) -> u32 needs { std.sys.Fs } {
+/// A row of up to seven numbers.
+@derive(Copy, Eq, Ord)
+struct Entry { a: u64, b: u64, c: u64, d: u64, e: u64 = 0, f: u64 = 0, g: u64 = 0 }
+
+/// An index of rows of four numbers or more, each row once.
+fn sorted_index(mut all: Vec<Entry>, columns: u64, mut w: store.Pages, disk: store.Disk) -> u32 needs { std.sys.Fs } {
     all.sort_unstable()
     all.dedup()
     let keys = store.Keys.new()
@@ -689,10 +720,12 @@ fn sorted_index(mut all: Vec<(u64, u64, u64, u64)>, mut w: store.Pages, disk: st
     let out: Vec<u8> = []
     for x in all {
         row.clear()
-        row.int(x.0)
-        row.int(x.1)
-        row.int(x.2)
-        row.int(x.3)
+        row.int(x.a)
+        row.int(x.b)
+        row.int(x.c)
+        row.int(x.d)
+        if columns > 4 { row.int(x.e) }
+        if columns > 5 { row.int(x.f); row.int(x.g) }
         row.into(mut out)
         keys.add(mut w, disk, out)
     }
@@ -707,7 +740,7 @@ fn statistics(s: Saved, mut w: store.Pages, disk: store.Disk) -> u32 needs { std
     let known: Vec<(str, str, str)> = [
         ("documents", "sqlite_autoindex_documents_1", "$docs 1"),
         ("chunks", "idx_chunks_line_range", "$chunks ${chunks / docs + 1} 1 1"),
-        ("global_symbols", "sqlite_autoindex_global_symbols_1", "$symbols 1"),
+        ("global_symbols", "idx_global_symbols_hash", "$symbols 1"),
         ("global_symbols", "idx_global_symbols_name", "${s.names} 4"),
         ("mentions", "mentions", "${s.mentions} ${s.mentions / chunks + 1} 1 1"),
         ("mentions", "idx_mentions_symbol_id_role", "${s.mentions} ${s.mentions / symbols + 1} ${s.mentions / symbols + 1}"),
@@ -719,6 +752,11 @@ fn statistics(s: Saved, mut w: store.Pages, disk: store.Disk) -> u32 needs { std
         ("overrides", "overrides", "${s.overrides} 2 1 1 1"),
         ("overrides", "idx_overrides_member", "${s.overrides} 2"),
         ("overrides", "idx_overrides_document", "${s.overrides} ${s.overrides / docs + 1}"),
+        ("fills", "fills", "${s.fills} 4 2 2 1 1"),
+        ("fills", "idx_fills_value", "${s.fills} 3"),
+        ("fills", "idx_fills_document", "${s.fills} ${s.fills / docs + 1}"),
+        ("relays", "relays", "${s.relays} 3 2 1 1"),
+        ("relays", "idx_relays_document", "${s.relays} ${s.relays / docs + 1}"),
         ("defn_enclosing_ranges", "idx_defn_enclosing_ranges_symbol_id", "${s.bodies} 1"),
         ("defn_enclosing_ranges", "idx_defn_enclosing_ranges_document", "${s.bodies} ${s.bodies / docs + 1} 2 1"),
     ]

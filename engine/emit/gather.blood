@@ -30,12 +30,23 @@ pub struct Doc {
     /// Members it uses that nothing leads to, by name, and the lines where it does: ` name:3,14 other:5 `.
     loose: Vec<u8>
     overrides: Vec<Override>
+    fills: Vec<Fill>
+    relays: Vec<Relay>
 }
 
 /// A member next to what it stands for in a base class or an interface. `decl` is 0 for one that has no name in the index,
 /// and `base_decl` for one of an installed package, or that a base nothing leads to may have.
 @derive(Copy, Eq, Ord)
 pub struct Override { line: u32, unit: u32, decl: u32, base_unit: u32, base_decl: u32 }
+
+/// A function or another property next to a property that it fills, and where it is named. For code that has no name others know,
+/// `decl` is 0 and this is where it stands.
+@derive(Copy, Eq, Ord)
+pub struct Fill { base_unit: u32, base_decl: u32, unit: u32, decl: u32, lo: project.Place, hi: project.Place }
+
+/// A call of a variable that holds what a property held.
+@derive(Copy, Eq, Ord)
+pub struct Relay { base_unit: u32, base_decl: u32, line: u32, column: u32 }
 
 @derive(Copy, Eq, Ord)
 pub struct Body { lo: u32, hi: u32, decl: u32, exported: u32, runs: u32 }
@@ -79,9 +90,11 @@ pub fn gather(p: project.Program, files: FileNames, told: infer.Told) -> Doc nee
     }
     spots.sort_unstable()
     spots.dedup()
-    let doc = Doc { unit: id, lines: project.Lines.of(u.src), spots: move spots, chunks: [], bodies: [], used: [], functions: [], keyed: [], imports: imports(p, id), face: ts.face(u.source(), u.tree, b, ts.Language.of(u.path).types), loose: [], overrides: overrides(p, id, told.overrides) }
+    let doc = Doc { unit: id, lines: project.Lines.of(u.src), spots: move spots, chunks: [], bodies: [], used: [], functions: [], keyed: [], imports: imports(p, id), face: ts.face(u.source(), u.tree, b, ts.Language.of(u.path).types), loose: [], overrides: overrides(p, id, told.overrides), fills: [], relays: [] }
     doc.loose = loose_names(u, doc.lines, told.loose)
     if !u.path.ends_with(".json") { for i in move named_files(p, files, id) { doc.imports.push(move i) } }
+    doc.fills = fills(p, doc.lines, told, follows)
+    doc.relays = relays(p, doc.lines, told)
     let own = p.own_exports(id)
     doc.divide(u)
     if !u.path.ends_with(".json") {
@@ -105,9 +118,53 @@ pub fn gather(p: project.Program, files: FileNames, told: infer.Told) -> Doc nee
         if o.decl != 0 { doc.used.push(o.unit.to_u64() << 32 | o.decl.to_u64()) }
         if o.base_decl != 0 { doc.used.push(o.base_unit.to_u64() << 32 | o.base_decl.to_u64()) }
     }
+    for f in doc.fills {
+        doc.used.push(f.base_unit.to_u64() << 32 | f.base_decl.to_u64())
+        if f.decl != 0 { doc.used.push(f.unit.to_u64() << 32 | f.decl.to_u64()) }
+    }
+    for r in doc.relays { doc.used.push(r.base_unit.to_u64() << 32 | r.base_decl.to_u64()) }
     doc.used.sort_u64()
     doc.used.dedup()
     doc
+}
+
+/// What fills properties others can name. `follows` are the keys that declare nothing.
+fn fills(p: project.Program, lines: project.Lines, told: infer.Told, follows: Vec<u32>) -> Vec<Fill> {
+    let u = p.unit(told.unit)
+    let out: Vec<Fill> = []
+    for f in told.fills {
+        if f.base.unit == told.unit {
+            let d = u.bound.decls[u.bound.symbols[f.base.symbol.to_u64()].first.to_u64()]
+            if has(follows, d.name) { continue }
+            // The code that stands in a declaration with a body of its own already belongs to it.
+            let n = u.tree.nodes[f.node.to_u64()]
+            let body = body_of(u, d)
+            if f.value == infer.NOWHERE && body.0 <= n.lo && n.hi <= body.1 { continue }
+        }
+        let values: Vec<u32> = if f.value == infer.NOWHERE { [0] } else { named_decls(p, f.value) }
+        if values.len() == 0 { continue }
+        let n = u.tree.nodes[f.node.to_u64()]
+        let lo = lines.at(u.src, n.lo)
+        let hi = lines.at(u.src, n.hi)
+        for base in named_decls(p, f.base) {
+            for decl in values { if f.value != f.base || decl == base { out.push(Fill { base_unit: f.base.unit, base_decl: base, unit: if decl == 0 { 0 } else { f.value.unit }, decl, lo, hi }) } }
+        }
+    }
+    out.sort_unstable()
+    out.dedup()
+    out
+}
+
+fn relays(p: project.Program, lines: project.Lines, told: infer.Told) -> Vec<Relay> {
+    let u = p.unit(told.unit)
+    let out: Vec<Relay> = []
+    for r in told.relays {
+        let at = lines.at(u.src, u.tree.nodes[r.name.to_u64()].lo)
+        for base in named_decls(p, r.base) { out.push(Relay { base_unit: r.base.unit, base_decl: base, line: at.line, column: at.column }) }
+    }
+    out.sort_unstable()
+    out.dedup()
+    out
 }
 
 /// Declaration by declaration. A member of a class inside a function has no name in the index, which leaves its place.
@@ -143,14 +200,17 @@ fn named_bases(p: project.Program, told: Vec<infer.Override>, base: project.Ref,
 /// Classes that extend one another in a circle do not compile, and end here.
 const MOST_BASES: u32 = 32
 
-/// Declarations of a symbol that other files can name.
+/// Declarations of a symbol that other files can name and that stand somewhere, as `[key()]` in a literal does not.
 fn named_decls(p: project.Program, r: project.Ref) -> Vec<u32> {
     let b = p.unit(r.unit).bound
     let out: Vec<u32> = []
     let decl = b.symbols[r.symbol.to_u64()].first
     while decl != 0 {
         let d = b.decls[decl.to_u64()]
-        if d.text.exists() { out.push(decl) }
+        if d.text.exists() {
+            let at = place_of(p.unit(r.unit), d, p.unit(r.unit).tree.nodes[d.node.to_u64()])
+            if decl == 0 || at.0 != at.1 { out.push(decl) }
+        }
         decl = d.next
     }
     out

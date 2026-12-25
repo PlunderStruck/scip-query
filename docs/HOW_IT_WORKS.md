@@ -23,6 +23,8 @@ It is written in [Blood](https://blood-lang.org), a young language that compiles
 
 ### Finding files behind imports
 
+Each file goes by the `tsconfig.json` nearest to it. When that one refers to others with `references`, it is the one among them that an editor picks for the file.
+
 The engine follows the rules of the compiler version the project has installed: `paths` and `baseUrl`, `moduleSuffixes`, `exports` and `imports` in `package.json` with their conditions, `typesVersions`, `@types`, and the difference between `import` and `require`.
 
 In a monorepo, a package of the project often offers files that a build writes, such as `dist/index.js`. The engine goes to the source they are made from. It finds packages of the project by name even when nobody has run the package manager yet.
@@ -55,8 +57,8 @@ The question is whether each name leads to the declaration that the TypeScript c
 
 | Project                                                                    | Names compared | Missed | Other declaration | Compiler finds none |
 | -------------------------------------------------------------------------- | -------------: | -----: | ----------------: | ------------------: |
-| [Vue](https://github.com/vuejs/core) `cb2be66`                             |        121,408 |    125 |                 2 |                  21 |
-| [VS Code](https://github.com/microsoft/vscode) `50f2ece3`, every 20th file |        285,825 |    122 |                19 |                   9 |
+| [Vue](https://github.com/vuejs/core) `cb2be66`                             |        121,408 |    124 |                 2 |                  21 |
+| [VS Code](https://github.com/microsoft/vscode) `50f2ece3`, every 20th file |        285,825 |    119 |                19 |                   9 |
 
 In both projects, more than 99.8% of the names agree.
 

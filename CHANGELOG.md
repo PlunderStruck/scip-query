@@ -18,10 +18,15 @@ This version replaces most of the tool. It has 13 commands instead of 81, one fo
 - Nothing has to run in the background anymore. Each command first compares the files with the index and brings it up to date.
 - The engine comes ready to run for Linux (glibc and musl), macOS and Windows, on x64 and ARM. Installing compiles nothing, and the package has far fewer dependencies.
 - Imports are resolved by the rules of the installed compiler version, with `exports`, `imports`, `typesVersions`, `moduleSuffixes`, self references and assets. An import of a package of the same repository leads to its source, built or not, installed or not.
+- A `tsconfig.json` that only refers to others, as the templates of Vite have it, is followed: each file goes by the one that an editor picks for it. Before, an import like `@/button` led nowhere in such a project.
+- What a file adds to a package with `declare module 'react'` counts together with what the package has, also when the package says `export =`.
 - CommonJS is understood: `require`, `module.exports`, `exports.name`.
 - Constructor functions, methods on a prototype, and members that an object or function gets by assignment are declarations with uses of their own.
 - In JavaScript, types written in JSDoc comments count as they do for the compiler: `@type`, `@param`, `@returns`, `@this`, `@template`, `@typedef`, `@callback`, `@overload`, `@extends`, `@import` and casts.
 - Broken, cut off and extremely nested files no longer stop the indexing.
+- Projects with very large types, such as unions made from a registry of a hundred kinds, take no longer than others. A type between angle brackets that takes long is only worked out when somebody asks for it. Minified and bundled files, and names that are declared in a thousand files, take no longer than their size.
+- A value of type `'a' | 'b'` keeps that type on its way through functions, variables and objects. `'a'` becomes `string` only where the compiler does that too.
+- The index holds each name once, and is a quarter smaller for that.
 - A file that somebody writes while it is being indexed or read is taken as it is afterwards, also when it changed and changed back.
 - A process that is killed at any moment leaves the old index whole. Several processes can index and ask at once. On Windows, a new index now takes its place while others still read the old one.
 
@@ -33,7 +38,7 @@ This version replaces most of the tool. It has 13 commands instead of 81, one fo
 - `src/file.ts:42` finds the constant declared on that line. It used to answer for the whole file.
 - `health` and `review` no longer call imports of stylesheets and other assets broken.
 - `dead` lists everything that can go together: what nothing uses and what only that needed. `cleanup-plan` is gone, and `dead --patch` prints its patch, once the compiler finds nothing missing. An import stays as `import './setup'` when loading the file does something and nothing else loads it.
-- `dead` no longer reports what a program uses by name: files that code loads by a path it puts together, from a list or a folder, in a worker or another process; methods that a string or a template names; what the configured `entryRoots` use. A file that only a setting, a script or a comment names stands apart, with the place.
+- `dead` no longer reports what a program uses by name: files that code loads by a path it puts together, from a list or a folder, in a worker or another process; methods that a string or a template names; what the configured `entryRoots` use. A file that only a setting, a script or a comment names stands apart, with the place. The path has to lead to that file: `src/shape.ts` in the settings of one package says nothing about the `src/shape.ts` of another.
 - `dead` leaves values alone whose making does something, such as `const app = register()`, and says how many there are.
 - `dead` lists code that only tests use separately.
 - `dead` follows what a package publishes: `exports` with its patterns, `main`, `files`, and compiled paths back to their source. A `"./*"` in `exports` no longer hides everything. Where a published package has no `exports`, `dead` says that others may load its files by path.
@@ -43,6 +48,7 @@ This version replaces most of the tool. It has 13 commands instead of 81, one fo
 - A file may import a type and declare a value of the same name. Uses of the value now lead to it, not to the import.
 - A key of an object literal and an attribute of JSX count as uses of the property they fill, also inside generic calls, and so does `'name' in value`. `refs` calls them `key`.
 - `trace` follows types and constants as well as calls, functions that are handed to somebody else, and handlers written in place: `trace '/api/pay'` starts from the route, and `trace '/members/:id'` names every method of it. For a URL, or a text that nothing has exactly, it names the routes that are most like it. It marks what runs only perhaps, through an interface or a base class.
+- `trace` follows functions that are put somewhere for others to call: into a prop such as `<Button onClick={save}/>`, an option, a table of actions, or a property that is assigned. It goes on from there to the code that calls the property, also when components in between only pass it on.
 - `trace <from> <to>` shows the longer ways too, as far as there is room, and all of them with `--full`. The shortest way is often a detour, such as the one an error takes. A call through an interface counts as one step to what stands behind it.
 - The overloads of a function are one declaration, with the number of them behind the first.
 - An import whose names are only used as types counts as a type import, as the compiler has it. Circles that are closed only by such imports, by an `import()` or by a `require()` inside a function do no harm and are not reported anymore. In VS Code that leaves 24 circles of 130.
@@ -98,7 +104,7 @@ Times of whole commands in a project with 17,000 files, before and after: a full
 
 **Agents.** `setup` writes a new, shorter block into `AGENTS.md`. Run it once after the update. It does not install a skill anymore, because an agent that reads both pays twice for the same. `setup --global` installs the one skill that is left, `scip-query`, for projects without that block, and removes the links to the old ones. They mostly described how to think and not how to use the tool. The hook that checks the architecture when an agent stops is only installed where the project keeps its rules already, and stays silent when the index is not up to date.
 
-**The TypeScript API.** It has one function for each command, under the names of the new commands. `affected`, `callGraph`, `coChange`, `cycles`, `deps`, `rdeps`, `diffImpact`, `diffImpactPlan`, `repositoryContext`, `system`, `codeBatch`, `initProjectConfig`, `readBaseContents`, `createBaseContentReader`, `ProjectIndex`, `symbols`, `graphEvidence`, `testQuality`, `stats`, `dependenceSlice`, `createGitignoreFilter`, `checkArchitectureBaseline`, `ScipDatabase.db` and the types for receipts, claims, bindings and sessions are gone. [TypeScript API](docs/API.md) shows how to use the rest.
+**The TypeScript API.** It has one function for each command, under the names of the new commands. A definition has no `kind` anymore, which was always empty for TypeScript. `affected`, `callGraph`, `coChange`, `cycles`, `deps`, `rdeps`, `diffImpact`, `diffImpactPlan`, `repositoryContext`, `system`, `codeBatch`, `initProjectConfig`, `readBaseContents`, `createBaseContentReader`, `ProjectIndex`, `symbols`, `graphEvidence`, `testQuality`, `stats`, `dependenceSlice`, `createGitignoreFilter`, `checkArchitectureBaseline`, `ScipDatabase.db` and the types for receipts, claims, bindings and sessions are gone. [TypeScript API](docs/API.md) shows how to use the rest.
 
 ### Smaller changes
 

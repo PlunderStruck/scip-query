@@ -4,8 +4,11 @@ import { compile, complaints } from '../support/compiler.js';
 import { compareKeys, type KeyComparison } from '../support/keys.js';
 import { compareOverrides } from '../support/overrides.js';
 import { withProject } from '../support/project.js';
+import { costlyPrograms } from '../support/costly-program.js';
+import { crowdedPrograms } from '../support/crowded-program.js';
 import { filledPrograms } from '../support/filled-program.js';
 import { javascriptPrograms } from '../support/javascript.js';
+import { literalPrograms } from '../support/literal-program.js';
 import { compareResolution, type Disagreement } from '../support/resolution.js';
 import { typedPrograms } from '../support/typed-program.js';
 
@@ -15,6 +18,9 @@ const FOR_JAVASCRIPT = { checkJs: true, strictPropertyInitialization: false, noI
 test.each([
   ['TypeScript', typedPrograms],
   ['TypeScript with values written out', filledPrograms],
+  ['TypeScript with types that take long', costlyPrograms],
+  ['TypeScript on a few long lines', crowdedPrograms],
+  ['TypeScript that passes literals around', literalPrograms],
   ['JavaScript', javascriptPrograms],
 ])('in %s, every name stands for what the TypeScript compiler says it does', async (language, programs) => {
   const options = language === 'JavaScript' ? FOR_JAVASCRIPT : {};

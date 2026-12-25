@@ -100,14 +100,12 @@ fn Program.loads_common(p: Program, u: Unit, c: Config) -> bool needs { std.sys.
     if kind == "module" { false } else { kind == "commonjs" || c.common }
 }
 
-/// How the import at `node` asks. `common` is what the file's plain imports become.
-fn asker(u: Unit, c: Config, node: u32, common: bool) -> Asker {
-    let nodes = u.tree.nodes
-    let above = nodes[u.bound.parent[node.to_u64()].to_u64()]
-    let how = match above.kind {
-        .ExternalModuleReference => true,
-        .Call => if nodes[above.first.to_u64()].kind is .ImportKeyword { common && !c.node_style && !c.preserves } else { true },
-        _ => common,
+/// How a path is looked for. `common` is what the file's plain imports become.
+fn asker(c: Config, by: ts.AskedBy, common: bool) -> Asker {
+    let how = match by {
+        .Require => true,
+        .ImportCall => common && !c.node_style && !c.preserves,
+        .Import => common,
     }
     Asker { common: how, exact: c.node_style && !how }
 }

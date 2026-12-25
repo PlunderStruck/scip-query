@@ -9,8 +9,6 @@ pub struct Names {
     owners: Vec<(u32, u32)>
     /// Hash of each symbol's name.
     hashes: Vec<u64>
-    /// Whether the numbers follow the order of the names everywhere.
-    ordered: bool
 }
 
 pub fn Names.of(n: Names, unit: u32, decl: u32) -> u32 {
@@ -43,15 +41,11 @@ pub fn Names.new(p: project.Program, docs: Vec<Doc>) -> Names needs { std.tasks.
         if i == units.len() || p.about(units[i]).prefix != p.about(units[from]).prefix { runs.push((from, i)); from = i }
     }
     let shelves = std.tasks.par_map_dynamic(runs, 16) { r => shelve(p, units, r, used) }
-    let names = Names { base: Vec.filled(p.units.len(), 0), places: [], owners: [], hashes: [], ordered: true }
+    let names = Names { base: Vec.filled(p.units.len(), 0), places: [], owners: [], hashes: [] }
     for _i in 0..p.units.len() { names.places.push([]) }
     for shelf in move shelves {
         let s = move shelf
         let base = names.owners.len().to_u32()
-        if base != 0 && s.items.len() != 0 {
-            let last = names.owners[base.to_u64() - 1]
-            if !before(p, last, s.items[0]) { names.ordered = false }
-        }
         for i in 0..s.units.len() {
             names.base[s.units[i].to_u64()] = base
             std.mem.swap(mut names.places[s.units[i].to_u64()], mut s.places[i])
@@ -66,15 +60,6 @@ fn compare(a: [u8], b: [u8]) -> std.Ordering {
     let n = std.num.min(a.len(), b.len())
     for i in 0..n { if a[i] != b[i] { return if a[i] < b[i] { .Less } else { .Greater } } }
     a.len().cmp(b.len())
-}
-
-/// Whether one symbol's whole name comes before another's.
-fn before(p: project.Program, a: (u32, u32), b: (u32, u32)) -> bool {
-    let x: Vec<u8> = std.bytes.of_str(p.about(a.0).prefix)
-    x.push_bytes(tail(p, a.0, a.1))
-    let y: Vec<u8> = std.bytes.of_str(p.about(b.0).prefix)
-    y.push_bytes(tail(p, b.0, b.1))
-    compare(x, y) is .Less
 }
 
 fn shelve(p: project.Program, units: Vec<u32>, run: (u64, u64), used: Vec<Vec<u32>>) -> Shelf {

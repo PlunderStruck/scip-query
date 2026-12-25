@@ -68,8 +68,13 @@ pub struct Table { first: u32, last: u32, end: u32, parent: u32, node: u32 }
 @derive(Copy)
 pub struct Import { specifier: u32, name: u64, node: u32 }
 
+/// A path of a module, once for every way that a file asks for it. The same path can lead to different files.
 @derive(Copy)
-pub struct Specifier { hash: u64, node: u32 }
+pub struct Specifier { hash: u64, node: u32, by: AskedBy }
+
+@derive(Copy, Eq)
+@repr(u8)
+pub enum AskedBy { Import, ImportCall, Require }
 
 @derive(Copy, Eq)
 @repr(u8)
@@ -133,6 +138,8 @@ pub struct Binder {
     /// Hash state to number unnamed nodes from, per declaration that holds some.
     places: Vec<u32>
     counts: Counts
+    /// For each module path and way to ask for it, its specifier, counted from 1.
+    asked: Counts
     prefix_hash: u32
     library: bool
     script: bool
@@ -225,14 +232,22 @@ pub fn hash_text(state: u32, text: [u8]) -> u32 {
 }
 pub const HASH_START: u32 = 0x811c9dc5
 
-/// Counters keyed by place and name.
+/// A number for each key, 0 at first. No key is 0.
 struct Counts { keys: Vec<u64>, values: Vec<u32>, used: u64 }
 
 fn Counts.new() -> Counts { Counts { keys: Vec.filled(64, 0), values: Vec.filled(64, 0), used: 0 } }
 
 /// How often `key` came before.
-@overflow(wrap)
+@inline
 fn Counts.next(mut c: Counts, key: u64) -> u32 {
+    let at = c.place(key)
+    let n = c.values[at]
+    c.values[at] = n + 1
+    n
+}
+
+/// Where the number of `key` stands.
+fn Counts.place(mut c: Counts, key: u64) -> u64 {
     if c.used * 2 >= c.keys.len() {
         let bigger = Counts { keys: Vec.filled(c.keys.len() * 4, 0), values: Vec.filled(c.keys.len() * 4, 0), used: c.used }
         for i in 0..c.keys.len() {
@@ -246,9 +261,7 @@ fn Counts.next(mut c: Counts, key: u64) -> u32 {
     }
     let at = c.slot(key)
     if c.keys[at] == 0 { c.keys[at] = key; c.used += 1 }
-    let n = c.values[at]
-    c.values[at] = n + 1
-    n
+    at
 }
 
 @overflow(wrap)
@@ -285,6 +298,7 @@ pub fn bind(src: [u8], tree: Tree, prefix: [u8], library: bool, script: bool) ->
         mentions: Vec.with_capacity(count / 4 + 8),
         places: [],
         counts: Counts.new(),
+        asked: Counts.new(),
         prefix_hash: hash_text(HASH_START, prefix),
         library,
         script,
@@ -314,7 +328,7 @@ pub fn bind(src: [u8], tree: Tree, prefix: [u8], library: bool, script: bool) ->
     c.place = b.place(Span { at: 0, len: 0 })
     b.children(s, tree.root, c)
     b.close(0)
-    b.resolve(s)
+    b.resolve(s, b.scopes())
     b.old_members(s)
     b.finish()
 }
@@ -334,23 +348,15 @@ fn Binder.open(mut b: Binder, parent: u32, node: u32) -> u32 {
 }
 fn Binder.close(mut b: Binder, table: u32) { b.b.tables[table.to_u64()].end = b.b.tables.len().to_u32() - 1 }
 
-/// Where names in scope start. Scopes are searched by name alone.
-@inline
-fn Bound.scope_slot(b: Bound, name: u64) -> u64 { name >> 8 & (b.slots.len() - 1) }
-/// Where members start. Thousands of objects may have the same keys, so their table counts too.
+/// Where the symbols start that `name` may have in `table`. Thousands of objects have the same keys, and thousands of
+/// functions of a bundled file the same variables.
 @inline @overflow(wrap)
-fn Bound.member_slot(b: Bound, table: u32, name: u64) -> u64 { ((name >> 8) ^ ((table.to_u64() + 1) * 0x9E3779B1)) & (b.slots.len() - 1) }
+fn Bound.slot_of(b: Bound, table: u32, name: u64) -> u64 { ((name >> 8) ^ ((table.to_u64() + 1) * 0x9E3779B1)) & (b.slots.len() - 1) }
 
 /// The symbol `name` has in `table`, or 0. One declared there comes before one that is imported.
 @inline
 pub fn Bound.find(b: Bound, table: u32, name: u64, on_class: bool) -> u32 {
-    let found = b.find_from(b.member_slot(table, name), table, name, on_class)
-    if found != 0 { found } else { b.find_from(b.scope_slot(name), table, name, on_class) }
-}
-
-@inline
-fn Bound.find_from(b: Bound, slot: u64, table: u32, name: u64, on_class: bool) -> u32 {
-    let at = b.slots[slot]
+    let at = b.slots[b.slot_of(table, name)]
     let imported: u32 = 0
     while at != 0 {
         let s = b.symbols[at.to_u64()]
@@ -369,7 +375,7 @@ fn Symbol.is_import(s: Symbol) -> bool { (s.flags & ALIAS) != 0 && s.first == 0 
 
 fn Binder.symbol(mut b: Binder, table: u32, name: u64, flags: u32) -> u32 {
     let id = b.b.symbols.len().to_u32()
-    let slot = if (flags & MEMBER) != 0 { b.b.member_slot(table, name) } else { b.b.scope_slot(name) }
+    let slot = b.b.slot_of(table, name)
     b.b.symbols.push(Symbol { name, flags, table, first: 0, last: 0, chain: b.b.slots[slot], sibling: 0, source: 0 })
     if table == 0 && (flags & EXPORTED) != 0 { b.b.is_module = true }
     if name != 0 { b.b.slots[slot] = id }
@@ -401,40 +407,6 @@ fn Binder.attach(mut b: Binder, symbol: u32, flags: u32, node: u32, name_node: u
 @inline
 fn Binder.mention(mut b: Binder, s: Source, node: u32, table: u32, meaning: u32) {
     b.mentions.push(Mention { node, table, meaning, name: hash_name(text(s.src, s.nodes[node.to_u64()])) })
-}
-
-/// The nearest thing around a name that it can stand for, or 0.
-@inline
-fn Bound.meant(b: Bound, m: Mention, meaning: u32) -> u32 {
-    let best: u32 = 0
-    let nearest: u32 = 0
-    let at = b.slots[b.scope_slot(m.name)]
-    while at != 0 {
-        let s = b.symbols[at.to_u64()]
-        if s.name == m.name && (s.flags & MEMBER) == 0 && (s.flags & (meaning | ALIAS)) != 0
-            && s.table <= m.table && (best == 0 || s.table > nearest || (s.table == nearest && !s.is_import())) && m.table <= b.tables[s.table.to_u64()].end {
-            best = at
-            nearest = s.table
-        }
-        at = s.chain
-    }
-    best
-}
-
-/// Find each mentioned name in the scopes around it.
-fn Binder.resolve(mut b: Binder, s: Source) {
-    for i in 0..b.mentions.len() {
-        let m = b.mentions[i]
-        let best = b.b.meant(m, m.meaning)
-        // A comment can say `Name` for what a value of that name makes, or is.
-        if best == 0 && b.script && m.meaning == TYPE {
-            best = b.b.meant(m, VALUE)
-            if best != 0 && b.is_its_own(s, best, m.node) { best = 0 }
-        }
-        b.b.of[m.node.to_u64()] = best
-        if (b.b.symbols[best.to_u64()].flags & (ALIAS | NEEDED)) == ALIAS && b.needs_it(s, m) { b.b.symbols[best.to_u64()].flags |= NEEDED }
-        if best == 0 { b.b.free.push(Free { node: m.node, name: m.name, meaning: m.meaning }) }
-    }
 }
 
 /// Whether a name stands in code that runs, rather than in a type, or is handed on.

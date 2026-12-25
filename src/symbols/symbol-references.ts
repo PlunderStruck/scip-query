@@ -1,4 +1,3 @@
-import { batches } from '../storage/db.js';
 import type { ScipDatabase } from '../storage/db.js';
 import type { SymbolMatch } from '../domain/types.js';
 import { createPerDbCache } from '../storage/per-db-cache.js';
@@ -124,14 +123,8 @@ function indexedNames(
     const companion = companionSymbol(symbol);
     if (companion) companions.set(companion, [...(companions.get(companion) ?? []), symbolId]);
   }
-  const names = [...companions.keys()];
-  for (const batch of batches(names)) {
-    for (const { id, symbol } of db.all<{ id: number; symbol: string }>(
-      `SELECT id, symbol FROM global_symbols WHERE symbol IN (${batch.map(() => '?').join(',')})`,
-      ...batch,
-    ))
-      for (const symbolId of companions.get(symbol)!) add(id, symbol, symbolId);
-  }
+  for (const [symbol, id] of db.symbolIds(companions.keys()))
+    for (const symbolId of companions.get(symbol)!) add(id, symbol, symbolId);
   return result;
 }
 
@@ -180,6 +173,28 @@ export function documentUses(db: ScipDatabase, documentId: number): readonly Doc
     }
     return uses;
   });
+}
+
+/** Calls of variables that hold what a property held, as after `const { onClick } = props`, as calls of the property. */
+export const relayedUses = (db: ScipDatabase, documentId: number): DocumentUse[] =>
+  db.all<DocumentUse>(
+    `SELECT g.symbol, r.line, r.char AS character, 'call' AS form, NULL AS owner
+       FROM relays r JOIN global_symbols g ON g.id = r.base_id WHERE r.document_id = ? ORDER BY r.line, r.char`,
+    documentId,
+  );
+
+/** The same for the calls of some properties, in the whole project. */
+export function relayedCalls(db: ScipDatabase, symbols: readonly NamedSymbol[]): Map<number, SymbolReference[]> {
+  const result = new Map<number, SymbolReference[]>();
+  for (const { id, ...call } of db.all<SymbolReference & { id: number }>(
+    `SELECT r.base_id AS id, d.relative_path AS file, r.document_id AS documentId, r.line, r.char AS character,
+            'call' AS form, NULL AS owner
+       FROM relays r JOIN documents d ON d.id = r.document_id
+      WHERE r.base_id IN (SELECT value FROM json_each(?)) ORDER BY file, r.line, character`,
+    JSON.stringify(symbols.map(({ symbolId }) => symbolId)),
+  ))
+    result.set(id, [...(result.get(id) ?? []), call]);
+  return result;
 }
 
 const DOCUMENT_USES = createPerDbCache<number, readonly DocumentUse[]>(1024);

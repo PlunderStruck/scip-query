@@ -5,6 +5,8 @@ import {
   type RefResult,
   type RelatedMember,
 } from '../../queries/navigation/refs.js';
+import type { ScipDatabase } from '../../storage/db.js';
+import { propertyFilledBy } from '../../symbols/place-lookup.js';
 import { resolveSymbol } from '../../symbols/symbol-lookup.js';
 import { lookupName, nameInFile } from '../../symbols/symbol-parser.js';
 import { option } from '../command-kit/command-spec-builders.js';
@@ -35,16 +37,16 @@ export const refsCommandDescriptor = queryCommand<References>(
   },
   {
     query: ({ db, args }) => {
-      const asked = stringArg(args, 0);
+      const asked = symbolAsked(db, args);
       return { all: refs(db, asked), possible: possibleRefs(db, asked), related: relatedMembers(db, asked) };
     },
     toJson: ({ all, possible, related }, { db, args }) => ({
-      ...withSymbolResolutionJson(db, stringArg(args, 0), all, 'references'),
+      ...withSymbolResolutionJson(db, symbolAsked(db, args), all, 'references'),
       possible: linesFromOne(possible),
       related: linesFromOne(related),
     }),
     text: ({ all, possible, related }, { db, args, opts }) => {
-      const asked = stringArg(args, 0);
+      const asked = symbolAsked(db, args);
       if (all.length + possible.length + related.length === 0) return [nothingAbout(db, asked, 'No references found.')];
       const limit = rowLimit(opts, USES);
       const { match } = resolveSymbol(db, asked);
@@ -55,6 +57,7 @@ export const refsCommandDescriptor = queryCommand<References>(
       return sections(
         [
           ...symbolNotice(db, asked),
+          ...(asked === stringArg(args, 0) ? [] : [`${stringArg(args, 0)} is run by who calls this:`]),
           ...(match
             ? [`${nameInFile(match.symbol)}  ${displayPathRange(match.relativePath, match.startLine, match.endLine)}`]
             : []),
@@ -72,10 +75,16 @@ export const refsCommandDescriptor = queryCommand<References>(
       );
     },
     after: ({ all }, { db, args }) => {
-      if (all.length === 0) failIfUnknown(db, stringArg(args, 0));
+      if (all.length === 0) failIfUnknown(db, symbolAsked(db, args));
     },
   },
 );
+
+/** Code without a name of its own is used through the property that it fills. */
+function symbolAsked(db: ScipDatabase, args: Parameters<typeof stringArg>[0]): string {
+  const asked = stringArg(args, 0);
+  return propertyFilledBy(db, asked)?.symbol ?? asked;
+}
 
 const isUse = ({ evidence }: RefResult): boolean => evidence !== 'indexed-definition';
 

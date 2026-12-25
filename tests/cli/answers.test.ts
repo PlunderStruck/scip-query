@@ -340,7 +340,8 @@ test('the code that refs prints is that of the lines it names, with the name in 
           const [, code] = /^\d+ {2}…?(.*?)…?$/.exec(text) ?? [];
           if (!file || !line || !code) continue;
           expect(files[file]!.split('\n')[line - 1]).toContain(code);
-          expect(code).toContain(name === 'constructor' ? 'new ' : name);
+          // `super(…)` uses the class above without naming it.
+          if (!code.includes('super(')) expect(code).toContain(name === 'constructor' ? 'new ' : name);
         }
       }),
     ),
@@ -380,9 +381,13 @@ test('an answer stays short however large the project is', async () => {
       ['code', `${MAIN}:1-5000`],
       ['doctor'],
     ];
-    const answers = await Promise.all(
-      questions.map(async (argv) => ({ argv, length: (await runCli(project, argv)).out.length })),
-    );
+    // All of them at once leave vitest no time to answer its own test process on a small machine.
+    const answers: { argv: string[]; length: number }[] = [];
+    const left = questions.values();
+    const askOn = async (): Promise<void> => {
+      for (const argv of left) answers.push({ argv, length: (await runCli(project, argv)).out.length });
+    };
+    await Promise.all(Array.from({ length: 4 }, askOn));
     // About 2,500 tokens, and 6,000 for somebody who asks for source.
     const tooLong = answers.filter(({ argv, length }) => length > (argv[0] === 'code' ? 25_000 : 10_000));
     expect(tooLong).toEqual([]);

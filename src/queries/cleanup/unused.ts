@@ -11,7 +11,7 @@ import { sourceRole } from '../../analysis/source-roles.js';
 import { reach } from '../../domain/reach.js';
 import { getSourceLines, hasSuppressionCommentCategory } from '../../source/source-text.js';
 import type { ScipDatabase } from '../../storage/db.js';
-import { namedFilePairs, projectImports, type FileImport } from '../../storage/file-imports.js';
+import { namedFilePairs, projectImports, unknownLoads, type FileImport } from '../../storage/file-imports.js';
 import { looseNames } from '../../storage/loose-names.js';
 import { fileOccurrences } from '../../storage/scip-occurrences.js';
 import { nameInFile } from '../../symbols/symbol-parser.js';
@@ -307,7 +307,10 @@ export class ProjectUse {
     const unused = this.judged.filter((file) => !reached.has(file));
     if (unused.length === 0) return new Map();
     const importing = new Set(this.#imports.map(({ file, line }) => `${file}:${line}`));
-    return fileMentions(this.db.config.projectRoot, unused, ({ file, line }) => importing.has(`${file}:${line}`));
+    // Plugins are often loaded by the name of their folder, which a setting holds.
+    const byFolder = unknownLoads(this.db).length > 0;
+    const isImport = ({ file, line }: Mention): boolean => importing.has(`${file}:${line}`);
+    return fileMentions(this.db.config.projectRoot, unused, isImport, { byFolder });
   }
 
   describe(file: string): UnusedFile {
@@ -629,15 +632,14 @@ export class ProjectUse {
 
   /** The symbols among these that code in use needs. */
   #used(symbols: readonly string[]): Set<string> {
-    return new Set(
-      this.db
-        .all<{ symbol: string }>(
-          `SELECT g.symbol FROM json_each(?) wanted JOIN global_symbols g ON g.symbol = wanted.value
-            WHERE EXISTS (SELECT 1 FROM mentions m WHERE m.symbol_id = g.id AND m.role = 0)`,
-          JSON.stringify(symbols),
-        )
-        .map(({ symbol }) => symbol),
+    const ids = this.db.symbolIds(symbols);
+    const rows = this.db.all<{ id: number }>(
+      `SELECT value AS id FROM json_each(?)
+        WHERE EXISTS (SELECT 1 FROM mentions m WHERE m.symbol_id = value AND m.role = 0)`,
+      JSON.stringify([...ids.values()]),
     );
+    const used = new Set(rows.map(({ id }) => id));
+    return new Set([...ids].filter(([, id]) => used.has(id)).map(([symbol]) => symbol));
   }
 
   /** Files whose module object itself is handed to other code, which can then read any export. */

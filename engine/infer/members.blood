@@ -129,10 +129,10 @@ fn Checker.property_on(mut c: Checker, p: project.Program, t: u32, name: u64, re
     let known = c.prop_ids.get(key)
     if known != MISSING { return known }
     if !c.enter() { return UNSURE_PROP }
-    let before = c.cut
+    let around = c.begin()
     let id = c.find_property(p, t, name, receiver)
+    if c.finish(around) { c.prop_ids.put(key, id) }
     c.leave()
-    if c.cut == before { c.prop_ids.put(key, id) }
     id
 }
 
@@ -371,7 +371,9 @@ fn Checker.computed_member(mut c: Checker, p: project.Program, unit: u32, id: u3
 /// What a type parameter, or a type waiting for one, is known to be at least.
 pub fn Checker.bound(mut c: Checker, p: project.Program, t: u32) -> u32 {
     if !c.enter() { return UNSURE }
+    let around = c.begin()
     let out = c.bound_here(p, t)
+    let _ = c.finish(around)
     c.leave()
     out
 }
@@ -383,11 +385,11 @@ fn Checker.bound_here(mut c: Checker, p: project.Program, t: u32) -> u32 {
             let id = kid(p, n.a, d.node, .Constraint)
             if id == 0 { return UNKNOWN }
             let key = mix(pair(n.a, n.b), 991)
-            if c.busy.get(key) == 1 { c.cut += 1; return UNSURE }
-            c.busy.put(key, 1)
+            if c.waits_for(key) { return UNSURE }
+            c.open(key)
             let b = c.written(p, n.a, id, 0)
             let f = c.force(p, b)
-            c.busy.put(key, 0)
+            c.close(key)
             if node_of(p, n.a, up(p, n.a, d.node)).kind is .MappedType { return if c.at(f).is_ is .Union | .Text { f } else { UNSURE } }
             f
         }
@@ -512,9 +514,11 @@ fn Checker.bases(mut c: Checker, p: project.Program, unit: u32, symbol: u32, arg
     if known != MISSING { return c.taken(known) }
     let out: Vec<u32> = []
     // A class whose base mentions the class itself.
-    if c.busy.get(key) == 1 { c.cut += 1; return out }
-    c.busy.put(key, 1)
-    let before = c.cut
+    if c.waits_for(key) || !c.enter() { return out }
+    c.open(key)
+    let around = c.begin()
+    let whole = p.home(project.Ref { unit, symbol })
+    let looped = c.is_looped(p, whole)
     for r in c.each_place(p, unit, symbol) {
         let at = symbol_of(p, r).first
         while at != 0 {
@@ -526,8 +530,11 @@ fn Checker.bases(mut c: Checker, p: project.Program, unit: u32, symbol: u32, arg
                     if (node_of(p, r.unit, h).flags & ts.GLOBAL) != 0 { continue }
                     let e = node_of(p, r.unit, h).first
                     while e != 0 {
-                        let b = if k is .Interface { c.written(p, r.unit, e, m) } else { c.base_instance(p, r.unit, e, m) }
-                        out.push(c.force(p, b))
+                        // One that is built on itself takes nothing from there.
+                        if !looped || !leads_to(p, r.unit, e, whole) {
+                            let b = if k is .Interface { c.written(p, r.unit, e, m) } else { c.base_instance(p, r.unit, e, m) }
+                            out.push(c.force(p, b))
+                        }
                         e = node_of(p, r.unit, e).next
                     }
                 }
@@ -542,9 +549,65 @@ fn Checker.bases(mut c: Checker, p: project.Program, unit: u32, symbol: u32, arg
             if made != MISSING { out.push(made) }
         }
     }
-    c.busy.put(key, 0)
-    if c.cut == before { let list = c.list(out); c.name_lists.put(key, list) }
+    c.close(key)
+    if c.finish(around) { let list = c.list(out); c.name_lists.put(key, list) }
+    c.leave()
     out
+}
+
+/// Whether a class or interface is built on itself, through whatever stands between. It is an error, but one that
+/// `declare module 'x' { interface A extends A {} }` makes easily.
+fn Checker.is_looped(mut c: Checker, p: project.Program, r: project.Ref) -> bool {
+    let key = mix(pair(r.unit, r.symbol), 0x100B)
+    let known = c.symbol_types.get(key)
+    if known != MISSING { return known == 1 }
+    let looped = false
+    for e in heritage_of(p, r) { if leads_to(p, e.unit, e.node, r) { looped = true; break } }
+    c.symbol_types.put(key, if looped { 1 } else { 0 })
+    looped
+}
+
+@derive(Copy)
+struct Named { unit: u32, node: u32 }
+
+/// The names after `extends` in every declaration of a class or interface.
+fn heritage_of(p: project.Program, r: project.Ref) -> Vec<Named> {
+    let out: Vec<Named> = []
+    for place in p.places(r) {
+        let at = symbol_of(p, place).first
+        while at != 0 {
+            let d = decl_of(p, place.unit, at)
+            if node_of(p, place.unit, d.node).kind is .Class | .ClassExpression | .Interface {
+                for h in kids(p, place.unit, d.node, .Heritage) {
+                    if (node_of(p, place.unit, h).flags & ts.GLOBAL) != 0 { continue }
+                    let e = node_of(p, place.unit, h).first
+                    while e != 0 { out.push(Named { unit: place.unit, node: e }); e = node_of(p, place.unit, e).next }
+                }
+            }
+            at = d.next
+        }
+    }
+    out
+}
+
+/// Whether what a name after `extends` stands for is `target`, or is built on it.
+fn leads_to(p: project.Program, unit: u32, node: u32, target: project.Ref) -> bool {
+    let seen: Vec<project.Ref> = []
+    let open: Vec<Named> = [Named { unit, node }]
+    while (try open.pop()).ok() is .Some(e) {
+        let name = kid(p, e.unit, e.node, .Name)
+        if name == 0 { name = kid(p, e.unit, e.node, .Expr) }
+        if name == 0 { continue }
+        if p.path(e.unit, name) is .Some(r) {
+            if r.symbol == 0 { continue }
+            let whole = p.home(r)
+            if whole == target { return true }
+            if seen.contains(whole) { continue }
+            seen.push(whole)
+            for next in heritage_of(p, whole) { open.push(next) }
+        }
+    }
+    false
 }
 
 /// Instances of the class an `extends` clause names.
@@ -741,13 +804,13 @@ pub fn Checker.index_type(mut c: Checker, p: project.Program, t0: u32, by: u32) 
     let key = mix(t.to_u64() + 1, by.to_u64() + 0x1D00)
     let known = c.symbol_types.get(key)
     if known != MISSING { return if known == NONE { MISSING } else { known } }
-    if c.busy.get(key) == 1 || !c.enter() { c.cut += 1; return MISSING }
-    c.busy.put(key, 1)
-    let before = c.cut
+    if c.waits_for(key) || !c.enter() { return MISSING }
+    c.open(key)
+    let around = c.begin()
     let v = c.find_index_type(p, t, by)
-    c.busy.put(key, 0)
+    c.close(key)
+    if c.finish(around) { c.symbol_types.put(key, if v == MISSING { NONE } else { v }) }
     c.leave()
-    if c.cut == before { c.symbol_types.put(key, if v == MISSING { NONE } else { v }) }
     v
 }
 /// Remembers that there is no index signature.
@@ -854,13 +917,14 @@ pub fn Checker.names_of(mut c: Checker, p: project.Program, t0: u32) -> u32 {
     let known = c.name_lists.get(key)
     if known != MISSING { return known }
     if !c.enter() { return MISSING }
-    let before = c.cut
+    let around = c.begin()
     let out: Vec<u32> = []
     let sure = c.gather_names(p, t, mut out)
+    let final_ = c.finish(around)
     c.leave()
     if !sure { return MISSING }
     let list = c.list(out)
-    if c.cut == before { c.name_lists.put(key, list) }
+    if final_ { c.name_lists.put(key, list) }
     list
 }
 
@@ -1001,19 +1065,19 @@ pub fn Checker.type_of_prop(mut c: Checker, p: project.Program, id: u32) -> u32 
     if id == UNSURE_PROP || id == ABSENT { return UNSURE }
     if id == ANY_PROP { return ANY }
     let q = c.props[id.to_u64()]
-    if q.value == WORKING { c.cut += 1; return UNSURE }
+    if q.value > WORKING && q.value <= WORKING + DEEPEST.to_u32() { c.rest_on((q.value - WORKING).to_u64()); return UNSURE }
     if q.value != MISSING { return q.value }
     if !c.enter() { return UNSURE }
-    let before = c.cut
-    c.props[id.to_u64()].value = WORKING
+    let around = c.begin()
+    c.props[id.to_u64()].value = WORKING + c.depth.to_u32()
     let t = c.prop_type(p, q)
     if q.optional && !(q.how is .Mapped && q.c == 1) && t != UNSURE { t = c.union_of(t, UNDEFINED) }
+    c.props[id.to_u64()].value = if c.finish(around) { t } else { MISSING }
     c.leave()
-    c.props[id.to_u64()].value = if c.cut == before { t } else { MISSING }
     t
 }
-/// A property whose type is being worked out right now.
-const WORKING: u32 = 0xFFFFFFFE
+/// Stands for a type that is being worked out right now, together with how deep that started.
+const WORKING: u32 = 0xFFFF0000
 
 fn Checker.prop_type(mut c: Checker, p: project.Program, q: Prop) -> u32 {
     match q.how {

@@ -2,19 +2,18 @@
 import { classifyFile } from '../domain/file-kind.js';
 import type { SymbolMatch } from '../domain/types.js';
 import type { ScipDatabase } from '../storage/db.js';
-import { dispatchImplementations } from './dispatch-declarations.js';
+import { codeRunningFor, runningFor, type FillingCode } from './dispatch-declarations.js';
 import { contentsOf, goesOn, placeOfSymbol, runIn, type Contents } from './place-contents.js';
-import { isWithin, type Place } from './places.js';
+import { isWithin, placesOf, type Place } from './places.js';
 import { StepList, type Steps } from './steps.js';
 import { declarationsNamed, packageOf } from './symbol-lookup.js';
-import { isAccessor, nameInFile } from './symbol-parser.js';
+import { isAccessor, isKey, isMember, nameInFile } from './symbol-parser.js';
 import { isInvocation, type DocumentUse } from './symbol-references.js';
 
 /** More classes than this behind one interface say nothing about where a call goes. */
 const FEW = 3;
 /** The package that brings what every program has, such as `Map`. */
 const STANDARD = 'typescript';
-const MEMBER = /#[^#/]+$/;
 
 /**
  * What places call, hand on and hold, in the order of the code. `whole` also counts the methods of a class, which making
@@ -28,6 +27,8 @@ export function stepsBelow(db: ScipDatabase, places: readonly Place[], { whole =
 
 interface Found {
   steps: StepList;
+  /** Members it calls, whatever runs for them. */
+  called: Place[];
   packages: Set<string>;
   /** Symbols of values, with their names. */
   values: Map<string, string>;
@@ -36,8 +37,9 @@ interface Found {
 class Below {
   /** What the project declares of all that is used. */
   readonly #declared: ReadonlyMap<string, SymbolMatch>;
-  /** Members of classes that may run for a member of an interface or base class. */
+  /** What may run for a member of an interface or base class, or for a property that holds a function. */
   readonly #behind: ReadonlyMap<number, readonly SymbolMatch[]>;
+  readonly #codeBehind: ReadonlyMap<number, readonly FillingCode[]>;
   readonly #madeAtStart: ReadonlySet<string>;
 
   constructor(
@@ -48,30 +50,35 @@ class Below {
     const uses = [...contents.values()].flatMap(({ direct }) => direct);
     const called = new Set(uses.filter(({ form }) => isInvocation(form)).map(({ symbol }) => symbol));
     this.#declared = declarationsNamed(db, [...new Set(uses.map(({ symbol }) => symbol))]);
-    const open = [
+    const members = [
       ...places.flatMap(({ symbol }) => symbol ?? []),
       ...[...called].flatMap((name) => this.#declared.get(name) ?? []),
-    ].filter(({ symbol }) => MEMBER.test(symbol));
-    this.#behind = dispatchImplementations(db, [...new Map(open.map((one) => [one.symbolId, one])).values()]);
+    ].filter(({ symbol }) => isMember(symbol));
+    const open = [...new Map(members.map((one) => [one.symbolId, one])).values()];
+    this.#behind = runningFor(db, open);
+    this.#codeBehind = codeRunningFor(db, open);
     this.#madeAtStart = madeAtStart(db, [...this.#declared.values()]);
   }
 
   of(from: Place): Steps {
     const { parts, direct } = this.contents.get(from.id)!;
-    const found: Found = { steps: new StepList(), packages: new Set(), values: new Map() };
+    const found: Found = { steps: new StepList(), called: [], packages: new Set(), values: new Map() };
     const site = (line: number): { file: string; line: number } => ({ file: from.file, line });
     for (const part of parts) found.steps.add({ to: part, relationship: 'part', site: site(part.startLine) });
     // Nothing in an interface runs, but what stands behind it does.
-    if (from.symbol && !from.isFunction && MEMBER.test(from.symbol.symbol))
+    if (from.symbol && !from.isFunction && isMember(from.symbol.symbol))
       for (const to of this.#running(from.symbol, from))
         found.steps.add({ to, relationship: 'possible-call', site: site(from.startLine) });
     for (const use of direct) this.#follow(use, from, found);
     const steps = found.steps.all;
     // `api.load()` names `api` on the way to `load`.
-    const reached = steps.filter(({ relationship }) => relationship !== 'use');
+    const reached = [...found.called, ...steps.flatMap(({ to, relationship }) => (relationship === 'use' ? [] : [to]))];
     return {
       steps: steps
-        .filter(({ to, relationship }) => relationship !== 'use' || !reached.some((one) => isWithin(one.to, to)))
+        .filter(
+          ({ to, relationship }) =>
+            relationship !== 'use' || to.isFunction || !reached.some((one) => isWithin(one, to)),
+        )
         .sort((left, right) => left.site.line - right.site.line),
       packages: [...found.packages].sort(),
       values: [...found.values].filter(([symbol]) => this.#madeAtStart.has(symbol)).map(([, name]) => name),
@@ -92,14 +99,22 @@ class Below {
     else if (form === 'reference' || form === 'key') this.#name(use, to, from, found);
   }
 
-  #call({ symbol, line }: DocumentUse, match: SymbolMatch, to: Place, from: Place, { steps }: Found): void {
+  #call({ symbol, line }: DocumentUse, match: SymbolMatch, to: Place, from: Place, { steps, called }: Found): void {
+    called.push(to);
     const site = { file: from.file, line };
     const others = [...this.#running(match, from, FEW + 1)];
     const some = others.length <= FEW;
-    if (to.isFunction || others.length === 0 || !some) {
-      const open = others.length > 0 || Boolean(this.#behind.get(match.symbolId)?.length);
-      steps.add({ to, relationship: open ? 'possible-call' : 'call', site });
+    const behind = [this.#behind, this.#codeBehind].reduce(
+      (all, one) => all + (one.get(match.symbolId)?.length ?? 0),
+      0,
+    );
+    // What the key of an object holds stands right there.
+    if (isKey(symbol) && behind === 1 && others.length === 1) {
+      steps.add({ to: others[0]!, relationship: 'call', site });
+      return;
     }
+    if (to.isFunction || others.length === 0 || !some)
+      steps.add({ to, relationship: behind > 0 ? 'possible-call' : 'call', site });
     if (!some) return;
     const through = nameInFile(symbol).replace(/\.[^.]+$/, '');
     for (const one of others) steps.add({ to: one, relationship: 'possible-call', site, through });
@@ -117,12 +132,23 @@ class Below {
   /** What may run for a member, up to a number of places. */
   *#running(match: SymbolMatch, from: Place, most = Infinity): Generator<Place> {
     let found = 0;
-    for (const one of this.#behind.get(match.symbolId) ?? []) {
+    for (const place of this.#allRunning(match)) {
       if (found === most) return;
-      const place = placeOfSymbol(this.db, one);
-      if (!place.isFunction || (isTest(place.file) && !isTest(from.file))) continue;
+      if (isWithin(place, from) || (isTest(place.file) && !isTest(from.file))) continue;
       found += 1;
       yield place;
+    }
+  }
+
+  *#allRunning({ symbolId }: SymbolMatch): Generator<Place> {
+    for (const one of this.#behind.get(symbolId) ?? []) {
+      const place = placeOfSymbol(this.db, one);
+      // A property that holds what another one held is only on the way, and `const save = debounce(…)` is a function too.
+      if (place.isFunction || !isMember(one.symbol)) yield place;
+    }
+    for (const { documentId, file, ...at } of this.#codeBehind.get(symbolId) ?? []) {
+      const place = placesOf(this.db, documentId, file).given(at);
+      if (place) yield place;
     }
   }
 }

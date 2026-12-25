@@ -9,7 +9,6 @@ import { createPerDbCache } from '../storage/per-db-cache.js';
 import { isFunctionLikeSymbol, leafName, leafSuffix, parentTypeName } from './symbol-parser.js';
 
 interface DefinitionRow extends Required<SymbolMatch> {
-  kind: number | null;
   documentation: string | null;
   enclosingSymbol: string | null;
   exported: number | null;
@@ -32,7 +31,7 @@ export function definitionsWhere(
     .all<DefinitionRow>(
       `SELECT gs.id AS symbolId, gs.symbol, der.document_id AS documentId, d.relative_path AS relativePath,
               der.start_line AS startLine, der.start_char AS startChar, der.end_line AS endLine, der.end_char AS endChar,
-              gs.kind, gs.documentation, gs.enclosing_symbol AS enclosingSymbol, der.exported
+              gs.documentation, gs.enclosing_symbol AS enclosingSymbol, der.exported
          FROM defn_enclosing_ranges der
          JOIN documents d ON d.id = der.document_id
          JOIN global_symbols gs ON gs.id = der.symbol_id

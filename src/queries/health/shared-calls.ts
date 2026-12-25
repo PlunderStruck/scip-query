@@ -86,14 +86,13 @@ interface WeighedCall {
 
 function weighedCalls(db: ScipDatabase, calls: ReadonlySet<string>): WeighedCall[] {
   const { all } = db.get<{ all: number }>('SELECT COUNT(*) AS "all" FROM chunks')!;
-  return [...calls]
-    .flatMap((symbol) => {
-      const row = db.get<{ symbolId: number; places: number }>(
-        `SELECT id AS symbolId, (SELECT COUNT(*) FROM mentions WHERE symbol_id = gs.id AND role = 0) AS places
-           FROM global_symbols gs WHERE symbol = ?`,
-        symbol,
-      );
-      return row ? { symbol, ...row, weight: Math.log(1 + all / Math.max(1, row.places)) } : [];
+  return [...db.symbolIds(calls)]
+    .map(([symbol, symbolId]) => {
+      const { places } = db.get<{ places: number }>(
+        'SELECT COUNT(*) AS places FROM mentions WHERE symbol_id = ? AND role = 0',
+        symbolId,
+      )!;
+      return { symbol, symbolId, places, weight: Math.log(1 + all / Math.max(1, places)) };
     })
     .sort((left, right) => right.weight - left.weight);
 }

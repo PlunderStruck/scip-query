@@ -35,7 +35,7 @@ export function verifyCleanup(
   const edits = removalEdits(db, plan);
   const gone = goneNames(db, plan, edits);
   const atRisk = filesAtRisk(db, edits, gone).filter((file) => COMPILED.test(file));
-  const dangling = atRisk.length === 0 ? [] : danglingNames(projectRoot, edits, atRisk, gone);
+  const dangling = atRisk.length === 0 ? [] : danglingNames(projectRoot, edits, atRisk, tsconfigs(db), gone);
   const others = [...edits.keys()].filter((file) => !COMPILED.test(file));
   const available = others.length === 0 ? [] : detectCheckers(projectRoot);
   const checkers = checkWithTools(projectRoot, edits, available);
@@ -45,6 +45,14 @@ export function verifyCleanup(
     verification: { ok, editedFiles: edits.size, checkedFiles: atRisk.length, dangling, checkers, unchecked },
     edits,
   };
+}
+
+/** The tsconfig that each file goes by. */
+function tsconfigs(db: ScipDatabase): Map<string, string> {
+  const rows = db.all<{ file: string; settings: string }>(
+    'SELECT relative_path AS file, settings FROM documents WHERE settings IS NOT NULL',
+  );
+  return new Map(rows.map(({ file, settings }) => [file, settings]));
 }
 
 /** The edits as a patch for `git apply`. */

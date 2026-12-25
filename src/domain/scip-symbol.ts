@@ -256,6 +256,13 @@ export const UNNAMED = /^(?:(?:object|type)Literal\$?\d*|\{\d+\})$/;
 /** A symbol that is a member of such an object. */
 export const UNNAMED_MEMBER = /(?:objectLiteral\$?\d*|\{\d+\}):[^/#]+$/;
 
+/** Whether a symbol is the key of an object, as `load` in `{ load: () => … }`. */
+export const isKey = (symbol: string): boolean => /\$\d+:$/.test(symbol);
+
+/** Whether calling a symbol may run something else: members of classes and types, and keys of objects. */
+export const isMember = (symbol: string): boolean =>
+  /#[^#/]+$/.test(symbol) || /typeLiteral\$?\d*:[^/#]+$/.test(symbol) || isKey(symbol);
+
 function shortDescriptorName(desc: ScipDescriptor): string {
   const name = desc.suffix === 'namespace' ? stripSourceExtension(desc.name) : desc.name;
   if (!name) return '';

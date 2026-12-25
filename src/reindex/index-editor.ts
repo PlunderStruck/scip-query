@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { lookupName } from '../domain/scip-symbol.js';
 import { INDEX_RECORD_TABLES } from '../storage/index-record.js';
 import { renumberChunk } from '../storage/occurrence-blobs.js';
+import { symbolHash } from '../storage/symbol-hash.js';
 import type { DeclaredSymbol, DocumentImport, DocumentRows } from './document-rows.js';
 import { closeSharedDatabase } from './index-store.js';
 
@@ -71,7 +72,7 @@ export class IndexEditor {
     });
     const documentId = this.nextDocument++;
     const own = document.own === null ? null : ids[document.own];
-    documentRow.run(documentId, document.path, document.language, null, null, own, null);
+    documentRow.run(documentId, document.path, document.language, null, null, own, null, null);
     if (document.imports.length) this.imports.push({ document: documentId, imports: document.imports });
     const { bodies } = document;
     for (let at = 0; at < bodies.length; at += 5)
@@ -107,24 +108,23 @@ export class IndexEditor {
     const source = new Database(from, { readonly: true });
     try {
       const read = prepareReads(source);
-      const ids = new Map<number, number>();
+      const idOf = this.translation(read);
       const rows = source
         .prepare(
-          `SELECT id, relative_path AS path, language, hash, face, symbol_id AS symbol, loose FROM documents
+          `SELECT id, relative_path AS path, language, hash, face, symbol_id AS symbol, loose, settings FROM documents
            WHERE hash IS ${documents === 'engine' ? 'NOT NULL' : 'NULL'}`,
         )
         .all() as DocumentRow[];
-      for (const row of rows) this.adoptDocument(row, read, ids);
+      for (const row of rows) this.adoptDocument(row, read, idOf);
     } finally {
       source.close();
     }
   }
 
-  private adoptDocument(row: DocumentRow, read: Reads, ids: Map<number, number>): void {
-    this.take(row.path);
-    this.indexed.add(row.path);
-    const { documentRow, body, chunk, mention, declare, functionRow, keyedCall, importRow, override } = this.statements;
-    const idOf = (id: number): number => {
+  /** The number a symbol of another index database has in this one. */
+  private translation(read: Reads): (id: number) => number {
+    const ids = new Map<number, number>();
+    return (id) => {
       let known = ids.get(id);
       if (known === undefined) {
         const [symbol, ...declared] = read.symbol.get(id) as [string, ...SymbolColumns];
@@ -133,9 +133,21 @@ export class IndexEditor {
       }
       return known;
     };
-    const idIfAny = (id: number | null): number | null => id && idOf(id);
+  }
+
+  private adoptDocument(row: DocumentRow, read: Reads, idOf: (id: number) => number): void {
+    this.take(row.path);
+    this.indexed.add(row.path);
     const documentId = this.nextDocument++;
-    documentRow.run(documentId, row.path, row.language, row.hash, row.face, idIfAny(row.symbol), row.loose);
+    const { path, language, hash, face, symbol, loose, settings } = row;
+    this.statements.documentRow.run(documentId, path, language, hash, face, symbol && idOf(symbol), loose, settings);
+    this.adoptRows(row, documentId, read, idOf);
+    this.adoptChunks(row, documentId, read, idOf);
+  }
+
+  private adoptRows(row: DocumentRow, documentId: number, read: Reads, idOf: (id: number) => number): void {
+    const { body, functionRow, keyedCall, importRow, override, fill, relay } = this.statements;
+    const idIfAny = (id: number | null): number | null => id && idOf(id);
     for (const [symbol, ...range] of read.bodies.all(row.id) as number[][])
       body.run(documentId, idOf(symbol!), ...range);
     for (const [symbol, ...rest] of read.functions.all(row.id) as [number | null, ...unknown[]][])
@@ -145,6 +157,14 @@ export class IndexEditor {
       importRow.run(documentId, idIfAny(target), ...rest);
     for (const [base, member, line] of read.overrides.all(row.id) as [number, number, number][])
       override.run(idIfAny(base), idIfAny(member), documentId, line);
+    for (const [base, value, ...at] of read.fills.all(row.id) as [number, number, ...number[]][])
+      fill.run(idOf(base), idIfAny(value), documentId, ...at);
+    for (const [base, ...at] of read.relays.all(row.id) as [number, ...number[]][])
+      relay.run(idOf(base), documentId, ...at);
+  }
+
+  private adoptChunks(row: DocumentRow, documentId: number, read: Reads, idOf: (id: number) => number): void {
+    const { chunk, mention, declare } = this.statements;
     for (const stored of read.chunks.all(row.id) as ChunkRow[]) {
       const chunkId = this.nextChunk++;
       const occurrences = renumberChunk(stored.occurrences, idOf);
@@ -210,9 +230,10 @@ export class IndexEditor {
   }
 
   private symbolId(symbol: string, columns: SymbolColumns): number {
-    const known = this.statements.findSymbol.get(symbol) as number | undefined;
+    const hash = symbolHash(symbol);
+    const known = this.statements.findSymbol.get(hash, symbol) as number | undefined;
     if (known !== undefined) return known;
-    this.statements.insertSymbol.run(this.nextSymbol, symbol, ...columns);
+    this.statements.insertSymbol.run(this.nextSymbol, symbol, hash, ...columns);
     return this.nextSymbol++;
   }
 
@@ -226,7 +247,15 @@ export class IndexEditor {
     for (const symbol of mentions.all(id) as number[]) this.touched.add(symbol);
     this.db.prepare('DELETE FROM mentions WHERE chunk_id IN (SELECT id FROM chunks WHERE document_id = ?)').run(id);
     this.db.prepare('DELETE FROM chunks WHERE document_id = ?').run(id);
-    for (const table of ['defn_enclosing_ranges', 'functions', 'keyed_calls', 'imports', 'overrides'])
+    for (const table of [
+      'defn_enclosing_ranges',
+      'functions',
+      'keyed_calls',
+      'imports',
+      'overrides',
+      'fills',
+      'relays',
+    ])
       this.db.prepare(`DELETE FROM ${table} WHERE document_id = ?`).run(id);
     this.db.prepare('DELETE FROM documents WHERE id = ?').run(id);
     return true;
@@ -247,6 +276,7 @@ interface DocumentRow {
   face: number | null;
   symbol: number | null;
   loose: string | null;
+  settings: string | null;
 }
 
 interface ChunkRow {
@@ -257,13 +287,12 @@ interface ChunkRow {
   occurrences: Uint8Array;
 }
 
-/** What people call the symbol, and what its declaration says: documentation, kind and enclosing symbol. */
-type SymbolColumns = [string | null, string | null, number | null, string | null];
+/** What people call the symbol, and what its declaration says: documentation and enclosing symbol. */
+type SymbolColumns = [string | null, string | null, string | null];
 
 const symbolColumns = (name: string | null, declared: DeclaredSymbol | null | undefined): SymbolColumns => [
   name,
   declared?.documentation ?? null,
-  declared?.kind ?? null,
   declared?.enclosingSymbol ?? null,
 ];
 
@@ -271,14 +300,15 @@ const FUNCTION_COLUMNS =
   'name, start_line, start_char, end_line, end_char, traits, cyclomatic, cognitive, tokens, whole_hash, body_hash, shape_hash, points, sketch';
 const KEYED_COLUMNS = 'start_line, start_char, end_line, end_char, name, key, hands';
 const IMPORT_COLUMNS = 'line, form, types_only, leads, specifier, probed';
+const FILL_COLUMNS = 'line, char, end_line, end_char';
 const places = (columns: string): string => columns.replaceAll(/\w+/g, '?');
 
 type Statements = ReturnType<typeof prepareStatements>;
 
 const prepareStatements = (db: Database.Database) => ({
   documentRow: db.prepare(
-    `INSERT INTO documents (id, relative_path, language, hash, face, symbol_id, loose)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO documents (id, relative_path, language, hash, face, symbol_id, loose, settings)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ),
   chunk: db.prepare(
     `INSERT INTO chunks (id, document_id, chunk_index, start_line, end_line, occurrences) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -296,24 +326,24 @@ const prepareStatements = (db: Database.Database) => ({
     `INSERT INTO imports (document_id, target_id, ${IMPORT_COLUMNS}) VALUES (?, ?, ${places(IMPORT_COLUMNS)})`,
   ),
   override: db.prepare('INSERT INTO overrides (base_id, member_id, document_id, line) VALUES (?, ?, ?, ?)'),
-  findSymbol: db.prepare('SELECT id FROM global_symbols WHERE symbol = ?').pluck(),
+  fill: db.prepare(`INSERT INTO fills (base_id, value_id, document_id, ${FILL_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)`),
+  relay: db.prepare('INSERT INTO relays (base_id, document_id, line, char) VALUES (?, ?, ?, ?)'),
+  findSymbol: db.prepare('SELECT id FROM global_symbols WHERE hash = ? AND symbol = ?').pluck(),
   insertSymbol: db.prepare(
-    `INSERT INTO global_symbols (id, symbol, display_name, documentation, kind, enclosing_symbol)
+    `INSERT INTO global_symbols (id, symbol, hash, display_name, documentation, enclosing_symbol)
      VALUES (?, ?, ?, ?, ?, ?)`,
   ),
   declare: db.prepare(
-    'UPDATE global_symbols SET display_name = ?, documentation = ?, kind = ?, enclosing_symbol = ? WHERE id = ?',
+    'UPDATE global_symbols SET display_name = ?, documentation = ?, enclosing_symbol = ? WHERE id = ?',
   ),
-  undeclare: db.prepare(
-    'UPDATE global_symbols SET documentation = NULL, kind = NULL, enclosing_symbol = NULL WHERE id = ?',
-  ),
+  undeclare: db.prepare('UPDATE global_symbols SET documentation = NULL, enclosing_symbol = NULL WHERE id = ?'),
 });
 
 type Reads = ReturnType<typeof prepareReads>;
 
 const prepareReads = (db: Database.Database) => ({
   symbol: db
-    .prepare('SELECT symbol, display_name, documentation, kind, enclosing_symbol FROM global_symbols WHERE id = ?')
+    .prepare('SELECT symbol, display_name, documentation, enclosing_symbol FROM global_symbols WHERE id = ?')
     .raw(),
   bodies: db
     .prepare(
@@ -325,6 +355,8 @@ const prepareReads = (db: Database.Database) => ({
   keyedCalls: db.prepare(`SELECT ${KEYED_COLUMNS} FROM keyed_calls WHERE document_id = ? ORDER BY id`).raw(),
   imports: db.prepare(`SELECT target_id, ${IMPORT_COLUMNS} FROM imports WHERE document_id = ? ORDER BY id`).raw(),
   overrides: db.prepare('SELECT base_id, member_id, line FROM overrides WHERE document_id = ?').raw(),
+  fills: db.prepare(`SELECT base_id, value_id, ${FILL_COLUMNS} FROM fills WHERE document_id = ?`).raw(),
+  relays: db.prepare('SELECT base_id, line, char FROM relays WHERE document_id = ?').raw(),
   chunks: db.prepare(
     `SELECT id, chunk_index AS position, start_line AS startLine, end_line AS endLine, occurrences FROM chunks
      WHERE document_id = ? ORDER BY chunk_index`,

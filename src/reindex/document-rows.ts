@@ -19,7 +19,6 @@ export interface DocumentRows {
 
 export interface DeclaredSymbol {
   documentation: string | null;
-  kind?: number;
   enclosingSymbol?: string;
 }
 

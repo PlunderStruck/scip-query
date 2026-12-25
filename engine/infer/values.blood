@@ -25,10 +25,10 @@ pub fn Checker.value_of(mut c: Checker, p: project.Program, given: project.Ref) 
     let key = mix(pair(r.unit, r.symbol), 0xABCD)
     let known = c.symbol_types.get(key)
     if known != MISSING { return known }
-    if c.busy.get(key) == 1 { c.cut += 1; return UNSURE }
-    if !c.enter() { return UNSURE }
-    c.busy.put(key, 1)
-    let before = c.cut
+    let fuel = c.fuel
+    if c.waits_for(key) || !c.enter() { return UNSURE }
+    c.open(key)
+    let around = c.begin()
     let t = UNSURE
     let done = false
     for place in p.places(r) {
@@ -46,9 +46,9 @@ pub fn Checker.value_of(mut c: Checker, p: project.Program, given: project.Ref) 
             at = d.next
         }
     }
-    c.busy.put(key, 0)
+    c.close(key)
+    if c.finish(around) { c.symbol_types.put(key, t) } else if c.gave_up(fuel) { c.symbol_types.put(key, UNSURE) }
     c.leave()
-    if c.cut == before { c.symbol_types.put(key, t) }
     t
 }
 
@@ -87,7 +87,7 @@ fn Checker.variable_type(mut c: Checker, p: project.Program, r: project.Ref, id:
         // `const key = Symbol()` is that one symbol.
         if fixed { return if t == ES_SYMBOL && node_of(p, r.unit, init).kind is .Call { c.make(.Unique, false, r.unit, r.symbol, 0) } else { t } }
         if t is UNDEFINED | NULL { return c.assigned_type(p, r, t) }
-        return c.widen(t)
+        return c.stored(p, r.unit, init, t)
     }
     let loop_ = up(p, r.unit, list)
     match node_of(p, r.unit, loop_).kind {
@@ -132,7 +132,7 @@ fn Checker.assigned_type(mut c: Checker, p: project.Program, r: project.Ref, sta
         c.settle_around(p, r.unit, values[i])
         let t = c.type_of(p, r.unit, values[i])
         // `top = top.next` says nothing the others do not.
-        if t == UNSURE { unknown = true } else { out.push(c.widen(t)) }
+        if t == UNSURE { unknown = true } else { out.push(c.stored(p, r.unit, values[i], t)) }
     }
     if unknown && (out.len() == 0 || (out.len() == 1 && out[0] is UNDEFINED | NULL)) { UNSURE } else { c.union(out) }
 }
@@ -265,13 +265,13 @@ pub fn Checker.parameter_type(mut c: Checker, p: project.Program, unit: u32, id:
     let settled = c.symbol_types.get(key)
     if settled != MISSING { return settled }
     // The place it is written in may take its own type from this function.
-    if c.busy.get(key) == 1 || !c.enter() { c.cut += 1; return UNSURE }
-    c.busy.put(key, 1)
-    let before = c.cut
+    if c.waits_for(key) || !c.enter() { return UNSURE }
+    c.open(key)
+    let around = c.begin()
     let t = c.unwritten_parameter(p, unit, id, n)
-    c.busy.put(key, 0)
+    c.close(key)
+    if c.finish(around) { c.symbol_types.put(key, t) }
     c.leave()
-    if c.cut == before { c.symbol_types.put(key, t) }
     t
 }
 
@@ -279,7 +279,7 @@ fn Checker.unwritten_parameter(mut c: Checker, p: project.Program, unit: u32, id
     let init = kid(p, unit, id, .Init)
     let from = c.passed_type(p, unit, id, n)
     if from != MISSING && from != UNSURE && from != UNKNOWN { return from }
-    if init != 0 { let t = c.type_of(p, unit, init); return c.widen(t) }
+    if init != 0 { let t = c.type_of(p, unit, init); return c.stored(p, unit, init, t) }
     if from == UNKNOWN { return UNKNOWN }
     // A setter's value is what its getter returns.
     let holder = up(p, unit, id)
@@ -288,6 +288,13 @@ fn Checker.unwritten_parameter(mut c: Checker, p: project.Program, unit: u32, id
         while at != 0 { let d = decl_of(p, unit, at); if node_of(p, unit, d.node).kind is .Getter { let s = c.shape(p, unit, d.node, 0); return c.returned(p, s) }; at = d.next }
     }
     UNSURE
+}
+
+/// The call of a function that is called where it is written, as in `(() => …)()`, or 0.
+fn called_here(p: project.Program, unit: u32, id: u32) -> u32 {
+    let at = id
+    while node_of(p, unit, up(p, unit, at)).kind is .Paren { at = up(p, unit, at) }
+    if node_of(p, unit, at).role is .Expr && node_of(p, unit, up(p, unit, at)).kind is .Call { up(p, unit, at) } else { 0 }
 }
 
 /// What the place a function is written in passes to its parameter, or MISSING.
@@ -303,15 +310,14 @@ fn Checker.passed_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n
     if k is .Method && !(node_of(p, unit, up(p, unit, holder)).kind is .Object) { return MISSING }
     let i = self_place(p, unit, holder, id)
     // `((it) => …)(value)`
-    let called = holder
-    while node_of(p, unit, up(p, unit, called)).kind is .Paren { called = up(p, unit, called) }
-    if node_of(p, unit, called).role is .Expr && node_of(p, unit, up(p, unit, called)).kind is .Call {
-        let args = kids(p, unit, up(p, unit, called), .Arg)
+    let call = called_here(p, unit, holder)
+    if call != 0 {
+        let args = kids(p, unit, call, .Arg)
         for k in 0..args.len() { if k <= i && node_of(p, unit, args[k]).kind is .Spread { return UNSURE } }
         if n.has(ts.REST) { return UNSURE }
-        if i >= args.len() { return UNDEFINED }
+        if i >= args.len() { return if kid(p, unit, id, .Init) != 0 { MISSING } else { UNDEFINED } }
         let t = c.type_of(p, unit, args[i])
-        return c.widen(t)
+        return c.stored(p, unit, args[i], t)
     }
     let sig = c.expected_signature(p, unit, holder, false)
     // Working out the call may have settled it.
@@ -367,7 +373,7 @@ pub fn Checker.member_type(mut c: Checker, p: project.Program, unit: u32, symbol
             let init = kid(p, unit, d.node, .Init)
             if init == 0 { let t = c.set_in_class(p, unit, symbol, up(p, unit, d.node)); return c.swap(p, t, mapper) }
             let t0 = c.type_of(p, unit, init)
-            let t = if n.has(ts.READONLY) { t0 } else { c.widen(t0) }
+            let t = if n.has(ts.READONLY) { t0 } else { c.stored(p, unit, init, t0) }
             c.swap(p, t, mapper)
         }
         .Parameter => { let t = c.parameter_type(p, unit, d.node); c.swap(p, t, mapper) }
@@ -438,49 +444,11 @@ fn Checker.set_by(mut c: Checker, p: project.Program, unit: u32, values: Vec<Own
             let t = c.type_of(p, unit, v.value)
             if t == UNSURE { return UNSURE }
             if !(t is NULL | UNDEFINED) && !c.is_empty_array(t) { given = true }
-            let w = c.widen(t)
-            out.push(w)
+            out.push(c.stored(p, unit, v.value, t))
         }
         if given { return c.union(out) }
     }
     UNSURE
-}
-
-fn Checker.is_literal(c: Checker, t: u32) -> bool {
-    let n = c.at(t)
-    match n.is_ {
-        .Text | .Digits | .True | .False => true,
-        .Union => { for i in 0..c.size(n.a) { if c.at(c.item(n.a, i)).is_ is .Text | .Digits | .True | .False { return true } }; false }
-        _ => false,
-    }
-}
-
-/// The type a literal keeps inside an object or array: as written when something asks for exactly that, wider otherwise.
-fn Checker.settled(mut c: Checker, p: project.Program, unit: u32, id: u32, t: u32) -> u32 {
-    if !c.is_literal(t) { return t }
-    if node_of(p, unit, id).kind is .As | .Satisfies | .TypeAssertion { return t }
-    if c.in_const(p, unit, id) { return t }
-    // Only a literal written here is still free to widen.
-    let k = node_of(p, unit, id).kind
-    if k is .Call | .Access | .ElementAccess | .Await { return t }
-    if k is .Ident {
-        if p.path(unit, id) is .Some(r) {
-            let d = decl_of(p, r.unit, symbol_of(p, r).first)
-            if r.symbol == 0 || !(node_of(p, r.unit, d.node).kind is .VarDecl) || kid(p, r.unit, d.node, .Type) != 0 { return t }
-        }
-    }
-    let key = mix(pair(unit, id), 0x5E77)
-    let known = c.node_types.get(key)
-    if known != MISSING { return known }
-    // What is wanted here can come from this very literal, which then asks for nothing special.
-    if c.busy.get(key) == 1 { return c.widen(t) }
-    c.busy.put(key, 1)
-    let before = c.cut
-    let wanted = c.expected(p, unit, id, true)
-    let out = if wanted != MISSING && c.wants_literal(p, wanted) { t } else { c.widen(t) }
-    c.busy.put(key, 0)
-    if c.cut == before { c.node_types.put(key, out) }
-    out
 }
 
 /// Whether a literal stays as it is written: `… as const`, or an argument for a `const T`.
@@ -562,22 +530,23 @@ pub fn Checker.type_of(mut c: Checker, p: project.Program, unit: u32, id: u32) -
     let known = c.expression_types.get(key)
     if known != MISSING { return known }
     let guard = mix(key, 3)
-    if c.busy.get(guard) == 1 { c.cut += 1; return UNSURE }
+    if c.waits_for(guard) { return UNSURE }
     // Before this one counts as being worked out, or the outer call would find it so.
     if n.kind is .Call | .New && c.call_ids.get(key) == MISSING && c.outer_first(p, unit, id) {
         let settled = c.expression_types.get(key)
         if settled != MISSING { return settled }
     }
+    let fuel = c.fuel
     if !c.enter() { return UNSURE }
-    c.busy.put(guard, 1)
-    let before = c.cut
+    c.open(guard)
+    let around = c.begin()
     let asking = c.asking
     c.asking = NO_PLACE
     let t = c.expression_type(p, unit, id, n)
     c.asking = asking
-    c.busy.put(guard, 0)
+    c.close(guard)
+    if c.finish(around) { c.expression_types.put(key, t) } else if c.gave_up(fuel) { c.expression_types.put(key, UNSURE) }
     c.leave()
-    if c.cut == before { c.expression_types.put(key, t) }
     t
 }
 
@@ -653,7 +622,7 @@ fn Checker.expression_type(mut c: Checker, p: project.Program, unit: u32, id: u3
 
 /// The name a member goes by when it is reached with `[Symbol.iterator]`, or 0.
 fn Checker.symbol_key(c: Checker, p: project.Program, unit: u32, id: u32) -> u64 {
-    let _ = c.cut
+    let _ = c.rests
     let t = words(p, unit, id)
     if !(node_of(p, unit, id).kind is .Access) || t.len() < 8 || !std.slice.eq(t[0..7], b"Symbol.") { return 0 }
     let named: Vec<u8> = [SYMBOL_MARK]
@@ -688,7 +657,7 @@ fn Checker.element_type(mut c: Checker, p: project.Program) -> u32 {
 
 /// A name in the `JSX` namespace, global or React's.
 pub fn Checker.jsx_type(c: Checker, p: project.Program, name: u64) -> Option<project.Ref> {
-    let _ = c.cut
+    let _ = c.rests
     let space = ts.hash_name(b"JSX")
     if p.globals.get_view(space) is .Some(refs) {
         for i in 0..refs.len() { if p.static_member(refs[i], name) is .Some(r) { return .Some(r) } }
@@ -974,10 +943,10 @@ pub fn Checker.signatures(mut c: Checker, p: project.Program, t0: u32, construct
     if known != MISSING { return c.taken(known) }
     let none: Vec<u32> = []
     if !c.enter() { return none }
-    let before = c.cut
+    let around = c.begin()
     let out = c.find_signatures(p, t, construct)
+    if c.finish(around) { let list = c.list(out); c.name_lists.put(key, list) }
     c.leave()
-    if c.cut == before { let list = c.list(out); c.name_lists.put(key, list) }
     out
 }
 
@@ -1180,10 +1149,9 @@ fn Checker.body_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n: 
     let key = mix(pair(unit, id), 0x7001)
     let known = c.node_types.get(key)
     if known != MISSING { return known }
-    if c.busy.get(key) == 1 { c.cut += 1; return UNSURE }
-    if !c.enter() { return UNSURE }
-    c.busy.put(key, 1)
-    let before = c.cut
+    if c.waits_for(key) || !c.enter() { return UNSURE }
+    c.open(key)
+    let around = c.begin()
     let t = VOID
     if !(node_of(p, unit, body).kind is .Block) {
         t = c.type_of(p, unit, body)
@@ -1196,10 +1164,14 @@ fn Checker.body_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n: 
             for r in returns {
                 let e = node_of(p, unit, r).first
                 if e == 0 { out.push(UNDEFINED); continue }
-                let v = c.type_of(p, unit, e)
-                out.push(if returns.len() == 1 { c.returned_literal(p, unit, id, e, v) } else { v })
+                out.push(c.type_of(p, unit, e))
             }
             t = c.reduced(p, out)
+            if c.is_unit(t) {
+                let from = Sources { fresh: false, fixed: [] }
+                for r in returns { c.trace_literals(p, unit, node_of(p, unit, r).first, 0, mut from) }
+                if !from.fixed.contains(t) { t = c.returned_literal(p, unit, id, node_of(p, unit, returns[0]).first, t) }
+            }
             if returns.len() > 1 && t is TRUE | FALSE { t = BOOLEAN }
         }
     }
@@ -1207,7 +1179,7 @@ fn Checker.body_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n: 
         let yields: Vec<u32> = []
         find_returns(p, unit, body, .Yield, mut yields)
         let out: Vec<u32> = []
-        for y in yields { let e = node_of(p, unit, y).first; if e != 0 { let v = c.type_of(p, unit, e); let w = c.widen(v); out.push(if passes_on(p, unit, y) { c.element_of(p, w) } else { w }) } }
+        for y in yields { let e = node_of(p, unit, y).first; if e != 0 { let v = c.type_of(p, unit, e); let w = c.stored(p, unit, e, v); out.push(if passes_on(p, unit, y) { c.element_of(p, w) } else { w }) } }
         let each = c.union(out)
         let maker = if n.has(ts.ASYNC) { global(p, b"AsyncGenerator") } else { global(p, b"Generator") }
         let args = c.list([each, t, UNKNOWN])
@@ -1217,16 +1189,16 @@ fn Checker.body_type(mut c: Checker, p: project.Program, unit: u32, id: u32, n: 
         let r = c.known.promise
         t = if v == UNSURE { UNSURE } else { c.named_with(r, v) }
     }
-    c.busy.put(key, 0)
+    c.close(key)
+    if c.finish(around) { c.node_types.put(key, t) }
     c.leave()
-    if c.cut == before { c.node_types.put(key, t) }
     t
 }
 
 /// `return 'a'` alone gives `string`, unless the literal itself is wanted.
 fn Checker.returned_literal(mut c: Checker, p: project.Program, unit: u32, id: u32, e: u32, t: u32) -> u32 {
     if !(c.at(t).is_ is .Text | .Digits | .True | .False) { return t }
-    if !(node_of(p, unit, id).kind is .Arrow | .FunctionExpression) { return c.widen(t) }
+    if !(node_of(p, unit, id).kind is .Arrow | .FunctionExpression) || called_here(p, unit, id) != 0 { return c.stored(p, unit, e, t) }
     c.settled(p, unit, e, t)
 }
 

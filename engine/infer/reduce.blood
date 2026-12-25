@@ -54,7 +54,7 @@ fn leading(p: project.Program, unit: u32, id: u32) -> u64 {
 }
 
 fn Checker.placed(c: Checker, p: project.Program, t: u32, f: u32, k: Type) -> Placed {
-    let _ = c.cut
+    let _ = c.rests
     let _ = f
     if k.is_ is .Named {
         let d = decl_of(p, k.a, symbol_of(p, project.Ref { unit: k.a, symbol: k.b }).first)

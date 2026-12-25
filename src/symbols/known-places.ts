@@ -1,0 +1,37 @@
+/** The names that people know code by, which is not always that of the innermost thing around it. */
+import type { ScipDatabase } from '../storage/db.js';
+import { createPerDbCache } from '../storage/per-db-cache.js';
+import type { Place } from './places.js';
+import { UNNAMED_MEMBER } from './symbol-parser.js';
+
+export interface KnownPlace {
+  place: Place;
+  /** Calls that hand it on. */
+  within: string[];
+}
+
+/**
+ * The place that people know some code by, with the calls that hand it on. `{ setup() { … } }` belongs to what the
+ * object is given to, unless something uses `setup` by its name.
+ */
+export function knownPlace(db: ScipDatabase, from: Place): KnownPlace {
+  const handed: Place[] = [];
+  let place = from;
+  for (; place.around && !isKnown(db, place); place = place.around) if (place.kind === 'handed') handed.unshift(place);
+  // Outside any declaration, what is handed on is all there is to name.
+  if (place.kind === 'file') {
+    const innermost = handed.pop();
+    return { place: innermost ?? place, within: handed.map(({ name }) => name) };
+  }
+  const decorators: string[] = [];
+  for (let at = place.around; at?.kind === 'decorated'; at = at.around) decorators.unshift(at.name);
+  return { place, within: [...decorators, ...handed.map(({ name }) => name)] };
+}
+
+const isKnown = (db: ScipDatabase, { kind, id, symbol }: Place): boolean =>
+  kind === 'given' || (kind === 'declaration' && (!UNNAMED_MEMBER.test(id) || isUsed(db, symbol!.symbolId)));
+
+const USED = createPerDbCache<number, boolean>();
+
+const isUsed = (db: ScipDatabase, symbolId: number): boolean =>
+  USED.get(db, symbolId, () => db.get('SELECT 1 FROM mentions WHERE symbol_id = ? AND role = 0', symbolId) != null);

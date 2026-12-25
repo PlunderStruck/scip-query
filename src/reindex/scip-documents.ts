@@ -120,11 +120,10 @@ function columnConverter(encoding: PositionEncoding, producer: string, lines: re
 
 function declaredBy({ symbols }: Document): Map<string, DeclaredSymbol> {
   const declared = new Map<string, DeclaredSymbol>();
-  for (const { symbol, documentation, kind, enclosingSymbol } of symbols) {
+  for (const { symbol, documentation, enclosingSymbol } of symbols) {
     if (declared.has(symbol)) continue;
     declared.set(symbol, {
       documentation: documentation.join('\n') || null,
-      ...(kind && { kind }),
       ...(enclosingSymbol && { enclosingSymbol }),
     });
   }

@@ -119,7 +119,7 @@ pub fn Checker.explain(mut c: Checker, p: project.Program, unit: u32, line: u64,
             else { c.explain_node(p, unit, from, 0, mut out) }
         }
     }
-    out.push("steps ${FUEL * 10 - c.fuel}, cut ${c.cut}\n")
+    out.push("steps ${FUEL * 10 - c.fuel}\n")
     out.push(c.trace.clone())
     out
 }

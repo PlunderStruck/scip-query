@@ -2,10 +2,10 @@
 import type { SymbolMatch } from '../domain/types.js';
 import type { ScipDatabase } from '../storage/db.js';
 import { createPerDbCache } from '../storage/per-db-cache.js';
-import { holds, isWithin, placesOf, type Place } from './places.js';
+import { holds, isWithin, nameWithin, placesOf, type Place } from './places.js';
 import { declarationsNamed } from './symbol-lookup.js';
-import { nameInFile } from './symbol-parser.js';
-import { documentUses, isInvocation, type DocumentUse } from './symbol-references.js';
+import { isKey, nameInFile } from './symbol-parser.js';
+import { documentUses, isInvocation, relayedUses, type DocumentUse } from './symbol-references.js';
 
 export interface Contents {
   /** Places in it that say themselves what they do. */
@@ -21,7 +21,8 @@ export function contentsOf(db: ScipDatabase, from: Place): Contents {
   const { documentId, file, startLine, endLine } = from;
   const all = PLACED_USES.get(db, documentId, () => {
     const places = placesOf(db, documentId, file);
-    return documentUses(db, documentId).map((use) => ({ use, place: places.at(use) }));
+    const uses = [...documentUses(db, documentId), ...relayedUses(db, documentId)];
+    return uses.map((use) => ({ use, place: places.at(use) }));
   });
   const parts = new Map<string, Place>();
   const direct: DocumentUse[] = [];
@@ -34,14 +35,16 @@ export function contentsOf(db: ScipDatabase, from: Place): Contents {
   return { parts: [...parts.values()], direct };
 }
 
-/** What a call hands on is not always known to run, and then no place of its file. */
-const isHandedOn = (use: DocumentUse, from: Place): boolean => from.kind === 'handed' && holds(from, use);
+/** What is handed on is not always a place of its file: a call may only seem to run it, and a function around it runs first. */
+const isHandedOn = (use: DocumentUse, from: Place): boolean =>
+  (from.kind === 'handed' || from.kind === 'given') && holds(from, use);
 
 /** The outermost place around another, within a third, that says itself what it does. */
 function partAround(place: Place, from: Place): Place | null {
   let part: Place | null = null;
   for (let at = place; at.id !== from.id && at.id !== from.around?.id; at = at.around!)
-    if (at.kind === 'handed' || (at.kind === 'declaration' && at.holdsCode && !from.isFunction)) part = at;
+    if (at.kind === 'handed' || at.kind === 'given' || (at.kind === 'declaration' && at.holdsCode && !from.isFunction))
+      part = at;
   return part;
 }
 
@@ -73,14 +76,16 @@ export function placeOfSymbol(db: ScipDatabase, match: SymbolMatch): Place {
   const known = places.of(match.symbolId);
   if (known) return known;
   const { startLine, startChar = 0, endLine, endChar = 0 } = match;
+  const around = places.at({ line: startLine, character: startChar });
+  const name = nameInFile(match.symbol);
   return {
     id: match.symbol,
     kind: 'declaration',
-    name: nameInFile(match.symbol),
+    name: isKey(match.symbol) ? nameWithin(around, name) : name,
     file: match.relativePath,
     documentId: match.documentId,
     ...{ startLine, startChar, endLine, endChar },
-    around: places.at({ line: startLine, character: startChar }),
+    around,
     symbol: match,
     isFunction: false,
     holdsCode: false,

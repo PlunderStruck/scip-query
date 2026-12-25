@@ -1,0 +1,139 @@
+namespace infer
+
+/// Where the literals in a value come from. `'a'` written right there, or held by a constant, becomes `string` in a place
+/// that can change. What a type somebody wrote says about a value stays as it is.
+struct Sources { fresh: bool, fixed: Vec<u32> }
+
+fn Checker.is_literal(c: Checker, t: u32) -> bool {
+    let n = c.at(t)
+    match n.is_ {
+        .Text | .Digits | .True | .False => true,
+        .Union => { for i in 0..c.size(n.a) { if c.at(c.item(n.a, i)).is_ is .Text | .Digits | .True | .False { return true } }; false }
+        _ => false,
+    }
+}
+
+/// The type a place that can change has once the value at `id`, of type `t`, is put there.
+pub fn Checker.stored(mut c: Checker, p: project.Program, unit: u32, id: u32, t: u32) -> u32 {
+    if !c.is_literal(t) { return t }
+    let from = c.sources_of(p, unit, id)
+    if from.fresh { c.widen_but(t, from.fixed) } else { t }
+}
+
+/// The wider type of all literals in `t` but these.
+fn Checker.widen_but(mut c: Checker, t: u32, fixed: Vec<u32>) -> u32 {
+    if fixed.len() == 0 { return c.widen(t) }
+    let options = c.options(t)
+    let out: Vec<u32> = []
+    for option in options { out.push(if fixed.contains(option) { option } else { c.widen(option) }) }
+    c.union(out)
+}
+
+fn Checker.sources_of(mut c: Checker, p: project.Program, unit: u32, id: u32) -> Sources {
+    let out = Sources { fresh: false, fixed: [] }
+    c.trace_literals(p, unit, id, 0, mut out)
+    out
+}
+
+fn Checker.trace_literals(mut c: Checker, p: project.Program, unit: u32, id: u32, depth: u64, mut out: Sources) {
+    if id == 0 { return }
+    let n = node_of(p, unit, id)
+    let next = depth + 1
+    if depth < 12 {
+        match n.kind {
+            .Paren | .NonNull => return c.trace_literals(p, unit, n.first, next, mut out),
+            .Satisfies => return c.trace_literals(p, unit, kid(p, unit, id, .Expr), next, mut out),
+            .Conditional => {
+                c.trace_literals(p, unit, kid(p, unit, id, .Then), next, mut out)
+                return c.trace_literals(p, unit, kid(p, unit, id, .Else), next, mut out)
+            }
+            .Binary => {
+                if n.flags is ts.OP_OR | ts.OP_NULLISH | ts.OP_AND { c.trace_literals(p, unit, n.first, next, mut out) }
+                if n.flags is ts.OP_OR | ts.OP_NULLISH | ts.OP_AND | ts.OP_COMMA { return c.trace_literals(p, unit, kid(p, unit, id, .Right), next, mut out) }
+                out.fresh = true
+                return
+            }
+            .Ident | .Access => {
+                let r = c.named_at(p, unit, id, n)
+                if r.symbol != 0 {
+                    let at = decl_of(p, r.unit, symbol_of(p, r).first).node
+                    let d = node_of(p, r.unit, at)
+                    let init = if d.kind is .VarDecl || d.kind is .Property && d.has(ts.READONLY) { kid(p, r.unit, at, .Init) } else { 0 }
+                    if init != 0 && kid(p, r.unit, at, .Type) == 0 { return c.trace_literals(p, r.unit, init, next, mut out) }
+                }
+            }
+            .Call => if c.trace_call(p, unit, id, next, mut out) { return },
+            .New | .ElementAccess | .Await | .As | .TypeAssertion | .This | .TaggedTemplate => {}
+            _ => { out.fresh = true; return }
+        }
+    }
+    let t = c.type_of(p, unit, id)
+    for option in c.options(t) { if c.is_literal(option) { out.fixed.push(option) } }
+}
+
+/// The variable or property an expression names, or NOWHERE.
+fn Checker.named_at(mut c: Checker, p: project.Program, unit: u32, id: u32, n: ts.Node) -> project.Ref {
+    if p.path(unit, id) is .Some(r) { return r }
+    if !(n.kind is .Access) { return NOWHERE }
+    let t = c.type_of(p, unit, n.first)
+    let prop = c.property(p, t, ts.key_name(p.unit(unit).source(), kid(p, unit, id, .Name)))
+    if prop <= ANY_PROP { return NOWHERE }
+    let refs = c.props[prop.to_u64()].refs
+    if c.size(refs) != 2 { NOWHERE } else { project.Ref { unit: c.item(refs, 0), symbol: c.item(refs, 1) } }
+}
+
+/// A call gives back literals of its own when nobody wrote down its result, and those it was given when that is a type parameter.
+fn Checker.trace_call(mut c: Checker, p: project.Program, unit: u32, id: u32, depth: u64, mut out: Sources) -> bool {
+    let call = c.resolve(p, unit, id)
+    if call == MISSING { return false }
+    let s = c.at(c.calls[call.to_u64()].sig)
+    if !(s.is_ is .Shape) { return false }
+    if kid(p, s.a, s.b, .Type) == 0 {
+        if !(node_of(p, s.a, s.b).kind is .Arrow | .FunctionExpression | .Function | .Method) { return false }
+        c.trace_returned(p, s.a, s.b, depth, mut out)
+        return true
+    }
+    if c.calls[call.to_u64()].mapper != 0 { return false }
+    let given: Vec<u32> = []
+    for symbol in c.calls[call.to_u64()].guess.params { if c.returns_bare(p, s, symbol) { given.push(symbol) } }
+    if given.len() == 0 { return false }
+    c.guesses += 1
+    let g = Guess.new(s.a, given)
+    g.id = c.guesses
+    let args = kids(p, unit, id, .Arg)
+    for i in 0..args.len() {
+        let want = c.param_at(p, c.calls[call.to_u64()].sig, i)
+        if want == MISSING || !c.concerns(p, g, want) { continue }
+        if node_of(p, unit, args[i]).kind is .Arrow | .FunctionExpression { c.trace_returned(p, unit, args[i], depth, mut out) } else { c.trace_literals(p, unit, args[i], depth, mut out) }
+    }
+    true
+}
+
+fn Checker.trace_returned(mut c: Checker, p: project.Program, unit: u32, id: u32, depth: u64, mut out: Sources) {
+    let body = kid(p, unit, id, .Body)
+    if body == 0 { return }
+    if !(node_of(p, unit, body).kind is .Block) { return c.trace_literals(p, unit, body, depth, mut out) }
+    let returns: Vec<u32> = []
+    find_returns(p, unit, body, .Return, mut returns)
+    for r in returns { c.trace_literals(p, unit, node_of(p, unit, r).first, depth, mut out) }
+}
+
+/// The type a literal keeps inside an object or array: as written when something asks for exactly that, wider otherwise.
+fn Checker.settled(mut c: Checker, p: project.Program, unit: u32, id: u32, t: u32) -> u32 {
+    if !c.is_literal(t) || c.in_const(p, unit, id) { return t }
+    let wide = c.stored(p, unit, id, t)
+    if wide == t { return t }
+    let key = mix(pair(unit, id), 0x5E77)
+    let known = c.node_types.get(key)
+    if known != MISSING { return known }
+    // What is wanted here can come from this very literal, which then asks for nothing special.
+    if c.busy.get(key) == 1 || !c.enter() { return wide }
+    c.busy.put(key, 1)
+    let around = c.begin()
+    let wanted = c.expected(p, unit, id, true)
+    let out = if wanted != MISSING && c.wants_literal(p, wanted) { t } else { wide }
+    c.close(key)
+    if c.finish(around) { c.node_types.put(key, out) }
+    c.leave()
+    out
+}

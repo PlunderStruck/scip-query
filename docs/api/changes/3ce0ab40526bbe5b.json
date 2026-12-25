@@ -1,0 +1,31 @@
+{
+  "acceptedAt": "2026-12-25T02:26:59.696Z",
+  "automaticClassification": "breaking",
+  "baselineDigest": "3ce0ab40526bbe5bb218cd1535c5241459e5509d47c38d52cd478f2ba393675e",
+  "changes": [
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "ScipDatabase changed from declare class ScipDatabase { readonly config: ScipQueryConfig; readonly generation: IndexSnapshot; private readonly connection; private readonly statements; constructor(config: ... to declare class ScipDatabase { readonly config: ScipQueryConfig; readonly generation: IndexSnapshot; private readonly connection; private readonly statements; constructor(config: ....",
+      "target": ".:ScipDatabase"
+    },
+    {
+      "classification": "uncertain",
+      "kind": "entry-declaration-changed",
+      "message": "Referenced declarations changed for ./queries/trace; review their variance and runtime meaning.",
+      "target": "./queries/trace"
+    },
+    {
+      "classification": "breaking",
+      "kind": "referenced-signature-changed",
+      "message": "S changed from declare class ScipDatabase { readonly config: ScipQueryConfig; readonly generation: IndexSnapshot; private readonly connection; private readonly statements; constructor(config: ... to declare class ScipDatabase { readonly config: ScipQueryConfig; readonly generation: IndexSnapshot; private readonly connection; private readonly statements; constructor(config: ....",
+      "target": "db-<hash>.d.ts:S"
+    }
+  ],
+  "classification": "breaking",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "2a61d9a8cf011c9b34e091f1bdd07343266b1dd38fd549a9c678abf666611121",
+  "reason": "Definitions have no kind, and names are looked up by a short hash",
+  "schemaVersion": 1
+}

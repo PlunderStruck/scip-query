@@ -74,7 +74,9 @@ function startsAfter(range: DeclarationRange, position: SourcePosition): boolean
   );
 }
 
-function contains(range: DeclarationRange, line: number, character: number): boolean {
+type Range = Pick<DeclarationRange, 'startLine' | 'startChar' | 'endLine' | 'endChar'>;
+
+export function contains(range: Range, line: number, character: number): boolean {
   if (line < range.startLine || (line === range.startLine && character < range.startChar)) return false;
   return line < range.endLine || (line === range.endLine && character < range.endChar);
 }
@@ -124,11 +126,11 @@ function namedOnLine(db: ScipDatabase, documentId: number, file: string, line: n
       if (!first || startChar < first.startChar) first = occurrence;
     }
   }
-  const row = first && db.get<{ id: number }>('SELECT id FROM global_symbols WHERE symbol = ?', first.symbol);
-  if (!first || !row) return null;
+  const symbolId = first && db.symbolIds([first.symbol]).get(first.symbol);
+  if (!first || !symbolId) return null;
   return (
-    declarationRanges(db, documentId, file).find((range) => range.symbolId === row.id) ?? {
-      symbolId: row.id,
+    declarationRanges(db, documentId, file).find((range) => range.symbolId === symbolId) ?? {
+      symbolId,
       symbol: first.symbol,
       documentId,
       relativePath: file,

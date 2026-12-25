@@ -1,0 +1,93 @@
+namespace ts
+
+// Which declaration a name in some scope stands for
+
+/// What the names of a file stand for where the scopes were gone through up to now.
+priv struct Scopes {
+    /// The symbol a name has in the innermost scope that has any.
+    nearest: Counts
+    /// For a symbol the one of the same name that is next in line: of its own scope, or of one around it.
+    outer: Vec<u32>
+    /// First mention in each scope, and for each mention the next one there. Counted from 1.
+    first: Vec<u32>
+    next: Vec<u32>
+}
+
+/// Sort the mentions by their scope.
+fn Binder.scopes(b: Binder) -> Scopes {
+    let s = Scopes {
+        nearest: Counts.new(),
+        outer: Vec.filled(b.b.symbols.len(), 0),
+        first: Vec.filled(b.b.tables.len(), 0),
+        next: Vec.filled(b.mentions.len(), 0),
+    }
+    for i in 0..b.mentions.len() {
+        let table = b.mentions[i].table.to_u64()
+        s.next[i] = s.first[table]
+        s.first[table] = i.to_u32() + 1
+    }
+    s
+}
+
+/// Find each mentioned name in the scopes around it. Scopes are numbered from the outside in, so whatever is over when
+/// one starts is over for good.
+fn Binder.resolve(mut b: Binder, s: Source, move scopes: Scopes) {
+    for table in 0..b.b.tables.len() {
+        let at = b.b.tables[table].first
+        while at != 0 { b.enter(mut scopes, at); at = b.b.symbols[at.to_u64()].sibling }
+        let i = scopes.first[table]
+        while i != 0 {
+            let m = b.mentions[i.to_u64() - 1]
+            b.b.of[m.node.to_u64()] = b.meant(s, mut scopes, m)
+            i = scopes.next[i.to_u64() - 1]
+        }
+    }
+    for i in 0..b.mentions.len() {
+        let m = b.mentions[i]
+        let symbol = b.b.of[m.node.to_u64()]
+        if symbol == 0 { b.b.free.push(Free { node: m.node, name: m.name, meaning: m.meaning }); continue }
+        if (b.b.symbols[symbol.to_u64()].flags & (ALIAS | NEEDED)) == ALIAS && b.needs_it(s, m) { b.b.symbols[symbol.to_u64()].flags |= NEEDED }
+    }
+}
+
+/// From here on the name of `id` stands for it. In the same scope, one that is declared there comes before one that is imported.
+fn Binder.enter(b: Binder, mut scopes: Scopes, id: u32) {
+    let symbol = b.b.symbols[id.to_u64()]
+    if symbol.name == 0 || (symbol.flags & MEMBER) != 0 { return }
+    let slot = scopes.nearest.place(symbol.name)
+    let before: u32 = 0
+    let after = b.still_open(scopes, scopes.nearest.values[slot], symbol.table)
+    while after != 0 && b.b.symbols[after.to_u64()].table == symbol.table && !b.b.symbols[after.to_u64()].is_import() {
+        before = after
+        after = scopes.outer[after.to_u64()]
+    }
+    scopes.outer[id.to_u64()] = after
+    if before == 0 { scopes.nearest.values[slot] = id } else { scopes.outer[before.to_u64()] = id }
+}
+
+/// The first from `symbol` outwards whose scope `table` is in.
+@inline
+fn Binder.still_open(b: Binder, scopes: Scopes, symbol: u32, table: u32) -> u32 {
+    let at = symbol
+    while at != 0 && b.b.tables[b.b.symbols[at.to_u64()].table.to_u64()].end < table { at = scopes.outer[at.to_u64()] }
+    at
+}
+
+/// What a name in the scope that was reached stands for, or 0.
+fn Binder.meant(b: Binder, s: Source, mut scopes: Scopes, m: Mention) -> u32 {
+    let slot = scopes.nearest.slot(m.name)
+    let nearest = b.still_open(scopes, scopes.nearest.values[slot], m.table)
+    scopes.nearest.values[slot] = nearest
+    let found = b.first_that(scopes, nearest, m.meaning)
+    // A comment can say `Name` for what a value of that name makes, or is.
+    if found != 0 || !b.script || m.meaning != TYPE { return found }
+    let value = b.first_that(scopes, nearest, VALUE)
+    if value != 0 && b.is_its_own(s, value, m.node) { 0 } else { value }
+}
+
+@inline
+fn Binder.first_that(b: Binder, scopes: Scopes, nearest: u32, meaning: u32) -> u32 {
+    let at = nearest
+    while at != 0 && (b.b.symbols[at.to_u64()].flags & (meaning | ALIAS)) == 0 { at = scopes.outer[at.to_u64()] }
+    at
+}

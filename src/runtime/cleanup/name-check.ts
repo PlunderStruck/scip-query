@@ -4,7 +4,7 @@
  * written, and it follows only what names depend on, which takes seconds where
  * a full type check of a large project takes minutes.
  */
-import { dirname, join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import type TypeScript from 'typescript';
 import { loadTypeScript, ts } from '../../source/typescript.js';
 import type { FileEdits } from './kept-loads.js';
@@ -17,17 +17,21 @@ export interface DanglingName {
   name: string;
 }
 
-/** `files` are the TypeScript and JavaScript files to look at, relative to the root; `gone` the removed names. */
+/**
+ * `files` are the TypeScript and JavaScript files to look at, `configs` the tsconfig each goes by, all relative
+ * to the root; `gone` are the removed names.
+ */
 export function danglingNames(
   root: string,
   edits: FileEdits,
   files: readonly string[],
+  configs: ReadonlyMap<string, string>,
   gone: ReadonlySet<string>,
 ): DanglingName[] {
   loadTypeScript();
   const kept = files.filter((file) => edits.get(file) !== null);
-  return [...byConfig(root, kept)].flatMap(([config, members]) => {
-    const options = readOptions(config);
+  return [...byConfig(kept, configs)].flatMap(([config, members]) => {
+    const options = readOptions(config && resolve(root, config));
     const found = new NameCheck(root, edits, members, gone, options).run();
     if (found.length === 0) return [];
     // `describe` in a test comes from a package the compiler does not load here, whatever else had that name.
@@ -42,20 +46,11 @@ const slashed = (path: string): string => path.replaceAll('\\', '/');
 
 const nameAndFile = ({ file, name }: DanglingName): string => `${name}\n${file}`;
 
-/** Files grouped by the closest tsconfig.json, or jsconfig.json, above them. */
-function byConfig(root: string, files: readonly string[]): Map<string | null, string[]> {
-  const configs = new Map<string, string | null>();
-  const configOf = (folder: string): string | null => {
-    const known = configs.get(folder);
-    if (known !== undefined) return known;
-    const own = ['tsconfig.json', 'jsconfig.json'].map((name) => join(root, folder, name)).find(ts.sys.fileExists);
-    const nearest = own ?? (folder === '.' ? null : configOf(dirname(folder)));
-    configs.set(folder, nearest);
-    return nearest;
-  };
-  const groups = new Map<string | null, string[]>();
+/** Files grouped by the tsconfig they go by. */
+function byConfig(files: readonly string[], configs: ReadonlyMap<string, string>): Map<string | undefined, string[]> {
+  const groups = new Map<string | undefined, string[]>();
   for (const file of files) {
-    const config = configOf(dirname(file));
+    const config = configs.get(file);
     const group = groups.get(config);
     if (group) group.push(file);
     else groups.set(config, [file]);
@@ -63,7 +58,7 @@ function byConfig(root: string, files: readonly string[]): Map<string | null, st
   return groups;
 }
 
-function readOptions(config: string | null): TypeScript.CompilerOptions {
+function readOptions(config: string | undefined): TypeScript.CompilerOptions {
   // The files a project lists do not matter, and finding them takes long.
   const host = { ...ts.sys, readDirectory: () => [], onUnRecoverableConfigFileDiagnostic: () => undefined };
   const own = config ? ts.getParsedCommandLineOfConfigFile(config, {}, host)?.options : undefined;

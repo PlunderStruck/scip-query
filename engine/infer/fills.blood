@@ -1,0 +1,208 @@
+namespace infer
+
+// Which functions fill the properties that others call. `{ perform: flip }`, `<Button onClick={save}>` and `this.done = next` each
+// hand a function to whoever calls `perform`, `onClick` and `done`.
+
+/// What fills a property: a function or another property, or with NOWHERE as `value` the code at `node`. The property itself
+/// is its own value where one object passes on what it was given, as in `<Button onClick={props.onClick} />`.
+@derive(Copy)
+pub struct Fill { node: u32, base: project.Ref, value: project.Ref }
+
+/// A call of a variable that holds what a property held, as after `const { onClick } = props`.
+@derive(Copy)
+pub struct Relay { name: u32, base: project.Ref }
+
+/// `const a = b`, `const b = c` and so on are followed this far.
+const MOST_STEPS: u32 = 8
+
+/// Comes after all names of the file, which must not depend on what is asked here.
+fn Checker.tell_fills(mut c: Checker, p: project.Program, mut told: Told) {
+    let unit = told.unit
+    c.fuel = std.num.min(FUEL, FILE_FUEL - told.steps)
+    for i in 0..told.keys.len() {
+        let key = told.keys[i]
+        if p.about(key.target.unit).library || told.taken.contains(key.node) { continue }
+        let member = up(p, unit, key.node)
+        if node_of(p, unit, member).kind is .ComputedName { member = up(p, unit, member) }
+        let method = node_of(p, unit, member).kind is .Method
+        if told.kept.contains(key.node) {
+            // The key has a name of its own, which leads to what it holds.
+            let own = declared_by(p, unit, member)
+            if method || c.fill(p, mut told, own, value_of_key(p, unit, member)) { told.fills.push(Fill { node: member, base: key.target, value: own }) }
+        } else if method { told.fills.push(Fill { node: member, base: key.target, value: NOWHERE }) }
+        else { c.fill(p, mut told, key.target, value_of_key(p, unit, member)) }
+    }
+    for i in 0..told.mentions.len() {
+        let m = told.mentions[i]
+        if p.about(m.target.unit).library { continue }
+        let holder = up(p, unit, m.node)
+        let n = node_of(p, unit, holder)
+        if n.kind is .Access && n.role is .Left && node_of(p, unit, up(p, unit, holder)).kind is .Assignment { c.fill(p, mut told, m.target, kid(p, unit, up(p, unit, holder), .Right)) }
+        // `{ onClick = nothing }` calls `nothing` when no one gives it anything.
+        if n.kind is .BindingElement { c.fill(p, mut told, m.target, kid(p, unit, holder, .Init)) }
+    }
+    for i in 1..p.unit(unit).tree.nodes.len() {
+        let id = i.to_u32()
+        match node_of(p, unit, id).kind {
+            .PropertyAssignment | .Shorthand => c.fill(p, mut told, declared_by(p, unit, id), value_of_key(p, unit, id)),
+            .Property => c.fill(p, mut told, declared_by(p, unit, id), kid(p, unit, id, .Init)),
+            // `Menu.Item = MenuItem` declares `Menu.Item`.
+            .Assignment if p.unit(unit).bound.of[id.to_u64()] != 0 => c.fill(p, mut told, declared_by(p, unit, id), kid(p, unit, id, .Right)),
+            .Call => {
+                let callee = ts.unwrapped(p.unit(unit).source(), kid(p, unit, id, .Expr))
+                let applied = applied_by(p, unit, callee)
+                c.tell_relay(p, mut told, if applied != 0 { applied } else { callee })
+                if applied != 0 { c.tell_applied(p, mut told, applied) }
+            }
+            .JsxOpening | .JsxSelfClosing => c.tell_relay(p, mut told, kid(p, unit, id, .Name)),
+            _ => {}
+        }
+    }
+}
+
+fn Checker.tell_relay(mut c: Checker, p: project.Program, mut told: Told, name: u32) {
+    if name == 0 || !(node_of(p, told.unit, name).kind is .Ident) { return }
+    if p.named(told.unit, name) is .Some(r) {
+        if r.unit != told.unit { return }
+        let bases: Vec<project.Ref> = []
+        c.held(p, r, mut bases, 0)
+        for base in bases { told.relays.push(Relay { name, base }) }
+    }
+}
+
+/// `store.load.call(store)` calls `load`, though it only names it.
+fn Checker.tell_applied(mut c: Checker, p: project.Program, mut told: Told, id: u32) {
+    let n = node_of(p, told.unit, id)
+    let whole: Option<project.Ref> = if n.kind is .Ident { p.named(told.unit, id) } else if n.kind is .Access { p.path(told.unit, id) } else { .None }
+    if whole is .Some(r) {
+        if !p.about(r.unit).library { told.relays.push(Relay { name: id, base: r }) }
+        return
+    }
+    if !(n.kind is .Access) { return }
+    let name = kid(p, told.unit, id, .Name)
+    for base in c.owned(p, told.unit, n.first, name) { told.relays.push(Relay { name, base }) }
+}
+
+/// The function in `f.call(…)` and `store.f.apply(…)`, or 0.
+fn applied_by(p: project.Program, unit: u32, callee: u32) -> u32 {
+    if !(node_of(p, unit, callee).kind is .Access) || !(says(p, unit, kid(p, unit, callee, .Name), b"call") || says(p, unit, kid(p, unit, callee, .Name), b"apply")) { return 0 }
+    ts.unwrapped(p.unit(unit).source(), node_of(p, unit, callee).first)
+}
+
+fn declared_by(p: project.Program, unit: u32, node: u32) -> project.Ref { project.Ref { unit, symbol: decl_of(p, unit, p.unit(unit).bound.of[node.to_u64()]).symbol } }
+
+/// Notes what may run when somebody calls `base` after it was given `value`. Says whether anything may.
+fn Checker.fill(mut c: Checker, p: project.Program, mut told: Told, base: project.Ref, value: u32) -> bool {
+    if value == 0 || base.symbol == 0 { return false }
+    let sources: Vec<(project.Ref, u32)> = []
+    c.sources(p, told.unit, value, mut sources, 0)
+    for s in sources { told.fills.push(Fill { node: s.1, base, value: s.0 }) }
+    sources.len() != 0
+}
+
+/// The functions an expression may stand for, each with the node that names it or is its code.
+fn Checker.sources(mut c: Checker, p: project.Program, unit: u32, value: u32, mut out: Vec<(project.Ref, u32)>, depth: u32) {
+    if value == 0 || depth == MOST_STEPS { return }
+    let id = ts.unwrapped(p.unit(unit).source(), value)
+    let n = node_of(p, unit, id)
+    match n.kind {
+        .Arrow | .FunctionExpression => out.push((NOWHERE, id)),
+        .Conditional => {
+            c.sources(p, unit, kid(p, unit, id, .Then), mut out, depth + 1)
+            c.sources(p, unit, kid(p, unit, id, .Else), mut out, depth + 1)
+        }
+        .Binary if n.flags is ts.OP_AND | ts.OP_OR | ts.OP_NULLISH => {
+            if n.flags != ts.OP_AND { c.sources(p, unit, kid(p, unit, id, .Left), mut out, depth + 1) }
+            c.sources(p, unit, kid(p, unit, id, .Right), mut out, depth + 1)
+        }
+        .Call => {
+            let callee = kid(p, unit, id, .Expr)
+            if node_of(p, unit, callee).kind is .Access && says(p, unit, kid(p, unit, callee, .Name), b"bind") { c.sources(p, unit, node_of(p, unit, callee).first, mut out, depth + 1); return }
+            // `debounce(save)` runs `save`, and `savingTo(place)` what it makes.
+            if !c.can_be_called(p, unit, id) { return }
+            c.named_source(p, unit, callee, mut out, depth + 1)
+            for a in kids(p, unit, id, .Arg) { if ts.unwrapped(p.unit(unit).source(), a) != 0 { c.sources(p, unit, a, mut out, depth + 1) } }
+        }
+        .Ident | .Access => { if c.can_be_called(p, unit, id) { c.named_source(p, unit, id, mut out, depth + 1) } }
+        _ => {}
+    }
+}
+
+fn Checker.can_be_called(mut c: Checker, p: project.Program, unit: u32, id: u32) -> bool {
+    let t = c.type_of(p, unit, id)
+    let f = c.force(p, t)
+    for option in c.options(f) { if c.signatures(p, option, false).len() != 0 { return true } }
+    false
+}
+
+fn Checker.named_source(mut c: Checker, p: project.Program, unit: u32, id: u32, mut out: Vec<(project.Ref, u32)>, depth: u32) {
+    let n = node_of(p, unit, id)
+    if !(n.kind is .Ident | .Access) { return }
+    let whole: Option<project.Ref> = if n.kind is .Ident { p.named(unit, id) } else { p.path(unit, id) }
+    if whole is .Some(r) {
+        if p.about(r.unit).library { return }
+        let d = decl_of(p, r.unit, symbol_of(p, r).first)
+        if d.text.exists() { out.push((r, id)); return }
+        // Nobody else has a name for it.
+        if r.unit != unit { return }
+        match node_of(p, unit, d.node).kind {
+            .Function => out.push((NOWHERE, d.node)),
+            .VarDecl if kid(p, unit, d.node, .Init) != 0 => c.sources(p, unit, kid(p, unit, d.node, .Init), mut out, depth),
+            .BindingElement => {
+                let bases: Vec<project.Ref> = []
+                c.held(p, r, mut bases, depth)
+                for base in bases { out.push((base, id)) }
+            }
+            _ => {}
+        }
+        return
+    }
+    if n.kind is .Access { for r in c.owned(p, unit, n.first, kid(p, unit, id, .Name)) { out.push((r, id)) } }
+}
+
+/// The properties whose value a variable holds.
+fn Checker.held(mut c: Checker, p: project.Program, r: project.Ref, mut out: Vec<project.Ref>, depth: u32) {
+    if depth == MOST_STEPS { return }
+    let unit = r.unit
+    let node = decl_of(p, unit, symbol_of(p, r).first).node
+    let n = node_of(p, unit, node)
+    match n.kind {
+        .BindingElement if !n.has(ts.REST) => {
+            let pattern = up(p, unit, node)
+            if !(node_of(p, unit, pattern).kind is .ObjectPattern) { return }
+            let name = kid(p, unit, node, .PropertyName)
+            if name == 0 { name = kid(p, unit, node, .Name) }
+            let t = c.pattern_type(p, unit, pattern)
+            for base in c.members_named(p, unit, t, name) { out.push(base) }
+        }
+        .VarDecl => {
+            let init = ts.unwrapped(p.unit(unit).source(), kid(p, unit, node, .Init))
+            let value = node_of(p, unit, init)
+            if value.kind is .Access && p.path(unit, init) is .None { for base in c.owned(p, unit, value.first, kid(p, unit, init, .Name)) { out.push(base) } }
+            if value.kind is .Ident { if p.named(unit, init) is .Some(next) { if next.unit == unit { c.held(p, next, mut out, depth + 1) } } }
+        }
+        _ => {}
+    }
+}
+
+/// What `owner.name` leads to in the project.
+fn Checker.owned(mut c: Checker, p: project.Program, unit: u32, owner: u32, name: u32) -> Vec<project.Ref> {
+    let t = c.type_of(p, unit, owner)
+    c.members_named(p, unit, t, name)
+}
+
+fn Checker.members_named(mut c: Checker, p: project.Program, unit: u32, t: u32, name: u32) -> Vec<project.Ref> {
+    let out: Vec<project.Ref> = []
+    let key = ts.key_name(p.unit(unit).source(), name)
+    if name == 0 || key == 0 { return out }
+    let prop = c.property(p, t, key)
+    if prop <= ANY_PROP { return out }
+    let refs = c.props[prop.to_u64()].refs
+    let k: u64 = 0
+    while k < c.size(refs) {
+        let r = project.Ref { unit: c.item(refs, k), symbol: c.item(refs, k + 1) }
+        if !p.about(r.unit).library { out.push(r) }
+        k += 2
+    }
+    out
+}

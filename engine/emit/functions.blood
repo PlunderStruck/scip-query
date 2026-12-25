@@ -47,11 +47,17 @@ const BINS: u64 = 32
 @derive(Copy)
 struct Token { lo: u32, hash: u32, symbol: u32 }
 
-struct Reader { all: Vec<Token>, out: Vec<Function> }
+struct Reader { all: Vec<Token>, out: Vec<Function>, numbers: Numbers }
+
+/// Numbers given to symbols, in order of appearance.
+struct Numbers { of: Vec<u32>, given: Vec<u32> }
+fn Numbers.new(u: project.Unit) -> Numbers { Numbers { of: Vec.filled(u.bound.symbols.len(), 0), given: [] } }
+fn Numbers.give(mut n: Numbers, symbol: u32) { n.given.push(symbol); n.of[symbol.to_u64()] = n.given.len().to_u32() }
+fn Numbers.clear(mut n: Numbers) { for s in n.given { n.of[s.to_u64()] = 0 }; n.given.clear() }
 
 /// Every function of a file, outer ones first.
 pub fn functions(u: project.Unit, lines: project.Lines) -> Vec<Function> {
-    let r = Reader { all: Vec.with_capacity(u.src.len() / 5), out: [] }
+    let r = Reader { all: Vec.with_capacity(u.src.len() / 5), out: [], numbers: Numbers.new(u) }
     r.read(u, u.tree.root)
     r.visit(u, lines, u.tree.root, [])
     r.out
@@ -59,7 +65,7 @@ pub fn functions(u: project.Unit, lines: project.Lines) -> Vec<Function> {
 
 /// The renamed tokens of the functions that start at some places in a file, in the order asked for. A place without a function has none.
 pub fn bodies(u: project.Unit, starts: [u32]) -> Vec<Vec<u32>> {
-    let r = Reader { all: Vec.with_capacity(u.src.len() / 5), out: [] }
+    let r = Reader { all: Vec.with_capacity(u.src.len() / 5), out: [], numbers: Numbers.new(u) }
     r.read(u, u.tree.root)
     let out: Vec<Vec<u32>> = []
     for _ in starts { out.push([]) }
@@ -67,7 +73,7 @@ pub fn bodies(u: project.Unit, starts: [u32]) -> Vec<Vec<u32>> {
         let n = u.tree.nodes[id]
         if !is_function(u, id.to_u32()) { continue }
         let b = u.tree.nodes[ts.child(u.tree.nodes, id.to_u32(), .Body).to_u64()]
-        for i in 0..starts.len() { if starts[i] == n.lo { out[i] = renamed(u, r.all, from_offset(r.all, b.lo), from_offset(r.all, b.hi), n) } }
+        for i in 0..starts.len() { if starts[i] == n.lo { out[i] = renamed(u, r.all, from_offset(r.all, b.lo), from_offset(r.all, b.hi), n, mut r.numbers) } }
     }
     out
 }
@@ -146,6 +152,9 @@ fn own_name(u: project.Unit, id: u32) -> u32 {
 fn Reader.visit(mut r: Reader, u: project.Unit, lines: project.Lines, id: u32, path: [u8]) {
     let nodes = u.tree.nodes
     let n = nodes[id.to_u64()]
+    let kid = n.first
+    let renames = is_function(u, id) || n.kind is .Class | .ClassExpression | .Module | .VarDecl
+    if !renames { while kid != 0 { r.visit(u, lines, kid, path); kid = nodes[kid.to_u64()].next }; return }
     let inner: Vec<u8> = []
     if is_function(u, id) {
         let named = name_of(u, id)
@@ -153,11 +162,10 @@ fn Reader.visit(mut r: Reader, u: project.Unit, lines: project.Lines, id: u32, p
         r.measure(u, lines, id, move inner.clone(), named.1)
     } else if n.kind is .Class | .ClassExpression | .Module {
         inner = below(path, spelled(u, ts.child(nodes, id, .Name)))
-    } else if n.kind is .VarDecl {
+    } else {
         let init = ts.child(nodes, id, .Init)
         inner = if init != 0 && !is_function(u, init) { below(path, spelled(u, ts.child(nodes, id, .Name))) } else { path.to_vec() }
-    } else { inner = path.to_vec() }
-    let kid = n.first
+    }
     while kid != 0 { r.visit(u, lines, kid, inner); kid = nodes[kid.to_u64()].next }
 }
 
@@ -256,7 +264,7 @@ fn Reader.measure(mut r: Reader, u: project.Unit, lines: project.Lines, id: u32,
     let decl = if held != 0 { held } else if nodes[up.to_u64()].kind is .VarDecl | .PropertyAssignment | .Property | .Assignment { u.bound.of[up.to_u64()] } else { 0 }
     let points: Vec<u8> = []
     if paths.cyclomatic > MANY_PATHS || paths.cognitive > HARD_TO_READ { points = paths.encoded(u, lines, n.lo) }
-    let shape = shape_of(renamed(u, all, from, to, n))
+    let shape = shape_of(renamed(u, all, from, to, n, mut r.numbers))
     let idle = does(u, body)
     let traits = (if named { 0 } else { UNNAMED }) | (if has_jsx(u, body) { JSX } else { 0 }) | idle
         | (if idle != 0 && says_unfinished(ts.text(u.src, b)) { UNFINISHED } else { 0 })
@@ -284,22 +292,17 @@ fn hash_tokens(all: [Token], from: u64, to: u64) -> u64 {
 }
 
 /// The tokens of a function's body, with names the function declares itself numbered in order of appearance.
-fn renamed(u: project.Unit, all: [Token], from: u64, to: u64, n: ts.Node) -> Vec<u32> {
+fn renamed(u: project.Unit, all: [Token], from: u64, to: u64, n: ts.Node, mut numbers: Numbers) -> Vec<u32> {
     let out: Vec<u32> = Vec.with_capacity(to - from)
-    let known: Vec<u32> = []
     for t in all[from..to] {
         let x = t.hash
         if t.symbol != 0 {
-            let place: u64 = 0
-            while place < known.len() && known[place] != t.symbol { place += 1 }
-            if place < known.len() { x = place.to_u32() + 1 }
-            else {
-                let at = nodes_lo(u, t.symbol)
-                if at >= n.lo && at < n.hi { known.push(t.symbol); x = known.len().to_u32() }
-            }
+            if numbers.of[t.symbol.to_u64()] == 0 { let at = nodes_lo(u, t.symbol); if at >= n.lo && at < n.hi { numbers.give(t.symbol) } }
+            if numbers.of[t.symbol.to_u64()] != 0 { x = numbers.of[t.symbol.to_u64()] }
         }
         out.push(x)
     }
+    numbers.clear()
     out
 }
 

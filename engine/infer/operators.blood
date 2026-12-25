@@ -12,10 +12,10 @@ pub fn Checker.swap(mut c: Checker, p: project.Program, t: u32, m: u32) -> u32 {
     let known = c.symbol_types.get(key)
     if known != MISSING { return known }
     if !c.enter() { return UNSURE }
-    let before = c.cut
+    let around = c.begin()
     let out = c.swap_now(p, n, t, m)
+    if c.finish(around) { c.symbol_types.put(key, out) }
     c.leave()
-    if c.cut == before { c.symbol_types.put(key, out) }
     out
 }
 

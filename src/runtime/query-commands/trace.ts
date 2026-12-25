@@ -122,11 +122,11 @@ const extras = ({ packages, values }: Pick<TraceNode, 'packages' | 'values'>): s
 
 const WHY: Readonly<Record<NonNullable<TraceNode['why']>, { mark: string; note: string }>> = {
   elsewhere: { mark: ' ^', note: '^ stands elsewhere in the tree with its calls.' },
-  shared: { mark: ' *', note: '* is used all over the project, so its calls are left out (--full).' },
+  shared: { mark: ' *', note: '* is used all over the project, so what comes next is left out (--full).' },
   room: { mark: ' +n', note: '+n steps more (--full, or trace that function).' },
 };
 
-const OPEN = '? goes through an interface or a base class, so something else may run.';
+const OPEN = '? goes through an interface, a base class or a property, so something else may run.';
 
 class TraceText {
   readonly notes = new Set<string>();

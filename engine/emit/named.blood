@@ -12,15 +12,15 @@ const HEAD: u64 = 8000
 struct Wanted { names: Map<u64, u32>, sieve: Vec<bool>, files: bool, members: bool, alone: bool }
 
 /// Five numbers for each place that names one of `names`: the file, the line, the column in UTF-16 units, the name, and 1
-/// for a line that is a comment. `store/index` is a file `index` in a folder `store`, `main.js` one at the root, and `run`
-/// a member: `.run`, or `run` at the start of a string.
+/// for a line that is a comment. `store/index` is a file `index` in a folder `store`, `main.js` one at the root,
+/// `store-front` a folder, and `run` a member: `.run`, or `run` at the start of a string.
 pub fn named(root: str, files: Vec<str>, names: Vec<str>) -> Vec<u32> needs { std.sys.Fs, std.tasks.Tasks } {
     let w = Wanted { names: Map.new(), sieve: Vec.filled(65536, false), files: false, members: false, alone: false }
     for i in 0..names.len() {
         let h = hash_bytes(0, std.bytes.of_str(names[i]))
         w.names.insert(h, i.to_u32())
         w.sieve[h & 0xFFFF] = true
-        if names[i].contains("/") { w.files = true } else if names[i].contains(".") { w.alone = true } else { w.members = true }
+        if names[i].contains("/") { w.files = true } else if names[i].contains(".") || names[i].contains("-") { w.alone = true } else { w.members = true }
     }
     let numbers: Vec<u32> = []
     for i in 0..files.len() { numbers.push(i.to_u32()) }
@@ -88,11 +88,10 @@ fn files_in(src: [u8], w: Wanted, mut out: Vec<(u32, u32)>) {
         while at < src.len() && in_step(src[at]) { at += 1 }
         let follows = joined && src[from - 1] == '/'
         if follows && w.files {
-            let name = w.find(src[before..stem_end(src, from, at)])
+            let name = path_in(src, w, before, from, at)
             // The end of a sentence, or of what stands in brackets.
             let end = at
-            while end > from && src[end - 1] is '.' | ')' | ']' { end -= 1 }
-            if name is .None && end < at && end > from { name = w.find(src[before..stem_end(src, from, end)]) }
+            while name is .None && end > from + 1 && src[end - 1] is '.' | ')' | ']' { end -= 1; name = path_in(src, w, before, from, end) }
             if name is .Some(which) { out.push((from.to_u32(), which)) }
         }
         let first = !follows || src[before] == '.' && from - before <= 3 && src[from - 2] == '.'
@@ -100,6 +99,15 @@ fn files_in(src: [u8], w: Wanted, mut out: Vec<(u32, u32)>) {
         before = from
         joined = true
     }
+}
+
+/// The file whose last two steps start at `before` and `from`. A bracket in front can belong to the text around.
+fn path_in(src: [u8], w: Wanted, before: u64, from: u64, end: u64) -> Option<u32> {
+    let stem = stem_end(src, from, end)
+    let start = before
+    let name = w.find(src[start..stem])
+    while name is .None && src[start] is '(' | '[' { start += 1; name = w.find(src[start..stem]) }
+    name
 }
 
 fn in_step(c: u8) -> bool { (ts.is_word_byte(c) && c != '$') || c is '@' | '.' | '(' | ')' | '[' | ']' | '+' | '-' }

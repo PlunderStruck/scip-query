@@ -148,7 +148,7 @@ pub fn Program.open(root: str, files: Vec<str>, libs: str, seen_as: View) -> Pro
     looked.sort_by { a, b => a.path.len().cmp(b.path.len()) }
     let prefixes: Map<str, str> = Map.with_capacity(looked.len())
     let nearest: Map<str, u32> = Map.with_capacity(looked.len())
-    let configs: Vec<Config> = [Config.empty("")]
+    let settings = Settings.new()
     let module_roots: Vec<str> = []
     let packages: Map<str, Option<str>> = Map.new()
     for f in looked {
@@ -161,10 +161,11 @@ pub fn Program.open(root: str, files: Vec<str>, libs: str, seen_as: View) -> Pro
         }
         prefixes.insert(f.path.clone(), move prefix)
         let config = if f.path.len() == 0 { 0 } else { nearest.get_cloned(parent) ?? 0 }
-        if f.has_config { config = configs.len().to_u32(); configs.push(Config.load(root, seen_as.older, f.path)) }
+        if f.has_config { config = settings.add(Config.load(root, seen_as.older, f.path)) }
         nearest.insert(f.path.clone(), config)
         if f.has_modules { module_roots.push(join(root, f.path)) }
     }
+    settings.follow(root, seen_as.older)
     module_roots.reverse()
     let above = folder_of(root)
     while above.len() > 1 {
@@ -176,14 +177,14 @@ pub fn Program.open(root: str, files: Vec<str>, libs: str, seen_as: View) -> Pro
     for file in files {
         let folder = folder_of(file)
         paths.insert(file.clone(), jobs.len().to_u32())
-        jobs.push(Job { path: file.clone(), prefix: child_prefix(prefixes.get_cloned(folder) ?? "", leaf_of(file)), config: nearest.get_cloned(folder) ?? 0, library: false, unread: seen_as.skips(file) })
+        jobs.push(Job { path: file.clone(), prefix: child_prefix(prefixes.get_cloned(folder) ?? "", leaf_of(file)), config: settings.of(nearest.get_cloned(folder) ?? 0, file), library: false, unread: seen_as.skips(file) })
     }
     let units = std.tasks.par_map_dynamic(jobs, 8) { j => load_unit(root, seen_as.older, j) }
     let reads: Vec<std.sync.Atomic<u32>> = Vec.with_capacity(jobs.len())
     for j in jobs { reads.push(std.sync.Atomic.new(if j.unread { UNREAD } else { READ })) }
     for u in units { if u.missing { paths.remove(u.path) } }
     let p = Program {
-        root: root.clone(), listed: units.len(), packages: move packages, units: move units, reads: move reads, paths: move paths, configs: move configs, module_roots: move module_roots,
+        root: root.clone(), listed: units.len(), packages: move packages, units: move units, reads: move reads, paths: move paths, configs: move settings.configs, module_roots: move module_roots,
         globals: Map.new(), declared_modules: Map.new(), wild_modules: [], additions: Map.new(), repeated: [], adding: [], fallback_libs: libs.clone(), compiler: (0, 0), groups: [], shared: Map.new(), speakers: [], lazy: false,
     }
     p.collect_globals(0)

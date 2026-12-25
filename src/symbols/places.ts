@@ -17,9 +17,10 @@ export interface Place {
   id: string;
   /**
    * `handed`: what a call such as `router.post('/pay', …)` hands on, which runs whenever that is.
+   * `given`: the code of a function that fills a property, as in `{ perform() { … } }`, which runs when somebody calls that.
    * `decorated`: a declaration below a decorator such as `@Post('/pay')`, once more.
    */
-  kind: 'file' | 'declaration' | 'handed' | 'decorated';
+  kind: 'file' | 'declaration' | 'handed' | 'given' | 'decorated';
   name: string;
   file: string;
   documentId: number;
@@ -41,7 +42,21 @@ export class FilePlaces {
     readonly file: Place,
     /** By where they start, outer ones first. */
     readonly inside: readonly Place[],
+    /** Code inside a function that fills a property. It says nothing of its own about that function, which runs first. */
+    private readonly givenInside: readonly Place[] = [],
   ) {}
+
+  /** The code that fills a property and starts at a position. */
+  given(position: Position): Place | null {
+    const starts = (one: Place): boolean => one.kind === 'given' && isAt(one, position);
+    return this.inside.find(starts) ?? this.givenInside.find(starts) ?? null;
+  }
+
+  /** The innermost code that fills a property and waits inside a function, around what stands at a position. */
+  waitingAt(position: Position): Place | null {
+    const isAround = (one: Place): boolean => holds(one, position) && !isAt(one, position);
+    return this.givenInside.findLast(isAround) ?? null;
+  }
 
   /** The innermost place around a position. */
   at({ line, character }: Position): Place {
@@ -56,6 +71,13 @@ export class FilePlaces {
     let place = this.inside[low - 1] ?? this.file;
     while (place.around && !holds(place, { line, character })) place = place.around;
     return place;
+  }
+
+  /** Code that runs under a text or fills a property, in the order of the file. */
+  get running(): readonly Place[] {
+    return [...this.inside.filter(({ kind }) => kind === 'handed' || kind === 'given'), ...this.givenInside].sort(
+      (left, right) => left.startLine - right.startLine || left.startChar - right.startChar,
+    );
   }
 
   of(symbolId: number): Place | null {
@@ -79,19 +101,58 @@ export function placesOf(db: ScipDatabase, documentId: number, file: string): Fi
       isFunction: false,
       holdsCode: true,
     };
-    const functions = db.all<Position & { id: number | null }>(
-      'SELECT symbol_id AS id, start_line AS line, start_char AS character FROM functions WHERE document_id = ?',
+    const functions = db.all<Position & Range & { id: number | null }>(
+      `SELECT symbol_id AS id, start_line AS line, start_char AS character,
+              start_line AS startLine, start_char AS startChar, end_line AS endLine, end_char AS endChar
+         FROM functions WHERE document_id = ?`,
       documentId,
     );
+    const given = givenCode(db, whole);
+    const waits = (code: Place): boolean =>
+      functions.some((one) => holds(one, startOf(code)) && !isAt(one, startOf(code)));
     const inside = nested(whole, [
       ...keyedCalls(db, documentId, file, whole),
+      ...given.filter((code) => !waits(code)),
       ...declaredPlaces(db, whole, new Set(functions.map(({ id }) => id))),
     ]);
-    const places = new FilePlaces(whole, inside);
-    markCode([...functions.map((position) => places.at(position)), ...inside.filter((one) => one.kind === 'handed')]);
+    const outer = new FilePlaces(whole, inside);
+    const others = given.filter(waits).map((code) => ({ ...code, around: outer.at(startOf(code)) }));
+    for (const code of [...inside, ...others])
+      if (code.kind === 'given') code.name = nameWithin(code.around!, code.name);
+    const places = new FilePlaces(whole, inside, others);
+    markCode([...functions.map((position) => places.at(position)), ...places.running]);
     return places;
   });
 }
+
+type Range = Pick<Place, 'startLine' | 'startChar' | 'endLine' | 'endChar'>;
+
+const startOf = ({ startLine, startChar }: Range): Position => ({ line: startLine, character: startChar });
+const isAt = ({ startLine, startChar }: Range, { line, character }: Position): boolean =>
+  startLine === line && startChar === character;
+
+/** Code that fills properties, each named like the first of them. */
+const givenCode = (db: ScipDatabase, whole: Place): Place[] =>
+  db
+    .all<Range & { name: string }>(
+      `SELECT f.line AS startLine, f.char AS startChar, f.end_line AS endLine, f.end_char AS endChar,
+              min(g.display_name) AS name
+         FROM fills f JOIN global_symbols g ON g.id = f.base_id
+        WHERE f.document_id = ? AND f.value_id = 0 GROUP BY f.line, f.char`,
+      whole.documentId,
+    )
+    .map((code) => ({
+      ...whole,
+      ...code,
+      id: `${whole.file}:${code.startLine + 1}:${code.startChar + 1}`,
+      kind: 'given',
+      around: whole,
+      isFunction: true,
+    }));
+
+/** `table.load` for the `load` of `table`. */
+export const nameWithin = ({ kind, name }: Place, own: string): string =>
+  kind === 'file' ? own : `${name.replace(/\(\)$/, '')}.${own}`;
 
 const declaredPlaces = (db: ScipDatabase, whole: Place, functions: ReadonlySet<number | null>): Place[] =>
   declarationRanges(db, whole.documentId, whole.file)
@@ -126,8 +187,8 @@ function nested(whole: Place, places: readonly Place[]): Place[] {
     while (before.around && !holds(before, { line: place.startLine, character: place.startChar }))
       before = before.around;
     place.around = before;
-    if (place.symbol && UNNAMED_MEMBER.test(place.symbol.symbol) && before.kind !== 'file')
-      place.name = `${before.name.replace(/\(\)$/, '')}.${place.name.slice(place.name.lastIndexOf('.') + 1)}`;
+    if (place.symbol && UNNAMED_MEMBER.test(place.symbol.symbol))
+      place.name = nameWithin(before, place.name.slice(place.name.lastIndexOf('.') + 1));
     before = place;
   }
   return ordered;
@@ -141,7 +202,7 @@ function markCode(all: readonly Place[]): void {
   }
 }
 
-interface KeyedCall extends Pick<Place, 'startLine' | 'startChar' | 'endLine' | 'endChar'> {
+interface KeyedCall extends Range {
   name: string;
   key: string | null;
   /** Code stands in the call. Otherwise it only names something. */
@@ -225,10 +286,7 @@ function codeAmong(db: ScipDatabase, symbols: ReadonlySet<number>): (symbolId: n
 const keyedName = (name: string, key: string | null): string => `${name}(${key === null ? '' : `'${key}'`})`;
 
 /** Whether a position is in a place. */
-export const holds = (
-  { startLine, startChar, endLine, endChar }: Pick<Place, 'startLine' | 'startChar' | 'endLine' | 'endChar'>,
-  { line, character }: Position,
-): boolean =>
+export const holds = ({ startLine, startChar, endLine, endChar }: Range, { line, character }: Position): boolean =>
   (line > startLine || (line === startLine && character >= startChar)) &&
   (line < endLine || (line === endLine && character < endChar));
 

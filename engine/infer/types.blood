@@ -150,14 +150,16 @@ pub struct Checker {
     given: Memo
     calls: Vec<Call>
     call_ids: Memo
-    /// Aliases and values being worked out right now.
+    /// Questions being worked out right now, and how deep each of them started; 0 for one that is done.
     busy: Memo
-    /// Counts answers cut short because they depend on themselves.
-    cut: u64
     depth: u64
+    /// The outermost unfinished question that what was learned so far rests on, by its depth: an answer that needed itself
+    /// was cut short. `NOTHING` when it rests on none, and 0 when steps ran out, which leaves everything unfinished.
+    rests: u64
     fuel: u64
-    /// How many conditions with a name of their own are being looked into.
+    /// How many conditions with a name of their own are being looked into, and how deep the first of them was met.
     named_tests: u64
+    tests_from: u64
     related: Memo
     /// What is being compared or learned from right now, to notice types that only grow.
     nested: Vec<u64>
@@ -198,7 +200,7 @@ pub fn Checker.new(p: project.Program) -> Checker {
         props: [], prop_ids: Memo.new(8192),
         node_types: Memo.new(8192), symbol_types: Memo.new(4096), expression_types: Memo.new(8192), name_lists: Memo.new(1024),
         given: Memo.new(1024), calls: [], call_ids: Memo.new(1024), busy: Memo.new(256),
-        cut: 0, depth: 0, fuel: 0, named_tests: 0, related: Memo.new(4096), nested: [], nested_from: 0, walked: 0, walks_from: 0, asking: NO_PLACE, learned: Memo.new(4096), guesses: 0, facts: [], fact_ids: Memo.new(64), tracing: false, trace: "",
+        depth: 0, rests: NOTHING, fuel: 0, named_tests: 0, tests_from: 0, related: Memo.new(4096), nested: [], nested_from: 0, walked: 0, walks_from: 0, asking: NO_PLACE, learned: Memo.new(4096), guesses: 0, facts: [], fact_ids: Memo.new(64), tracing: false, trace: "",
         known: Known {
             array: global(p, b"Array"), readonly_array: global(p, b"ReadonlyArray"), promise: global(p, b"Promise"), promise_like: global(p, b"PromiseLike"),
             string: global(p, b"String"), number: global(p, b"Number"), boolean: global(p, b"Boolean"), bigint: global(p, b"BigInt"), symbol: global(p, b"Symbol"),
@@ -237,8 +239,8 @@ pub fn Checker.reset(mut c: Checker) {
     c.related.clear()
     c.learned.clear()
     c.fact_ids.clear()
-    c.cut = 0
     c.depth = 0
+    c.rests = NOTHING
     c.guesses = 0
     c.start()
 }

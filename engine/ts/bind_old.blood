@@ -294,7 +294,7 @@ fn Binder.adopt(mut b: Binder, s: Source, object: u32, h: Holder) {
         if !known {
             b.b.symbols[at.to_u64()].table = table
             if q.name != 0 {
-                let slot = b.b.member_slot(table, q.name)
+                let slot = b.b.slot_of(table, q.name)
                 b.b.symbols[at.to_u64()].chain = b.b.slots[slot]
                 b.b.slots[slot] = at
             }
@@ -321,7 +321,7 @@ fn Binder.adopt(mut b: Binder, s: Source, object: u32, h: Holder) {
 /// Take a member out of the slot it is found in.
 fn Bound.unchain(mut b: Bound, id: u32) {
     let q = b.symbols[id.to_u64()]
-    let slot = b.member_slot(q.table, q.name)
+    let slot = b.slot_of(q.table, q.name)
     if b.slots[slot] == id { b.slots[slot] = q.chain; return }
     let at = b.slots[slot]
     while at != 0 {

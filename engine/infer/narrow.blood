@@ -389,7 +389,7 @@ fn Checker.in_case(mut c: Checker, p: project.Program, unit: u32, clause: u32, p
 
 /// `t` for `place`, given that `cond_` came out as `sense`.
 fn Checker.assume(mut c: Checker, p: project.Program, unit: u32, test0: u32, sense: bool, place: u32, t: u32) -> u32 {
-    if c.fuel == 0 { c.cut += 1; return t }
+    if c.fuel == 0 { c.rest_on(0); return t }
     c.fuel -= 1
     let cond_ = bare(p, unit, test0)
     let n = node_of(p, unit, cond_)
@@ -473,7 +473,8 @@ fn Checker.assume(mut c: Checker, p: project.Program, unit: u32, test0: u32, sen
             let d = decl_of(p, unit, symbol_of(p, project.Ref { unit, symbol: s }).first)
             let init = kid(p, unit, d.node, .Init)
             if init != 0 && kid(p, unit, d.node, .Type) == 0 && node_of(p, unit, bare(p, unit, init)).kind is .Binary | .Unary | .Call && touches(p, unit, init, place) {
-                if c.named_tests >= 5 { c.cut += 1; return t }
+                if c.named_tests == 0 { c.tests_from = c.depth + 1 }
+                if c.named_tests >= 5 { c.rest_on(c.tests_from); return t }
                 c.named_tests += 1
                 let left = c.assume(p, unit, init, sense, place, t)
                 c.named_tests -= 1

@@ -152,12 +152,11 @@ function declarationRanges(db: ScipDatabase, plan: Removable): Map<string, Sourc
 function filesNaming(db: ScipDatabase, symbols: readonly string[]): string[] {
   return db
     .all<{ file: string }>(
-      `SELECT DISTINCT d.relative_path AS file FROM json_each(?) name
-         JOIN global_symbols g ON g.symbol = name.value
-         JOIN mentions m ON m.symbol_id = g.id AND m.role != 1
+      `SELECT DISTINCT d.relative_path AS file FROM json_each(?) symbol
+         JOIN mentions m ON m.symbol_id = symbol.value AND m.role != 1
          JOIN chunks c ON c.id = m.chunk_id
          JOIN documents d ON d.id = c.document_id`,
-      JSON.stringify(symbols),
+      JSON.stringify([...db.symbolIds(symbols).values()]),
     )
     .map(({ file }) => file);
 }

@@ -1,7 +1,7 @@
 namespace emit
 
-/// Files a worker takes at a time.
-const RUN: u64 = 8
+/// How much code a worker takes at a time, in bytes.
+const RUN: u64 = 40000
 
 /// Files of the project itself: those listed, then those others import that nobody listed, such as generated ones.
 pub fn own_files(p: project.Program, listed: u64) -> Vec<u32> {
@@ -18,17 +18,28 @@ pub fn own_files(p: project.Program, listed: u64) -> Vec<u32> {
 }
 
 /// Every name that needs types. Each file is worked out from nothing, so its answers depend on the project alone
-/// and not on which files came before it.
+/// and not on which files came before it. The largest files go first, or the last worker would be at one for long.
 pub fn members(p: project.Program, units: Vec<u32>) -> Vec<infer.Told> needs { std.tasks.Tasks } {
-    let runs: Vec<u64> = []
-    for i in 0..(units.len() + RUN - 1) / RUN { runs.push(i * RUN) }
-    let parts = std.tasks.par_map_dynamic(runs, 1) { from =>
+    let order: Vec<(u64, u32)> = Vec.with_capacity(units.len())
+    for i in 0..units.len() { order.push((p.unit(units[i]).src.len(), i.to_u32())) }
+    order.sort_by { a, b => b.0.cmp(a.0) }
+    let runs: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    let size: u64 = 0
+    for i in 0..order.len() {
+        size += order[i].0
+        if size >= RUN || i + 1 == order.len() { runs.push((from, i + 1)); from = i + 1; size = 0 }
+    }
+    let parts = std.tasks.par_map_dynamic(runs, 1) { run =>
         let c = infer.Checker.new(p)
-        let out: Vec<infer.Told> = []
-        for i in from..std.num.min(from + RUN, units.len()) { c.reset(); out.push(c.members(p, units[i])) }
+        let out: Vec<(u32, infer.Told)> = []
+        for i in run.0..run.1 { c.reset(); out.push((order[i].1, c.members(p, units[order[i].1.to_u64()]))) }
         out
     }
-    let all: Vec<infer.Told> = Vec.with_capacity(units.len())
+    let all: Vec<(u32, infer.Told)> = Vec.with_capacity(units.len())
     for part in move parts { for t in move part { all.push(move t) } }
-    all
+    all.sort_by { a, b => a.0.cmp(b.0) }
+    let out: Vec<infer.Told> = Vec.with_capacity(units.len())
+    for t in move all { out.push(move t.1) }
+    out
 }

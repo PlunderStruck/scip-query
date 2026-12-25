@@ -4,6 +4,7 @@ import type { ScipQueryConfig } from '../domain/types.js';
 import { normalizeSafeProjectRelativePath } from '../domain/path-normalization.js';
 import { type IndexRecord, readIndexRecord } from './index-record.js';
 import { openIndexForReading } from './open-index.js';
+import { symbolHash } from './symbol-hash.js';
 
 /** The published state of the index a reader sees, however long it stays open. */
 interface IndexSnapshot {
@@ -37,7 +38,7 @@ export function* batches<T>(values: readonly T[], size = 750): Generator<readonl
  *
  * Tables:
  *   documents             — indexed files (id, language, relative_path)
- *   global_symbols        — all symbols (id, symbol, display_name, kind, documentation)
+ *   global_symbols        — all symbols (id, symbol, hash, display_name, documentation), looked up through {@link symbolIds}
  *   defn_enclosing_ranges — definition locations (document_id, symbol_id, start/end line/char)
  *   mentions              — references & definitions (chunk_id, symbol_id, role)
  *   chunks                — code segments (document_id, chunk_index, start/end line, occurrences)
@@ -64,6 +65,17 @@ export class ScipDatabase {
   /** Build SQL symbol exclusions for the given global_symbols alias */
   symbolNoiseFor(alias: string): string {
     return `AND ${alias}.symbol NOT LIKE '%().(%' AND ${alias}.symbol NOT LIKE '%typeLiteral%'`;
+  }
+
+  /** The ids of the symbols among these that the index knows, by symbol. */
+  symbolIds(symbols: Iterable<string>): Map<string, number> {
+    const wanted = new Set(symbols);
+    const hashes = JSON.stringify(Array.from(wanted, symbolHash));
+    const rows = this.all<{ id: number; symbol: string }>(
+      'SELECT g.id, g.symbol FROM json_each(?) wanted CROSS JOIN global_symbols g ON g.hash = wanted.value',
+      hashes,
+    );
+    return new Map(rows.filter(({ symbol }) => wanted.has(symbol)).map(({ id, symbol }) => [symbol, id]));
   }
 
   /** Run a raw SQL query and return all rows */

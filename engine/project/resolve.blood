@@ -179,7 +179,7 @@ fn Program.near_links(p: Program, id: u32) -> Near needs { std.sys.Fs } {
         if p.wild(text) is .Some(m) { near.links[i] = m; continue }
         // Asked of the disk once per file, and only by those that use packages.
         if !asked { asked = true; common = !p.ignores_exports(c) && p.loads_common(u, c) }
-        let by = asker(u, c, spec.node, common)
+        let by = asker(c, spec.by, common)
         if text.starts_with("#") {
             let (file, package) = p.own_import(u, c, text, by)
             if file.len() != 0 {

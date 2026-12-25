@@ -29,11 +29,12 @@ pub fn Checker.fits(mut c: Checker, p: project.Program, s0: u32, t0: u32) -> Fit
     c.nested.push(mark)
     // A type that leads back to itself fits as long as nothing else speaks against it.
     c.related.put(key, 3)
-    let before = c.cut
+    let around = c.begin()
     let v = c.fits_now(p, s, t)
     let _ = c.nested.pop() ?? 0
+    let final_ = c.finish(around)
     c.leave()
-    c.related.put(key, if c.cut == before || v is .No { match v { .No => 0, .Maybe => 1, .Loose => 2, .Yes => 3 } } else { 1 })
+    c.related.put(key, if c.fuel == 0 { MISSING } else if final_ || v is .No { match v { .No => 0, .Maybe => 1, .Loose => 2, .Yes => 3 } } else { 1 })
     v
 }
 
@@ -137,12 +138,12 @@ fn Checker.fits_now(mut c: Checker, p: project.Program, s: u32, t: u32) -> Fits 
 }
 
 fn Checker.is_empty_object(c: Checker, p: project.Program, b: Type) -> bool {
-    let _ = c.cut
+    let _ = c.rests
     b.is_ is .Shape && node_of(p, b.a, b.b).kind is .TypeLiteral && node_of(p, b.a, b.b).first == 0
 }
 
 fn Checker.has_private(c: Checker, p: project.Program, b: Type) -> bool {
-    let _ = c.cut
+    let _ = c.rests
     let r = project.Ref { unit: b.a, symbol: b.b }
     let d = decl_of(p, b.a, symbol_of(p, r).first)
     for k in kids(p, b.a, d.node, .Member) {
@@ -333,15 +334,24 @@ pub struct Guess {
     /// Symbols of the parameters, and what was seen for each.
     params: Vec<u32>
     seen: Vec<Vec<u32>>
+    /// Those seen that have literals written in the call itself, for any of the parameters, and what they are without those.
+    fresh: Vec<u32>
+    wide: Vec<u32>
     /// Seen only where a value goes in.
     taken: Vec<Vec<u32>>
     id: u32
+    /// Where the literals come from that are being learned from.
+    from: Sources
 }
 pub fn Guess.new(unit: u32, move params: Vec<u32>) -> Guess {
     let seen: Vec<Vec<u32>> = []
     let taken: Vec<Vec<u32>> = []
     for i in 0..params.len() { seen.push([]); taken.push([]) }
-    Guess { unit, params: move params, seen: move seen, taken: move taken, id: 0 }
+    Guess { unit, params: move params, seen: move seen, fresh: [], wide: [], taken: move taken, id: 0, from: Sources { fresh: false, fixed: [] } }
+}
+fn Guess.widened(g: Guess, t: u32) -> u32 {
+    for i in 0..g.fresh.len() { if g.fresh[i] == t { return g.wide[i] } }
+    t
 }
 fn Guess.index(g: Guess, n: Type) -> u32 {
     if n.is_ is .Param && n.a == g.unit { for i in 0..g.params.len() { if g.params[i] == n.b { return i.to_u32() } } }
@@ -352,8 +362,8 @@ fn Guess.index(g: Guess, n: Type) -> u32 {
 pub fn Checker.learn(mut c: Checker, p: project.Program, mut g: Guess, s0: u32, t0: u32, into: bool) {
     if !c.at(t0).open || s0 == t0 { return }
     if g.id == 0 { c.guesses += 1; g.id = c.guesses }
-    let key = mix(mix(pair(s0, t0), g.id.to_u64()), if into { 5 } else { 9 })
-    if c.learned.get(key) != MISSING { return }
+    let key = mix(mix(pair(s0, t0), g.id.to_u64()), if into { 5 } else if !g.from.fresh { 9 } else if g.from.fixed.len() == 0 { 7 } else { 8 })
+    if c.learned.get(key) != MISSING || !c.concerns(p, g, t0) { return }
     let mark = c.identity(t0)
     if c.grows(mark, 3) || !c.enter() { return }
     c.learned.put(key, 1)
@@ -363,11 +373,58 @@ pub fn Checker.learn(mut c: Checker, p: project.Program, mut g: Guess, s0: u32, 
     c.leave()
 }
 
+/// Learn from the expression at `id`, of type `s`. Literals written in it may still become a wider type.
+pub fn Checker.learn_from(mut c: Checker, p: project.Program, mut g: Guess, unit: u32, id: u32, s: u32, t: u32) {
+    if c.is_literal(s) && c.at(t).open { g.from = c.sources_of(p, unit, id) }
+    c.learn(p, mut g, s, t, false)
+    g.from = Sources { fresh: false, fixed: [] }
+}
+
+/// Whether one of the parameters asked about is somewhere in a type. Going through any other teaches nothing.
+fn Checker.concerns(mut c: Checker, p: project.Program, g: Guess, t: u32) -> bool {
+    let n = c.at(t)
+    if !n.open { return false }
+    if n.is_ is .Param { return g.index(n) != MISSING }
+    let key = mix(pair(t, g.id), 0xC0)
+    let known = c.learned.get(key)
+    if known != MISSING { return known == 1 }
+    let found = match n.is_ {
+        .Self_ => false,
+        .Named | .Later => c.any_concerns(p, g, n.c),
+        .Union | .Both | .Tuple => c.any_concerns(p, g, n.a),
+        .KeyOf | .Reversed => c.concerns(p, g, n.a),
+        .At => c.concerns(p, g, n.a) || c.concerns(p, g, n.b),
+        .Shape | .Value | .Cond | .Pattern => c.filling_concerns(p, g, n),
+        _ => true,
+    }
+    c.learned.put(key, if found { 1 } else { 0 })
+    found
+}
+fn Checker.any_concerns(mut c: Checker, p: project.Program, g: Guess, list: u32) -> bool {
+    for i in 0..c.size(list) { if c.concerns(p, g, c.item(list, i)) { return true } }
+    false
+}
+fn Checker.filling_concerns(mut c: Checker, p: project.Program, g: Guess, n: Type) -> bool {
+    let i: u64 = 2
+    while i < c.size(n.c) { if c.concerns(p, g, c.item(n.c, i)) { return true }; i += 3 }
+    // What nothing fills yet is a parameter as it stands.
+    if n.a != g.unit { return false }
+    if n.is_ is .Value || !is_type(node_of(p, n.a, n.b).kind) { return true }
+    let wanted = c.mentioned(p, n.a, n.b)
+    for k in 0..c.size(wanted) { let s = c.item(wanted, k); if g.params.contains(s) && c.mapped(n.c, n.a, s) == MISSING { return true } }
+    false
+}
+
 /// The declaration a type is made from, whatever fills its parameters.
 fn Checker.identity(c: Checker, t: u32) -> u64 {
     let n = c.at(t)
     match n.is_ {
         .Named | .Shape | .Cond | .Later | .Value => mix(pair(n.a, n.b), kind_number(n.is_)),
+        .Both => {
+            let whole: u64 = 0
+            for i in 0..c.size(n.a) { let part = c.identity(c.item(n.a, i)); if part == 0 { return 0 }; whole = mix(whole, part) }
+            whole
+        }
         _ => 0,
     }
 }
@@ -386,13 +443,17 @@ fn Checker.learn_now(mut c: Checker, p: project.Program, mut g: Guess, s0: u32, 
     let k = g.index(b)
     if k != MISSING {
         if into { if !g.taken[k.to_u64()].contains(s0) { g.taken[k.to_u64()].push(s0) } }
-        else if !g.seen[k.to_u64()].contains(s0) { g.seen[k.to_u64()].push(s0) }
+        else {
+            if !g.seen[k.to_u64()].contains(s0) { g.seen[k.to_u64()].push(s0) }
+            if g.from.fresh && !g.fresh.contains(s0) { let wide = c.widen_but(s0, g.from.fixed); if wide != s0 { g.fresh.push(s0); g.wide.push(wide) } }
+        }
         return
     }
     let s = c.force(p, s0)
     if s == UNSURE { c.learn_unsure(p, mut g, t, 0); return }
     if s == ANY { c.learn_any(p, mut g, t, 0); return }
     let a = c.at(s)
+    if c.learn_from_twin(p, mut g, a, b, into) { return }
     match b.is_ {
         .Union => {
             let wants = c.taken(b.a)
@@ -402,12 +463,24 @@ fn Checker.learn_now(mut c: Checker, p: project.Program, mut g: Guess, s0: u32, 
             if rest.len() == 0 { return }
             let bare: Vec<u32> = []
             let used: Vec<u32> = []
+            let others: Vec<u32> = []
             for i in 0..wants.len() {
                 let w = c.at(wants[i])
                 if !w.open { continue }
                 if g.index(w) != MISSING { bare.push(wants[i]); continue }
+                // Two of the same kind belong together, and to nothing else.
+                let paired = false
                 for j in 0..rest.len() {
-                    if c.alike(p, rest[j], wants[i]) { c.learn(p, mut g, rest[j], wants[i], into); used.push(rest[j]) }
+                    let have = c.force(p, rest[j])
+                    let want = c.force(p, wants[i])
+                    if c.identity(want) != 0 && c.identity(have) == c.identity(want) { c.learn(p, mut g, rest[j], wants[i], into); used.push(rest[j]); paired = true }
+                }
+                if !paired { others.push(wants[i]) }
+            }
+            let paired = used.clone()
+            for i in 0..others.len() {
+                for j in 0..rest.len() {
+                    if !paired.contains(rest[j]) && c.alike(p, rest[j], others[i]) { c.learn(p, mut g, rest[j], others[i], into); used.push(rest[j]) }
                 }
             }
             if bare.len() == 0 { return }
@@ -527,6 +600,24 @@ fn Checker.learn_now(mut c: Checker, p: project.Program, mut g: Guess, s0: u32, 
         let h = c.type_of_prop(p, have)
         c.learn(p, mut g, h, w, into)
     }
+}
+
+/// Two types from one declaration, `Api<X>` and `Api<T>`, differ only in what fills its parameters. Tells whether `a` has such a twin of `b`.
+fn Checker.learn_from_twin(mut c: Checker, p: project.Program, mut g: Guess, a: Type, b: Type, into: bool) -> bool {
+    if !(b.is_ is .Cond || (b.is_ is .Shape && node_of(p, b.a, b.b).kind is .TypeLiteral | .MappedType)) { return false }
+    let twin = if a.is_ is .Both { MISSING } else if a.is_ == b.is_ && a.a == b.a && a.b == b.b { a.c } else { return false }
+    if twin == MISSING {
+        for i in 0..c.size(a.a) { let part = c.at(c.item(a.a, i)); if part.is_ == b.is_ && part.a == b.a && part.b == b.b { twin = part.c } }
+        if twin == MISSING { return false }
+    }
+    let i: u64 = 0
+    while i < c.size(b.c) {
+        let wanted = c.item(b.c, i + 2)
+        let had = c.mapped(twin, c.item(b.c, i), c.item(b.c, i + 1))
+        if had != MISSING { c.learn(p, mut g, had, wanted, into) }
+        i += 3
+    }
+    true
 }
 
 /// Whether a member of a union on one side is meant for this member on the other.
@@ -895,13 +986,28 @@ fn Checker.settle_taken(mut c: Checker, g: Guess, i: u64) -> u32 {
     if g.taken[i].len() == 0 { MISSING } else if g.taken[i].contains(UNSURE) { UNSURE } else if g.taken[i].len() == 1 { g.taken[i][0] } else { c.both(g.taken[i].clone()) }
 }
 
+/// Whether all of these are literals of the same kind, such as `'a'` and `'b'`.
+fn Checker.of_one_kind(c: Checker, p: project.Program, all: Vec<u32>) -> bool {
+    let kind: u64 = 0
+    for t in all {
+        let options = c.options(t)
+        for o in options {
+            let n = c.at(o)
+            let k: u64 = match n.is_ { .Text => 1, .Digits => 2, .True | .False => 3, .EnumMember => pair(n.a, symbol_of(p, project.Ref { unit: n.a, symbol: n.b }).table) + 4, _ => return false }
+            if kind != 0 && kind != k { return false }
+            kind = k
+        }
+    }
+    true
+}
+
 fn Checker.settle_seen(mut c: Checker, p: project.Program, g: Guess, i: u64, widen: bool) -> u32 {
     let from = g.seen[i].clone()
     if from.contains(UNSURE) { return UNSURE }
     let all: Vec<u32> = []
-    for k in 0..from.len() { let t = if widen { c.widen(from[k]) } else { from[k] }; if !all.contains(t) { all.push(t) } }
+    for k in 0..from.len() { let t = if widen { g.widened(from[k]) } else { from[k] }; if !all.contains(t) { all.push(t) } }
     if all.len() == 1 { return all[0] }
-    if !widen { return c.union(all) }
+    if !widen || c.of_one_kind(p, all) { return c.union(all) }
     // The widest one that holds the others.
     let best = NEVER
     let missing = false

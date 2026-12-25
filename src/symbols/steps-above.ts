@@ -1,168 +1,143 @@
 /** What goes on to a place in the code. */
 import { classifyFile } from '../domain/file-kind.js';
-import type { SymbolMatch } from '../domain/types.js';
 import type { ScipDatabase } from '../storage/db.js';
-import { dispatchDeclarations } from './dispatch-declarations.js';
+import { knownPlace, type KnownPlace } from './known-places.js';
 import { placeOfSymbol } from './place-contents.js';
+import { usersOf, type Site, type Use, type Users, type UsersOptions } from './place-users.js';
 import { isWithin, placesOf, type Place } from './places.js';
-import { StepList, type Steps } from './steps.js';
-import { UNNAMED_MEMBER } from './symbol-parser.js';
-import { isInvocation, symbolReferences, type SymbolReference } from './symbol-references.js';
-
-/** A use of a symbol that stands for a place. */
-interface Use extends SymbolReference {
-  symbol: SymbolMatch;
-  /** False for a call that names the member of an interface or a base class. */
-  certain: boolean;
-}
-
-interface Users {
-  uses: Use[];
-  /** Members of interfaces and base classes that are steps of their own, because many call them. */
-  through: SymbolMatch[];
-}
-
-/** With more calls than this of a member of an interface, listing them for each class behind it says little of any of them. */
-const FEW = 20;
-
-interface StepsAboveOptions {
-  /** Also counts uses of everything declared in a place that is no function, such as the methods of a class. */
-  whole?: boolean;
-  /** Whose members are steps of their own, however few call them. */
-  apart?: Place;
-}
+import { StepList, type Step, type Steps } from './steps.js';
+import { documentUses, isInvocation } from './symbol-references.js';
 
 /** Who calls, hands on or reads places. */
-export function stepsAbove(
-  db: ScipDatabase,
-  places: readonly Place[],
-  { whole = false, apart }: StepsAboveOptions = {},
-): Map<string, Steps> {
-  const uses = usesOf(
-    db,
-    new Map(places.map((place) => [place.id, symbolsOf(db, place, whole)])),
-    new Set(apart && symbolsOf(db, apart, true).map(({ symbolId }) => symbolId)),
-  );
-  const above = new Above(
-    db,
-    [...uses.values()].flatMap((one) => one.uses),
-  );
-  return new Map(places.map((place) => [place.id, above.of(place, uses.get(place.id)!)]));
+export function stepsAbove(db: ScipDatabase, places: readonly Place[], options: UsersOptions = {}): Map<string, Steps> {
+  const users = usersOf(db, places, options);
+  const above = new Above(db, [...users.values()]);
+  return new Map(places.map((place) => [place.id, above.of(place, users.get(place.id)!)]));
 }
 
-/** The symbols whose uses are uses of a place. */
-function symbolsOf(db: ScipDatabase, place: Place, whole: boolean): SymbolMatch[] {
-  if (!whole || place.isFunction) return place.symbol ? [place.symbol] : [];
-  const inside = placesOf(db, place.documentId, place.file).inside.filter((one) => one.symbol && isWithin(one, place));
-  return [...(place.symbol ? [place.symbol] : []), ...inside.map(({ symbol }) => symbol!)];
-}
-
-function usesOf(
-  db: ScipDatabase,
-  symbols: ReadonlyMap<string, readonly SymbolMatch[]>,
-  apart: ReadonlySet<number>,
-): Map<string, Users> {
-  const all = once([...symbols.values()].flat());
-  const references = symbolReferences(db, all);
-  const declarations = dispatchDeclarations(db, all);
-  const bases = once([...declarations.values()].flat());
-  const calls = new Map(
-    [...symbolReferences(db, bases)].map(([id, uses]) => [id, uses.filter(({ form }) => isInvocation(form))]),
-  );
-  const open = bases.filter(({ symbolId }) => apart.has(symbolId) || calls.get(symbolId)!.length > FEW);
-  const aboveOpen = dispatchDeclarations(db, open);
-  const isOpen = new Set(open.map(({ symbolId }) => symbolId));
-  const usersOf = (symbol: SymbolMatch): Users => {
-    const own = references.get(symbol.symbolId)!.map((use) => ({ ...use, symbol, certain: true }));
-    const above = declarations.get(symbol.symbolId)!;
-    const through = above.filter(({ symbolId }) => isOpen.has(symbolId));
-    // What leads to one of them leads on from there.
-    const further = new Set(through.flatMap(({ symbolId }) => aboveOpen.get(symbolId)!.map((one) => one.symbolId)));
-    const others = above.filter(({ symbolId }) => !isOpen.has(symbolId) && !further.has(symbolId));
-    return {
-      uses: [
-        ...own,
-        ...others.flatMap(({ symbolId }) => calls.get(symbolId)!.map((use) => ({ ...use, symbol, certain: false }))),
-      ],
-      through: through.filter(({ symbolId }) => !further.has(symbolId)),
-    };
-  };
-  return new Map(
-    [...symbols].map(([id, own]) => {
-      const users = own.map(usersOf);
-      return [id, { uses: users.flatMap(({ uses }) => uses), through: users.flatMap(({ through }) => through) }];
-    }),
-  );
-}
-
-const once = (symbols: readonly SymbolMatch[]): SymbolMatch[] => [
-  ...new Map(symbols.map((one) => [one.symbolId, one])).values(),
-];
+/** Something put into a property in more places than this is no single function's business. */
+const MANY = 20;
 
 const isTest = (file: string): boolean => classifyFile(file) === 'test';
 
+/** Whether one place is a property that stands outside of what has it. */
+const isAddedTo = (property: Place, owner: Place): boolean =>
+  !!owner.symbol && !!property.symbol?.symbol.startsWith(owner.symbol.symbol.replace(/(?:\(\))?\.$/, '#'));
+
+const relationshipOf = ({ form, certain }: Use): Step['relationship'] =>
+  isInvocation(form) ? (certain ? 'call' : 'possible-call') : 'use';
+
 class Above {
-  readonly #known: ReturnType<typeof knownBy>;
   readonly #classes: ReadonlySet<number>;
+  readonly #filled: ReadonlySet<number>;
 
   constructor(
     private readonly db: ScipDatabase,
-    uses: readonly Use[],
+    all: readonly Users[],
   ) {
-    this.#known = knownBy(
-      db,
-      uses.map((use) => this.#placeAt(use)),
-    );
-    this.#classes = classesAmong(
-      db,
-      uses.map(({ symbol }) => symbol),
-    );
+    const used = [...new Set(all.flatMap(({ uses }) => uses.map(({ symbol }) => symbol.symbolId)))];
+    this.#classes = classesAmong(db, used);
+    this.#filled = filledAmong(db, used);
   }
 
-  of(target: Place, { uses, through }: Users): Steps {
+  of(target: Place, { uses, through, putInto }: Users): Steps {
     const steps = new StepList();
     let tests = 0;
-    this.#addAround(steps, target);
+    if (target.kind === 'handed') this.#addAround(steps, target);
     for (const base of through) {
       const site = { file: base.relativePath, line: base.startLine };
       steps.add({ to: placeOfSymbol(this.db, base), relationship: 'base', site });
     }
-    for (const use of uses) {
-      const user = this.#userOf(use, target);
-      if (!user) continue;
+    for (const { use, user } of this.#usedBy(uses, target)) {
       if (isTest(use.file) && !isTest(target.file)) {
         tests += 1;
         continue;
       }
-      const relationship = !isInvocation(use.form) ? 'use' : use.certain ? 'call' : 'possible-call';
-      steps.add({ to: user.place, relationship, site: { file: use.file, line: use.line }, within: user.within });
+      const isTarget = use.symbol.symbolId === target.symbol?.symbolId;
+      const only = isTarget ? undefined : this.#handing(target, putInto(use.symbol), user.place);
+      const site = { file: use.file, line: use.line };
+      const shared = use.shared && !only;
+      steps.add({ to: user.place, relationship: relationshipOf(use), site, within: user.within, shared, only });
     }
+    // Nobody here calls the property, so what is around has to do.
+    if (target.kind === 'given' && steps.all.length === 0) this.#addAround(steps, target);
     return { steps: steps.all, packages: [], values: [], tests };
   }
 
-  /** What is handed to a call leads on from where that call is. */
-  #addAround(steps: StepList, { kind, around, file, startLine }: Place): void {
-    if (kind !== 'handed' || !around) return;
-    const { place, within } = this.#known(around);
+  /** The uses that lead to the target, each with the place it is in. */
+  #usedBy(uses: readonly Use[], target: Place): { use: Use; user: KnownPlace }[] {
+    const all = uses.flatMap((use) => {
+      const user = this.#userOf(use, target);
+      return user ? [{ use, user }] : [];
+    });
+    // `Menu.Item = MenuItem` is a step of its own, and whoever renders a `Menu.Item` leads to that.
+    const between = new Set(
+      all.flatMap(({ use, user }) => (isInvocation(use.form) ? [] : user.place.symbol?.symbolId)),
+    );
+    return all.filter(({ use }) => !between.has(use.symbol.symbolId));
+  }
+
+  /** What is handed to a call, or fills a property, leads on from where that is. */
+  #addAround(steps: StepList, { around, file, startLine }: Place): void {
+    if (!around) return;
+    const { place, within } = knownPlace(this.db, around);
     if (place.kind !== 'file') steps.add({ to: place, relationship: 'part', site: { file, line: startLine }, within });
   }
 
-  #placeAt({ documentId, file, line, character }: Use): Place {
+  /**
+   * What hands the target to the function that calls it by a property, as `Page` does in `<Button onClick={save} />`. Whatever
+   * else renders a `Button` hands it something else. Undefined when that is not where it gets it from.
+   */
+  #handing(target: Place, sites: readonly Site[], { id, symbol }: Place): Step[] | undefined {
+    if (!symbol || sites.length === 0 || sites.length > MANY) return undefined;
+    const steps = new StepList();
+    for (const site of sites) {
+      const at = this.#putBy(target, site);
+      const { place, within } = knownPlace(this.db, at);
+      // A `Tree` that renders a `Tree` passes on what it was given.
+      if (place.id === id) continue;
+      const call = documentUses(this.db, site.documentId).find(
+        (use) =>
+          use.symbol === symbol.symbol &&
+          isInvocation(use.form) &&
+          this.#placeAt({ ...site, ...use }).id === at.id &&
+          this.#waitingAt({ ...site, ...use }) === this.#waitingAt(site),
+      );
+      if (!call) return undefined;
+      steps.add({ to: place, relationship: 'call', site: { file: site.file, line: call.line }, within });
+    }
+    return steps.all.length > 0 ? steps.all : undefined;
+  }
+
+  #placeAt({ documentId, file, line, character }: Site): Place {
     return placesOf(this.db, documentId, file).at({ line, character });
   }
+
+  /** What puts a function somewhere. Code that is written right there is put by what is around it. */
+  #putBy(put: Place, site: Site): Place {
+    const isWritten = put.file === site.file && put.startLine === site.line && put.startChar === site.character;
+    return isWritten && put.around ? put.around : this.#placeAt(site);
+  }
+
+  #waitingAt = ({ documentId, file, line, character }: Site): Place | null =>
+    placesOf(this.db, documentId, file).waitingAt({ line, character });
 
   /** The place that uses the target here, or null when nothing runs because of it. */
   #userOf(use: Use, target: Place): KnownPlace | null {
     const at = this.#placeAt(use);
     if (isWithin(at, target)) return null;
-    const user = this.#known(at);
+    const user = knownPlace(this.db, at);
     const { place } = user;
     if (isWithin(place, target) || (place.kind === 'declaration' && place.id === target.id)) return null;
+    // `Menu.Item = MenuItem` names `Menu` only to add to it.
+    if (!place.isFunction && isAddedTo(place, target)) return null;
     return isInvocation(use.form) || this.#isReadBy(use, target, place) ? user : null;
   }
 
   #isReadBy({ form, symbol }: Use, target: Place, place: Place): boolean {
     if (form !== 'reference' && form !== 'key') return false;
+    // Whoever fills a property does not run what fills it.
+    if (form === 'key' && this.#filled.has(symbol.symbolId)) return false;
     if (symbol.symbol.endsWith('#')) {
       if (this.#classes.has(symbol.symbolId)) return false;
     }
@@ -173,58 +148,16 @@ class Above {
   }
 }
 
-interface KnownPlace {
-  place: Place;
-  /** Calls that hand it on. */
-  within: string[];
-}
+/** Of some symbols, those of properties that something fills. */
+const filledAmong = (db: ScipDatabase, symbols: readonly number[]): Set<number> =>
+  idsIn(db, 'SELECT DISTINCT base_id AS id FROM fills WHERE base_id IN (SELECT value FROM json_each(?))', symbols);
 
-/**
- * The place that people know some code by, with the calls that hand it on. `{ setup() { … } }` belongs to what the
- * object is given to, unless something uses `setup` by its name.
- */
-function knownBy(db: ScipDatabase, all: readonly Place[]): (place: Place) => KnownPlace {
-  const unnamed = new Map<string, SymbolMatch>();
-  for (const one of all)
-    for (let place: Place | null = one; place; place = place.around)
-      if (place.symbol && UNNAMED_MEMBER.test(place.id)) unnamed.set(place.id, place.symbol);
-  const used = new Set(
-    db
-      .all<{ id: number }>(
-        `SELECT one.value AS id FROM json_each(?) one
-          WHERE EXISTS (SELECT 1 FROM mentions m WHERE m.symbol_id = one.value AND m.role = 0)`,
-        JSON.stringify([...unnamed.values()].map(({ symbolId }) => symbolId)),
-      )
-      .map(({ id }) => id),
+const classesAmong = (db: ScipDatabase, symbols: readonly number[]): Set<number> =>
+  idsIn(
+    db,
+    "SELECT id FROM global_symbols WHERE id IN (SELECT value FROM json_each(?)) AND documentation LIKE '```ts\nclass %'",
+    symbols,
   );
-  const isKnown = ({ kind, id, symbol }: Place): boolean =>
-    kind === 'declaration' && (!unnamed.has(id) || used.has(symbol!.symbolId));
-  return (from) => {
-    const handed: Place[] = [];
-    let place = from;
-    for (; place.around && !isKnown(place); place = place.around) if (place.kind === 'handed') handed.unshift(place);
-    // Outside any declaration, what is handed on is all there is to name.
-    if (place.kind === 'file') {
-      const innermost = handed.pop();
-      return { place: innermost ?? place, within: handed.map(({ name }) => name) };
-    }
-    const decorators: string[] = [];
-    for (let at = place.around; at?.kind === 'decorated'; at = at.around) decorators.unshift(at.name);
-    return { place, within: [...decorators, ...handed.map(({ name }) => name)] };
-  };
-}
 
-function classesAmong(db: ScipDatabase, symbols: readonly SymbolMatch[]): Set<number> {
-  const types = new Set(symbols.filter(({ symbol }) => symbol.endsWith('#')).map(({ symbolId }) => symbolId));
-  return new Set(
-    db
-      .all<{
-        id: number;
-      }>(
-        `SELECT id FROM global_symbols WHERE id IN (SELECT value FROM json_each(?)) AND documentation LIKE ?`,
-        JSON.stringify([...types]),
-        '```ts\nclass %',
-      )
-      .map(({ id }) => id),
-  );
-}
+const idsIn = (db: ScipDatabase, sql: string, symbols: readonly number[]): Set<number> =>
+  new Set(db.all<{ id: number }>(sql, JSON.stringify(symbols)).map(({ id }) => id));

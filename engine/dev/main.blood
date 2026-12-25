@@ -166,7 +166,8 @@ fn report(p: project.Program, told: Vec<infer.Told>, took: u64) needs { std.sys.
     for i in 0..std.num.min(worst.len(), 6) {
         let t = told[worst[i].1.to_u64()]
         let u = p.unit(t.unit)
-        let at = project.Lines.of(u.src).at(u.src, u.tree.nodes[t.worst.to_u64()].hi)
-        std.sys.Stdio.eprintln("  slowest ${worst[i].0 / 1000}us, ${t.steps} steps, ${t.worst_steps} at ${u.path}:${at.line}:${at.column}")
+        let node = u.tree.nodes[t.worst.to_u64()]
+        let at = project.Lines.of(u.src).at(u.src, node.lo)
+        std.sys.Stdio.eprintln("  slowest ${worst[i].0 / 1000}us, ${t.steps} steps, ${t.worst_steps} at ${u.path}:${at.line}:${at.column} (${node.kind})")
     }
 }

@@ -5,8 +5,8 @@ import { classifyFile } from '../domain/file-kind.js';
 import { createPerDbCache } from '../storage/per-db-cache.js';
 import { fileAt } from '../storage/scip-documents.js';
 import { fileOccurrences } from '../storage/scip-occurrences.js';
-import { declarationAtLines } from './declaration-owner.js';
-import { nameInFile, parseSymbol, plainName, UNNAMED } from './symbol-parser.js';
+import { contains, declarationAtLines } from './declaration-owner.js';
+import { isKey, lookupName, nameInFile, parseSymbol, plainName, UNNAMED } from './symbol-parser.js';
 import { callsWithTextLike, isNoSymbol } from './text-lookup.js';
 
 const NOTHING: SymbolResolution = { match: null, candidates: [], total: 0 };
@@ -23,7 +23,8 @@ export function resolveSymbol(db: ScipDatabase, pattern: string): SymbolResoluti
     const placed = exact.length > 0 ? exact : declaredAtLine(db, pattern);
     if (placed.length > 0) return resolutionOf(placed);
     if (isNoSymbol(pattern)) return NOTHING;
-    const equals = calledSo(db, pattern);
+    const called = calledSo(db, pattern);
+    const equals = called.length > 0 ? called : calledWithin(db, pattern);
     // What tests declare is mostly stand-ins, so `useState` means the library's.
     if (equals[0] && isTest(equals[0]) && usedLibrarySymbols(db, pattern).length > 0) return NOTHING;
     const first = equals
@@ -40,6 +41,26 @@ function calledSo(db: ScipDatabase, pattern: string): ReturnType<typeof bestName
   const [, made] = /^new ([\w$.]+)\(.*\)$/.exec(pattern.trim()) ?? [];
   const constructed = made ? bestNamed(db, `${made}.constructor`) : [];
   return constructed.length > 0 ? constructed : bestNamed(db, made ?? pattern);
+}
+
+/** Members of objects without a name by what is around those: `api.load` in `const api = { load() { … } }`. */
+function calledWithin(db: ScipDatabase, text: string): NamedSymbol[] {
+  const { name, around } = parsePattern(text);
+  let owner: SymbolMatch | null = null;
+  // The key of an object covers no more than its name.
+  for (; around.length > 0 && (!owner || isKey(owner.symbol)); around.pop()) {
+    owner = resolveSymbol(db, around.join('/')).match;
+    if (!owner) return [];
+  }
+  if (!owner) return [];
+  const { relativePath: file, startLine, startChar = 0, endLine, endChar = 0 } = owner;
+  const range = { startLine, startChar, endLine, endChar };
+  const symbols = (fileOccurrences(db, file) ?? [])
+    .filter((one) => one.definition && contains(range, one.startLine, one.startChar) && lookupName(one.symbol) === name)
+    .map(({ symbol }) => symbol);
+  return declarationsOf(db, 'symbol', symbols)
+    .filter(({ relativePath }) => relativePath === file)
+    .map(({ symbolId, symbol }) => ({ id: symbolId, symbol, file }));
 }
 
 export const findFirstSymbolMatch = (db: ScipDatabase, pattern: string): SymbolMatch | null =>
@@ -136,7 +157,7 @@ function parsePattern(pattern: string): NamePattern {
   const parts = trimmed
     .replace(/\([^()]*\)\.?$/, '')
     .split(/[\s/\\.:#`]+/)
-    .filter(Boolean)
+    .filter((part) => part !== '' && part !== '{…}')
     // As in `Store.<get>size` and `Store.<constructor>()`.
     .map((part) => part.replace(/^<[gs]et>/, '').replace(/^<(constructor)>$/, '$1'));
   return { name: parts.at(-1) ?? '', around: parts.slice(0, -1), callable: /\(\)\.?$/.test(trimmed) };

@@ -68,15 +68,53 @@ const DEEPEST: u64 = 120
 /// Steps for one name, and for all names of a file.
 const FUEL: u64 = 400000
 const FILE_FUEL: u64 = 20000000
+/// Steps for a type that may turn out not to matter.
+const TRIAL: u64 = 2000
 
+/// An answer that rests on no unfinished question.
+const NOTHING: u64 = 0xFFFFFFFF
+
+/// Goes one question deeper, unless that is too deep or there are no steps left.
 fn Checker.enter(mut c: Checker) -> bool {
-    if c.depth >= DEEPEST || c.fuel == 0 { c.cut += 1; return false }
+    if c.fuel == 0 { c.rests = 0; return false }
+    // Whoever asks from further out gets further, but not those who asked from half as deep: that type never ends.
+    if c.depth >= DEEPEST { c.rest_on(DEEPEST / 2); return false }
     c.depth += 1
     c.fuel -= 1
     true
 }
 @inline
 fn Checker.leave(mut c: Checker) { c.depth -= 1 }
+
+@inline
+fn Checker.rest_on(mut c: Checker, depth: u64) { if depth < c.rests { c.rests = depth } }
+
+/// Starts to note what the answer to the question just entered rests on. Gives what the one around it rests on so far.
+@inline
+fn Checker.begin(mut c: Checker) -> u64 { let around = c.rests; c.rests = NOTHING; around }
+/// Whether the answer is final. It is when it rests at most on itself, not on a question further out that is still open.
+@inline
+fn Checker.finish(mut c: Checker, around: u64) -> bool {
+    let final_ = c.rests >= c.depth
+    if final_ || around < c.rests { c.rests = around }
+    final_
+}
+
+/// Whether a question that began with `fuel` steps left is what used most of them up. It would do so again each time it is asked.
+@inline
+fn Checker.gave_up(c: Checker, fuel: u64) -> bool { c.fuel == 0 && fuel > FUEL / 2 }
+
+/// Whether a question is being worked out already. What needs the answer then rests on it.
+fn Checker.waits_for(mut c: Checker, key: u64) -> bool {
+    let depth = c.busy.get(key)
+    if depth == MISSING || depth == 0 { return false }
+    c.rest_on(depth.to_u64())
+    true
+}
+@inline
+fn Checker.open(mut c: Checker, key: u64) { c.busy.put(key, c.depth.to_u32()) }
+@inline
+fn Checker.close(mut c: Checker, key: u64) { c.busy.put(key, 0) }
 
 /// The node type parameter or class `symbol` belongs to.
 fn owner_node(p: project.Program, unit: u32, symbol: u32) -> u32 {
@@ -245,10 +283,10 @@ pub fn Checker.written(mut c: Checker, p: project.Program, unit: u32, id: u32, m
     let known = c.node_types.get(key)
     if known != MISSING { return known }
     if !c.enter() { return UNSURE }
-    let before = c.cut
+    let around = c.begin()
     let t = c.written_now(p, unit, id, n, m)
+    if c.finish(around) { c.node_types.put(key, t) }
     c.leave()
-    if c.cut == before { c.node_types.put(key, t) }
     t
 }
 
@@ -351,10 +389,48 @@ fn Checker.arguments(mut c: Checker, p: project.Program, unit: u32, id: u32, m: 
     let at = node_of(p, unit, id).first
     while at != 0 {
         let k = node_of(p, unit, at)
-        if k.role is .TypeArg { out.push(c.written(p, unit, at, m)) }
+        if k.role is .TypeArg { out.push(c.argument(p, unit, at, m)) }
         at = k.next
     }
     out
+}
+
+/// A type between angle brackets. Often nobody asks what it is: one with a name of its own that takes long is put off
+/// until someone does.
+fn Checker.argument(mut c: Checker, p: project.Program, unit: u32, id: u32, m: u32) -> u32 {
+    if c.fuel <= TRIAL || !(node_of(p, unit, id).kind is .TypeReference) { return c.written(p, unit, id, m) }
+    let r = p.path(unit, kid(p, unit, id, .Name)) ?? NOWHERE
+    if r == NOWHERE || !is_plain_alias(p, r) || c.size(c.mentioned(p, r.unit, heading(p, r))) != 0 { return c.written(p, unit, id, m) }
+    let key = mix(pair(r.unit, r.symbol), 1)
+    let put_off = mix(key, 2)
+    if c.symbol_types.get(key) == MISSING && c.symbol_types.get(put_off) == MISSING {
+        let around = c.rests
+        let left = c.fuel - TRIAL
+        c.fuel = TRIAL
+        let t = c.alias(p, r, 0, 0)
+        let done = c.fuel != 0
+        c.fuel += left
+        if done { return t }
+        c.rests = around
+        c.symbol_types.put(put_off, 0)
+    }
+    let known = c.symbol_types.get(key)
+    if known != MISSING { known } else { c.make(.Later, false, r.unit, r.symbol, 0) }
+}
+
+/// A type argument somebody asks for, worked out if it was put off.
+@inline
+fn Checker.wanted(mut c: Checker, p: project.Program, t: u32) -> u32 {
+    if t == MISSING || !(c.at(t).is_ is .Later) { return t }
+    let done = c.force(p, t)
+    if done == UNSURE { t } else { done }
+}
+
+/// Whether `r` is `type Name = …`, without parameters and without anything else of that name.
+fn is_plain_alias(p: project.Program, r: project.Ref) -> bool {
+    if r.symbol == 0 { return false }
+    let d = decl_of(p, r.unit, symbol_of(p, r).first)
+    d.next == 0 && node_of(p, r.unit, d.node).kind is .TypeAlias && kid(p, r.unit, d.node, .TypeParam) == 0
 }
 
 /// `f<A, B>` without a call: `f` with its type parameters filled in by the arguments written on node `id`.
@@ -400,7 +476,7 @@ pub fn Checker.refer(mut c: Checker, p: project.Program, r: project.Ref, move ar
         match node_of(p, r.unit, d.node).kind {
             .TypeParameter => {
                 let known = c.mapped(m, r.unit, r.symbol)
-                return if known != MISSING { known } else { c.param(r.unit, r.symbol) }
+                return if known != MISSING { c.wanted(p, known) } else { c.param(r.unit, r.symbol) }
             }
             .Class | .ClassExpression | .Interface => {
                 let home = p.home(r)
@@ -471,7 +547,7 @@ fn Checker.filled(mut c: Checker, p: project.Program, r: project.Ref, args: Vec<
         if i < args.len() { t = args[i] }
         else {
             let init = kid(p, r.unit, params[i], .Init)
-            if init != 0 { t = c.written(p, r.unit, init, inner) }
+            if init != 0 { t = c.argument(p, r.unit, init, inner) }
         }
         inner = c.with(inner, r.unit, param_symbol(p, r.unit, params[i]), t)
         out.push(t)
@@ -496,7 +572,8 @@ fn Checker.alias(mut c: Checker, p: project.Program, r: project.Ref, args: u32, 
     let key = mix(pair(r.unit, r.symbol), args.to_u64() + 1)
     let known = c.symbol_types.get(key)
     if known != MISSING { return known }
-    if c.busy.get(key) == 1 {
+    let working = c.busy.get(key)
+    if working != MISSING && working != 0 {
         let open = c.any_open(args)
         return c.make(.Later, open, r.unit, r.symbol, args)
     }
@@ -507,16 +584,16 @@ fn Checker.alias(mut c: Checker, p: project.Program, r: project.Ref, args: u32, 
         return c.intrinsic(p, r, args)
     }
     if !c.enter() { return UNSURE }
-    c.busy.put(key, 1)
-    let before = c.cut
+    c.open(key)
+    let around = c.begin()
     let outer = if m != 0 { c.relevant(p, r.unit, id, m) } else { 0 }
     let own = c.bind(p, r.unit, id, args)
     let inner = c.joined(own, outer)
     let t = c.written(p, r.unit, body, inner)
-    c.busy.put(key, 0)
-    c.leave()
+    c.close(key)
     if c.at(t).is_ is .Later && c.at(t).a == r.unit && c.at(t).b == r.symbol { t = UNSURE }
-    if c.cut == before && outer == 0 { c.symbol_types.put(key, t) }
+    if c.finish(around) && outer == 0 { c.symbol_types.put(key, t) }
+    c.leave()
     t
 }
 
@@ -552,7 +629,11 @@ pub fn Checker.force(mut c: Checker, p: project.Program, t: u32) -> u32 {
         let n = c.at(at)
         at = c.alias(p, project.Ref { unit: n.a, symbol: n.b }, n.c, 0)
         steps += 1
-        if steps > 8 || at == t { c.cut += 1; return UNSURE }
+        if steps > 8 || at == t {
+            // It is being worked out right now.
+            if !c.waits_for(mix(pair(n.a, n.b), n.c.to_u64() + 1)) { c.rest_on(0) }
+            return UNSURE
+        }
     }
     at
 }
