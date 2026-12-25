@@ -32,6 +32,7 @@ interface Found {
   steps: StepList;
   /** Members it calls, whatever runs for them. */
   called: Place[];
+  decorators: Set<string>;
   packages: Set<string>;
   values: Set<string>;
 }
@@ -63,7 +64,13 @@ class Below {
 
   of(from: Place): Steps {
     const { parts, direct, loads } = this.contents.get(from.id)!;
-    const found: Found = { steps: new StepList(), called: [], packages: new Set(), values: new Set() };
+    const found: Found = {
+      steps: new StepList(),
+      called: [],
+      decorators: new Set(),
+      packages: new Set(),
+      values: new Set(),
+    };
     const site = (line: number): { file: string; line: number } => ({ file: from.file, line });
     const unnamed =
       from.kind === 'file' && wholeUses(this.db, from.documentId).length > 0
@@ -87,6 +94,7 @@ class Below {
             relationship !== 'use' || to.isFunction || to.kind === 'file' || !reached.some((one) => isWithin(one, to)),
         )
         .sort((left, right) => left.site.line - right.site.line),
+      decorators: [...found.decorators],
       packages: [...found.packages].sort(),
       values: [...found.values],
       tests: 0,
@@ -96,6 +104,10 @@ class Below {
   #follow(use: DocumentUse, from: Place, found: Found): void {
     const { symbol, form } = use;
     const match = this.#declared.get(symbol);
+    if (form === 'decorator') {
+      found.decorators.add(nameInFile(symbol).replace(/\(\)$/, ''));
+      return;
+    }
     if (!match) {
       if (isInvocation(form) && moduleOf(symbol) !== STANDARD) found.packages.add(moduleOf(symbol));
       return;

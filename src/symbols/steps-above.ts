@@ -28,8 +28,11 @@ const isTest = (file: string): boolean => classifyFile(file) === 'test';
 const isAddedTo = (property: Place, owner: Place): boolean =>
   !!owner.symbol && !!property.symbol?.symbol.startsWith(owner.symbol.symbol.replace(/(?:\(\))?\.$/, '#'));
 
-const relationshipOf = ({ form, certain }: Use): Step['relationship'] =>
-  isInvocation(form) ? (certain ? 'call' : 'possible-call') : 'use';
+function relationshipOf({ form, certain }: Use): Step['relationship'] {
+  if (form === 'decorator') return 'decorates';
+  if (!isInvocation(form)) return 'use';
+  return certain ? 'call' : 'possible-call';
+}
 
 class Above {
   readonly #classes: ReadonlySet<number>;
@@ -61,7 +64,7 @@ class Above {
     if (target.kind === 'file' || target.kind === 'declaration') tests += this.#addFileUsers(steps, target, uses);
     // Nobody here calls the property, so what is around has to do.
     if (target.kind === 'given' && steps.all.length === 0) tests += this.#addAround(steps, target);
-    return { steps: steps.all, packages: [], values: [], tests };
+    return { steps: steps.all, decorators: [], packages: [], values: [], tests };
   }
 
   /** What names the target. Returns the number of tests. */

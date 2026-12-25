@@ -90,7 +90,7 @@ function oneTrace(db: ScipDatabase, asked: string, found: Trace, limit: number):
   return sections(
     [
       ...placeNotice(db, asked, found),
-      `${titleOf(found)}${extras(found)}`,
+      `${titleOf(found)}${extras(source ? { ...found, decorators: [] } : found)}`,
       ...(source?.split('\n').map((line, index) => `${displayLine(startLine + index)}  ${line}`) ?? []),
     ],
     callers.length > 0
@@ -123,15 +123,22 @@ function waysBetween(
 const titleOf = ({ name, file, startLine, endLine }: Traced): string =>
   name === file ? file : `${name}  ${displayPathRange(file, startLine, endLine)}`;
 
-/** `[stripe]  with db, payments` */
-const extras = ({ packages, values }: Pick<TraceNode, 'packages' | 'values'>): string =>
+/** `@Transactional  [stripe]  with db, payments` */
+const extras = ({ decorators, packages, values }: Pick<TraceNode, 'decorators' | 'packages' | 'values'>): string =>
+  (decorators.length > 0 ? `  ${fewNames(decorators.map(asDecorator), FEW)}` : '') +
   (packages.length > 0 ? `  [${fewNames(packages, FEW)}]` : '') +
   (values.length > 0 ? `  with ${fewNames(values, FEW)}` : '');
+
+const asDecorator = (name: string): string => `@${name}`;
 
 const WHY: Readonly<Record<NonNullable<TraceNode['why']>, { mark: string; note: (isFull: boolean) => string }>> = {
   elsewhere: { mark: ' ^', note: () => '^ stands elsewhere in the tree with its calls.' },
   shared: { mark: ' *', note: () => '* is used all over the project, so what comes next is left out (--full).' },
   path: { mark: '', note: () => '(by path): only its path stands there, so what is behind that is left out (--full).' },
+  decorates: {
+    mark: '',
+    note: () => '(by decorator): that runs once with the class, so what calls the decorated code is left out (--full).',
+  },
   room: { mark: ' +n', note: (isFull) => `+n steps more (${isFull ? '' : '--full, or '}trace that function).` },
 };
 
@@ -209,7 +216,8 @@ const HOW: Readonly<Record<TraceNode['relationship'], string>> = {
   use: ' (passed on)',
   load: ' (by loading)',
   path: ' (by path)',
+  decorates: ' (by decorator)',
 };
 
-const isPlain = ({ next, omitted, packages, values }: TraceNode): boolean =>
-  next.length + omitted + packages.length + values.length === 0;
+const isPlain = ({ next, omitted, decorators, packages, values }: TraceNode): boolean =>
+  next.length + omitted + decorators.length + packages.length + values.length === 0;

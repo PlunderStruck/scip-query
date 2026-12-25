@@ -1,8 +1,7 @@
 import type { SymbolMatch } from '../../domain/types.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { createPerDbCache } from '../../storage/per-db-cache.js';
-import { isInvocation } from '../../symbols/symbol-references.js';
-import { documentUses, symbolReferences } from '../../symbols/symbol-references.js';
+import { documentUses, isInvocation, symbolReferences, type DocumentUse } from '../../symbols/symbol-references.js';
 
 /** A function that calls much of what another one calls. */
 export interface SharedCalls {
@@ -28,13 +27,16 @@ export const callsOf = (db: ScipDatabase, { documentId, symbolId }: SymbolMatch)
   CALLS.get(db, documentId, () => {
     const calls = new Map<number, Set<string>>();
     for (const { symbol, form, owner } of documentUses(db, documentId)) {
-      if (!owner || symbol === owner.symbol || !isInvocation(form)) continue;
+      if (!owner || symbol === owner.symbol || !isCall(form)) continue;
       const known = calls.get(owner.symbolId);
       if (known) known.add(symbol);
       else calls.set(owner.symbolId, new Set([symbol]));
     }
     return calls;
   }).get(symbolId) ?? new Set();
+
+/** Handlers below the same decorators need not do the same. */
+const isCall = (form: DocumentUse['form']): boolean => isInvocation(form) && form !== 'decorator';
 
 /** The calls of every function in a document. */
 const CALLS = createPerDbCache<number, ReadonlyMap<number, Set<string>>>(1024);
@@ -54,7 +56,7 @@ export function functionsWithSameCalls(
   for (const { symbolId, weight } of rare) {
     const users = new Map<number, SymbolMatch>();
     for (const { form, owner } of uses.get(symbolId)!)
-      if (owner && owner.symbolId !== target.symbolId && isInvocation(form) && covers(owner.relativePath))
+      if (owner && owner.symbolId !== target.symbolId && isCall(form) && covers(owner.relativePath))
         users.set(owner.symbolId, owner);
     for (const caller of users.values()) {
       const known = callers.get(caller.symbolId);

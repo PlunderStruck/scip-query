@@ -1,5 +1,5 @@
 {
-  "digest": "a8d9f91d09014ce304dbdeb5332ab0109bba26c9318553feab606b0b48244c62",
+  "digest": "cdb3141f92804ebe6bdc605f0a004164dc063ae03b788a3c549fba90d0e67be3",
   "kind": "scip-query-api-manifest",
   "schemaVersion": 1,
   "surface": {
@@ -336,7 +336,7 @@
           {
             "kind": "type",
             "name": "Trace",
-            "signature": "interface Trace extends Traced {\n    source: string | null;\n    packages: string[];\n    values: string[];\n    callers: TraceNode[];\n    tests: number;\n    callees: TraceNode[];\n}"
+            "signature": "interface Trace extends Traced {\n    source: string | null;\n    decorators: string[];\n    packages: string[];\n    values: string[];\n    callers: TraceNode[];\n    tests: number;\n    callees: TraceNode[];\n}"
           },
           {
             "kind": "function",
@@ -351,7 +351,7 @@
           {
             "kind": "type",
             "name": "TraceNode",
-            "signature": "interface TraceNode {\n    symbol: string | null;\n    name: string;\n    file: string;\n    line: number;\n    relationship: Step['relationship'];\n    site: Step['site'];\n    through?: string;\n    within: string[];\n    next: TraceNode[];\n    omitted: number;\n    why?: 'elsewhere' | 'shared' | 'path' | 'room';\n    packages: string[];\n    values: string[];\n}"
+            "signature": "interface TraceNode {\n    symbol: string | null;\n    name: string;\n    file: string;\n    line: number;\n    relationship: Step['relationship'];\n    site: Step['site'];\n    through?: string;\n    within: string[];\n    next: TraceNode[];\n    omitted: number;\n    why?: 'elsewhere' | 'shared' | 'path' | 'decorates' | 'room';\n    decorators: string[];\n    packages: string[];\n    values: string[];\n}"
           },
           {
             "kind": "type",
@@ -542,7 +542,7 @@
         "types": "dist/queries/map.d.ts"
       },
       "./queries/refs": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ntype UseForm = 'call' | 'construct' | 'render' | 'import' | 'export' | 'qualifier' | 'key' | 'type' | 'reference';\n\ninterface SymbolReference {\n    file: string;\n    documentId: number;\n    line: number;\n    character: number;\n    form: UseForm;\n    owner: SymbolMatch | null;\n}\n\ninterface RefResult {\n    relativePath: string;\n    line: number;\n    code: string;\n    evidence?: 'indexed-occurrence' | 'indexed-definition';\n    use?: SymbolReference['form'];\n    enclosing?: string;\n}\n\ndeclare function refs(db: ScipDatabase, symbolPattern: string): RefResult[];\n\ndeclare function unnamedRefs(db: ScipDatabase, symbolPattern: string): RefResult[];\n\ndeclare function possibleRefs(db: ScipDatabase, symbolPattern: string): {\n    relativePath: string;\n    line: number;\n}[];\n\ninterface RelatedMember {\n    symbol: string | null;\n    shortName: string;\n    file: string;\n    line: number;\n    place: 'above' | 'below';\n    uses: number;\n}\n\ndeclare function relatedMembers(db: ScipDatabase, symbolPattern: string): RelatedMember[];\n\nexport { possibleRefs, type RefResult, refs, type RelatedMember, relatedMembers, unnamedRefs };\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ntype UseForm = 'call' | 'construct' | 'render' | 'import' | 'export' | 'qualifier' | 'key' | 'type' | 'decorator' | 'reference';\n\ninterface SymbolReference {\n    file: string;\n    documentId: number;\n    line: number;\n    character: number;\n    form: UseForm;\n    owner: SymbolMatch | null;\n}\n\ninterface RefResult {\n    relativePath: string;\n    line: number;\n    code: string;\n    evidence?: 'indexed-occurrence' | 'indexed-definition';\n    use?: SymbolReference['form'];\n    enclosing?: string;\n}\n\ndeclare function refs(db: ScipDatabase, symbolPattern: string): RefResult[];\n\ndeclare function unnamedRefs(db: ScipDatabase, symbolPattern: string): RefResult[];\n\ndeclare function possibleRefs(db: ScipDatabase, symbolPattern: string): {\n    relativePath: string;\n    line: number;\n}[];\n\ninterface RelatedMember {\n    symbol: string | null;\n    shortName: string;\n    file: string;\n    line: number;\n    place: 'above' | 'below';\n    uses: number;\n}\n\ndeclare function relatedMembers(db: ScipDatabase, symbolPattern: string): RelatedMember[];\n\nexport { possibleRefs, type RefResult, refs, type RelatedMember, relatedMembers, unnamedRefs };\n",
         "exports": [
           {
             "kind": "function",
@@ -665,7 +665,7 @@
         "types": "dist/queries/similar.d.ts"
       },
       "./queries/trace": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface Place {\n    id: string;\n    kind: 'file' | 'declaration' | 'handed' | 'given' | 'decorated';\n    name: string;\n    file: string;\n    documentId: number;\n    startLine: number;\n    startChar: number;\n    endLine: number;\n    endChar: number;\n    around: Place | null;\n    symbol: SymbolMatch | null;\n    isFunction: boolean;\n    holdsCode: boolean;\n    isMade: boolean;\n}\n\ninterface Step {\n    to: Place;\n    relationship: 'call' | 'possible-call' | 'base' | 'use' | 'part' | 'load' | 'path';\n    site: {\n        file: string;\n        line: number;\n    };\n    through?: string;\n    shared?: boolean | undefined;\n    only?: Step[] | undefined;\n    within: string[];\n}\n\ninterface TraceNode {\n    symbol: string | null;\n    name: string;\n    file: string;\n    line: number;\n    relationship: Step['relationship'];\n    site: Step['site'];\n    through?: string;\n    within: string[];\n    next: TraceNode[];\n    omitted: number;\n    why?: 'elsewhere' | 'shared' | 'path' | 'room';\n    packages: string[];\n    values: string[];\n}\n\ninterface Traced {\n    symbol: string | null;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n}\n\ninterface Trace extends Traced {\n    source: string | null;\n    packages: string[];\n    values: string[];\n    callers: TraceNode[];\n    tests: number;\n    callees: TraceNode[];\n}\n\ninterface TraceOptions {\n    depth?: number;\n    room?: number;\n    helpers?: boolean;\n}\n\ndeclare function trace(db: ScipDatabase, target: string, { depth, room, helpers }?: TraceOptions): Trace | null;\n\ninterface TraceBetween {\n    from: Traced;\n    to: Traced;\n    relation: 'leads' | 'led' | 'common' | 'none';\n    start: Traced | null;\n    ways: TraceNode[];\n    complete: boolean;\n}\n\ndeclare function traceBetween(db: ScipDatabase, first: string, second: string, { room }?: Pick<TraceOptions, 'room'>): TraceBetween | null;\n\nexport { trace, type Trace, traceBetween, type TraceBetween, type Traced, type TraceNode, type TraceOptions };\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface Place {\n    id: string;\n    kind: 'file' | 'declaration' | 'handed' | 'given' | 'decorated';\n    name: string;\n    file: string;\n    documentId: number;\n    startLine: number;\n    startChar: number;\n    endLine: number;\n    endChar: number;\n    around: Place | null;\n    symbol: SymbolMatch | null;\n    isFunction: boolean;\n    holdsCode: boolean;\n    isMade: boolean;\n}\n\ninterface Step {\n    to: Place;\n    relationship: 'call' | 'possible-call' | 'base' | 'use' | 'part' | 'load' | 'path' | 'decorates';\n    site: {\n        file: string;\n        line: number;\n    };\n    through?: string;\n    shared?: boolean | undefined;\n    only?: Step[] | undefined;\n    within: string[];\n}\n\ninterface TraceNode {\n    symbol: string | null;\n    name: string;\n    file: string;\n    line: number;\n    relationship: Step['relationship'];\n    site: Step['site'];\n    through?: string;\n    within: string[];\n    next: TraceNode[];\n    omitted: number;\n    why?: 'elsewhere' | 'shared' | 'path' | 'decorates' | 'room';\n    decorators: string[];\n    packages: string[];\n    values: string[];\n}\n\ninterface Traced {\n    symbol: string | null;\n    name: string;\n    file: string;\n    startLine: number;\n    endLine: number;\n}\n\ninterface Trace extends Traced {\n    source: string | null;\n    decorators: string[];\n    packages: string[];\n    values: string[];\n    callers: TraceNode[];\n    tests: number;\n    callees: TraceNode[];\n}\n\ninterface TraceOptions {\n    depth?: number;\n    room?: number;\n    helpers?: boolean;\n}\n\ndeclare function trace(db: ScipDatabase, target: string, { depth, room, helpers }?: TraceOptions): Trace | null;\n\ninterface TraceBetween {\n    from: Traced;\n    to: Traced;\n    relation: 'leads' | 'led' | 'common' | 'none';\n    start: Traced | null;\n    ways: TraceNode[];\n    complete: boolean;\n}\n\ndeclare function traceBetween(db: ScipDatabase, first: string, second: string, { room }?: Pick<TraceOptions, 'room'>): TraceBetween | null;\n\nexport { trace, type Trace, traceBetween, type TraceBetween, type Traced, type TraceNode, type TraceOptions };\n",
         "exports": [
           {
             "kind": "function",
@@ -675,7 +675,7 @@
           {
             "kind": "type",
             "name": "Trace",
-            "signature": "interface Trace extends Traced {\n    source: string | null;\n    packages: string[];\n    values: string[];\n    callers: TraceNode[];\n    tests: number;\n    callees: TraceNode[];\n}"
+            "signature": "interface Trace extends Traced {\n    source: string | null;\n    decorators: string[];\n    packages: string[];\n    values: string[];\n    callers: TraceNode[];\n    tests: number;\n    callees: TraceNode[];\n}"
           },
           {
             "kind": "function",
@@ -695,7 +695,7 @@
           {
             "kind": "type",
             "name": "TraceNode",
-            "signature": "interface TraceNode {\n    symbol: string | null;\n    name: string;\n    file: string;\n    line: number;\n    relationship: Step['relationship'];\n    site: Step['site'];\n    through?: string;\n    within: string[];\n    next: TraceNode[];\n    omitted: number;\n    why?: 'elsewhere' | 'shared' | 'path' | 'room';\n    packages: string[];\n    values: string[];\n}"
+            "signature": "interface TraceNode {\n    symbol: string | null;\n    name: string;\n    file: string;\n    line: number;\n    relationship: Step['relationship'];\n    site: Step['site'];\n    through?: string;\n    within: string[];\n    next: TraceNode[];\n    omitted: number;\n    why?: 'elsewhere' | 'shared' | 'path' | 'decorates' | 'room';\n    decorators: string[];\n    packages: string[];\n    values: string[];\n}"
           },
           {
             "kind": "type",

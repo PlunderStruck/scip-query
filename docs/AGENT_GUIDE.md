@@ -118,6 +118,7 @@ What it sets off, in the order of the code
 
 - Each step stands below the one it comes from. A line number without a file is in the file of the line above it.
 - `(passed on)` is a function that is handed to somebody else, who calls it.
+- `@Transactional` behind a function is a decorator of it. `trace` does not go into it, because it runs with the class and not with the call. `trace Transactional` does.
 - `?` marks a call through an interface or a base class, where something else may run.
 - `*`, `^` and `+3` say that steps are left out here: because the whole project uses that function, because its steps stand elsewhere in the tree, or because the answer got long. The last lines of the answer explain the marks it uses.
 - In lists, a folder stands once with its files below it. The most important rows come first, and tests last.

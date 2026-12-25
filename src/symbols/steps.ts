@@ -10,8 +10,9 @@ export interface Step {
    * `use`: names a function or hands it on, or reads a value. `part`: what stands in a file, class or object, or runs under a text.
    * `load`: runs a file, and gets its default export unless it names something else, as `import('./page')` or a worker does.
    * `path`: holds the path of a file, and may do something else with it.
+   * `decorates`: stands below the decorator, which runs once with the class, and may put something around what it decorates.
    */
-  relationship: 'call' | 'possible-call' | 'base' | 'use' | 'part' | 'load' | 'path';
+  relationship: 'call' | 'possible-call' | 'base' | 'use' | 'part' | 'load' | 'path' | 'decorates';
   /** Where the first call or use stands. */
   site: { file: string; line: number };
   /** The interface or class whose member the call names, when `to` is only one of those that may run. */
@@ -26,6 +27,8 @@ export interface Step {
 
 export interface Steps {
   steps: Step[];
+  /** What decorates it, or something in it. That is no step, for calling it does not run them. */
+  decorators: string[];
   /** Packages it calls. */
   packages: string[];
   /** What it uses of the values that the project makes once when it starts, such as clients, tables and stores. */
@@ -35,7 +38,16 @@ export interface Steps {
 }
 
 /** Ways to get somewhere, the surest last. */
-const SAYS_LESS: readonly Step['relationship'][] = ['use', 'path', 'load', 'possible-call', 'base', 'part', 'call'];
+const SAYS_LESS: readonly Step['relationship'][] = [
+  'decorates',
+  'use',
+  'path',
+  'load',
+  'possible-call',
+  'base',
+  'part',
+  'call',
+];
 
 /** The steps from or to one place, each other place once: calling something says more than naming it. */
 export class StepList {

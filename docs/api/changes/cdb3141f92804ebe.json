@@ -1,0 +1,43 @@
+{
+  "acceptedAt": "2026-12-25T10:07:35.623Z",
+  "automaticClassification": "breaking",
+  "baselineDigest": "cdb3141f92804ebe6bdc605f0a004164dc063ae03b788a3c549fba90d0e67be3",
+  "changes": [
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "Trace changed from interface Trace extends Traced { source: string | null; packages: string[]; values: string[]; callers: TraceNode[]; tests: number; callees: TraceNode[]; } to interface Trace extends Traced { source: string | null; decorators: string[]; packages: string[]; values: string[]; callers: TraceNode[]; tests: number; callees: TraceNode[]; }.",
+      "target": "./queries:Trace"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "TraceNode changed from interface TraceNode { symbol: string | null; name: string; file: string; line: number; relationship: Step['relationship']; site: Step['site']; through?: string; within: string[]... to interface TraceNode { symbol: string | null; name: string; file: string; line: number; relationship: Step['relationship']; site: Step['site']; through?: string; within: string[]....",
+      "target": "./queries:TraceNode"
+    },
+    {
+      "classification": "uncertain",
+      "kind": "entry-declaration-changed",
+      "message": "Referenced declarations changed for ./queries/refs; review their variance and runtime meaning.",
+      "target": "./queries/refs"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "Trace changed from interface Trace extends Traced { source: string | null; packages: string[]; values: string[]; callers: TraceNode[]; tests: number; callees: TraceNode[]; } to interface Trace extends Traced { source: string | null; decorators: string[]; packages: string[]; values: string[]; callers: TraceNode[]; tests: number; callees: TraceNode[]; }.",
+      "target": "./queries/trace:Trace"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "TraceNode changed from interface TraceNode { symbol: string | null; name: string; file: string; line: number; relationship: Step['relationship']; site: Step['site']; through?: string; within: string[]... to interface TraceNode { symbol: string | null; name: string; file: string; line: number; relationship: Step['relationship']; site: Step['site']; through?: string; within: string[]....",
+      "target": "./queries/trace:TraceNode"
+    }
+  ],
+  "classification": "breaking",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "a8d9f91d09014ce304dbdeb5332ab0109bba26c9318553feab606b0b48244c62",
+  "reason": "Steps of a trace name the decorators of the code, and decorators are no calls",
+  "schemaVersion": 1
+}

@@ -2,6 +2,7 @@
  * `qualifier`: `ns` in `ns.member`, where the use is of the member.
  * `key`: a property where a value is made, as `name` in `{ name: 1 }` or `<Tag name="1">`.
  * `type`: only a type says it, so that nothing is left of it when the code runs.
+ * `decorator`: `Post` in `@Post('/pay')`, which runs with the class, and not when what it stands before is called.
  */
 export type UseForm =
   | 'call'
@@ -12,6 +13,7 @@ export type UseForm =
   | 'qualifier'
   | 'key'
   | 'type'
+  | 'decorator'
   | 'reference';
 
 export interface OccurrenceSpan {
@@ -95,6 +97,7 @@ const FORMS: readonly (UseForm | undefined)[] = [
   'qualifier',
   'key',
   'type',
+  'decorator',
 ];
 
 function readChunk(bytes: Uint8Array, wanted?: (symbol: number | string) => boolean): StoredOccurrence[] {

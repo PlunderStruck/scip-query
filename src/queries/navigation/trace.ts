@@ -28,10 +28,12 @@ export interface TraceNode {
   next: TraceNode[];
   /**
    * How many of those are left out, and why: they stand elsewhere in the tree, most of the project uses it, only the path
-   * of a file leads there, or there is no more room.
+   * of a file or a decorator leads there, or there is no more room.
    */
   omitted: number;
-  why?: 'elsewhere' | 'shared' | 'path' | 'room';
+  why?: 'elsewhere' | 'shared' | 'path' | 'decorates' | 'room';
+  /** What decorates it. Those run with the class, and not when it is called. */
+  decorators: string[];
   /** Packages it calls directly. */
   packages: string[];
   /** What it uses of the values that the project makes once when it starts, such as clients, tables and stores. */
@@ -49,6 +51,7 @@ export interface Traced {
 export interface Trace extends Traced {
   /** Its source, unless it is a file or long. */
   source: string | null;
+  decorators: string[];
   packages: string[];
   values: string[];
   /** What leads to it. Without uses in tests, whose number is `tests`. */
@@ -84,11 +87,12 @@ export function trace(
   // Whoever uses a method uses the class.
   above.know(stepsAbove(db, [from], { whole: true }));
   below.know(stepsBelow(db, [from], { whole: true }));
-  const { packages, values } = below.of(from);
+  const { decorators, packages, values } = below.of(from);
   const lines = from.kind === 'file' ? [] : getSourceLines(db, from.file).slice(from.startLine, from.endLine + 1);
   return {
     ...described(from),
     source: lines.length > 0 && lines.length <= SOURCE_LINES ? lines.join('\n') : null,
+    decorators,
     packages,
     values,
     callers: above.walk(from, { depth, room, helpers, isShared: () => new Set() }),
@@ -110,7 +114,7 @@ const described = ({ symbol, name, file, startLine, endLine, kind }: Place): Tra
   endLine: endLine === Infinity ? startLine : endLine,
 });
 
-const NOTHING: Steps = { steps: [], packages: [], values: [], tests: 0 };
+const NOTHING: Steps = { steps: [], decorators: [], packages: [], values: [], tests: 0 };
 
 /** Steps to be added to the tree, below the row of the place that they go out from. */
 interface Branch {
@@ -198,7 +202,7 @@ class Direction {
   /** Why the tree does not go on from a step, however much room there is. */
   #endsAt({ to, relationship, shared }: Step, helpers: ReadonlySet<string>, isAll: boolean): TraceNode['why'] | null {
     if (helpers.has(to.id) || (shared && !isAll)) return 'shared';
-    return relationship === 'path' && !isAll ? 'path' : null;
+    return (relationship === 'path' || relationship === 'decorates') && !isAll ? relationship : null;
   }
 
   /**
@@ -216,14 +220,14 @@ class Direction {
 
   /** Whether there is nothing to say about a step but its name. */
   #isPlain({ to }: Step): boolean {
-    const { steps, packages, values } = this.of(to);
-    return steps.length + packages.length + values.length === 0;
+    const { steps, decorators, packages, values } = this.of(to);
+    return steps.length + decorators.length + packages.length + values.length === 0;
   }
 }
 
 function nodeOf(
   { to, relationship, site, through, within }: Step,
-  { packages, values }: Pick<Steps, 'packages' | 'values'>,
+  { decorators, packages, values }: Pick<Steps, 'decorators' | 'packages' | 'values'>,
 ) {
   const { symbol, name, file, startLine, kind } = to;
   const isWhole = kind === 'file' && file !== site.file;
@@ -238,6 +242,7 @@ function nodeOf(
     within,
     next: [],
     omitted: 0,
+    decorators,
     packages,
     values,
   };
@@ -404,6 +409,8 @@ class Ways {
     if (only && !isWithin(to, this.goal)) return false;
     if (shared && this.along === 'likely' && !isWithin(to, this.goal)) return false;
     if (relationship === 'path') return this.along === 'all';
+    // Whoever calls something decorated does not run its decorators.
+    if (relationship === 'decorates') return this.along === 'all' || isWithin(to, this.goal);
     return this.along === 'all' || relationship !== 'use' || called.isFunction;
   }
 
