@@ -3,7 +3,7 @@ import { groupBy } from '../domain/group-by.js';
 import type { ScipDatabase } from '../storage/db.js';
 import { createPerDbValue } from '../storage/per-db-cache.js';
 import { holds, PAGE } from './places.js';
-import { fits, isOpen, isPlain, isPutIn, names, partsOfPath, wordsOf } from './route-path.js';
+import { fits, isNamed, isOpen, isPlain, isPutIn, names, partsOfPath, wordsOf } from './route-path.js';
 import {
   isSameCall,
   isTest,
@@ -92,6 +92,10 @@ const commonIn = (parts: readonly string[]): number => {
   return first === -1 ? parts.length : first;
 };
 
+/** Unlike `cache.set('${kind}/${id}', …)`, and unlike `translate('Pull from {0}/{1}', name)`. */
+const saysSomething = ({ call, parts }: Route): boolean =>
+  methodOf(call) !== undefined || (parts.some(isNamed) && !/\s(?![^{}]*\})/.test(call.key));
+
 /** Routes by the last part that they name, and by how far that is from their end. */
 interface NamedRoutes {
   /** For each distance, those that name a part there, and the names by their first words. */
@@ -105,7 +109,7 @@ interface NamedRoutes {
 
 /** The routes whose last named part a path has in the same place. */
 function routesNear(db: ScipDatabase, wanted: readonly string[]): Route[] {
-  const { byDistance, others } = NAMED.get(db, () => namedRoutes(routesOf(db)));
+  const { byDistance, others } = NAMED.get(db, () => namedRoutes(routesOf(db).filter(saysSomething)));
   const near = byDistance.flatMap(({ byName, byWord }, distance) => {
     const part = wanted.at(-1 - distance);
     if (part === undefined) return [];
@@ -243,7 +247,7 @@ function partsOf(key: string, isPrefix = false): string[] {
 
 /** The parts of the path below which a call hands something on, or nothing when that is no path. */
 export const partsOfCall = (db: ScipDatabase, call: TextCall): readonly string[] | undefined =>
-  BY_DOCUMENT.get(db, () => groupBy(routesOf(db), (route) => route.call.documentId))
+  BY_DOCUMENT.get(db, () => groupBy(routesOf(db).filter(saysSomething), (route) => route.call.documentId))
     .get(call.documentId)
     ?.find((route) => isSameCall(route.call, call))?.parts;
 const BY_DOCUMENT = createPerDbValue<ReadonlyMap<number, readonly Route[]>>();

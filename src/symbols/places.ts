@@ -1,4 +1,5 @@
 /** Files taken apart into the stretches of code that have a name: declarations, and code handed on under a text. */
+import { groupBy } from '../domain/group-by.js';
 import type { SymbolMatch } from '../domain/types.js';
 import type { ScipDatabase } from '../storage/db.js';
 import { loadsFrom } from '../storage/file-imports.js';
@@ -288,19 +289,24 @@ export function handedPlace(db: ScipDatabase, documentId: number, file: string, 
 
 /** `app.use('/api', router)` names something that runs, and `translate('greeting', name)` a mere value. */
 function thoseNamingCode(db: ScipDatabase, documentId: number, calls: readonly KeyedCall[]): KeyedCall[] {
-  const named = occurrencesNear(db, documentId, calls)
-    .filter(({ definition }) => !definition)
-    .map(({ symbol, form = 'reference', startLine: line, startChar: character }) => ({
-      symbol,
-      form,
-      line,
-      character,
-    }));
+  const named = groupBy(
+    occurrencesNear(db, documentId, calls)
+      .filter(({ definition }) => !definition)
+      .map(({ symbol, form = 'reference', startLine: line, startChar: character }) => ({
+        symbol,
+        form,
+        line,
+        character,
+      })),
+    ({ line }) => line,
+  );
   // `element={<Pay />}` names what shows, though that looks like a call.
   const isNamed = (call: KeyedCall, form: string): boolean => form === 'reference' || call.name === PAGE;
-  const inside = calls.map((call) =>
-    named.filter((use) => isNamed(call, use.form) && holds(call, use)).map(({ symbol }) => symbol),
-  );
+  const inside = calls.map((call) => {
+    const lines = Array.from({ length: call.endLine - call.startLine + 1 }, (_, at) => call.startLine + at);
+    const uses = lines.flatMap((line) => named.get(line) ?? []);
+    return uses.filter((use) => isNamed(call, use.form) && holds(call, use)).map(({ symbol }) => symbol);
+  });
   const isCode = codeAmong(db, new Set(inside.flat()));
   return calls.filter((_, index) => inside[index]!.some(isCode));
 }

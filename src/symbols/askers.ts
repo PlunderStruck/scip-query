@@ -60,10 +60,11 @@ function asksNear(db: ScipDatabase, place: Place): Ask[] {
     const isAnswer = place.kind === 'file' || answersOf(db, route).some((answer) => isPart(answer.place, place));
     return isAnswer ? asksForPaths(db, pathsOf(route), true) : [];
   }
-  const calls = HANDED.get(db, place.documentId, () =>
-    readCalls(db, 'k.document_id = ? AND k.hands IN (1, 2, 3)', place.documentId),
-  );
-  const own = calls.filter((call) => isPart(handedBy(db, call).place, place));
+  const handed = HANDED.get(db, place.documentId, () => {
+    const calls = readCalls(db, 'k.document_id = ? AND k.hands IN (1, 2, 3)', place.documentId);
+    return groupBy(calls, (call) => handedBy(db, call).place.id);
+  });
+  const own = place.kind === 'file' ? [...handed.values()].flat() : (handed.get(place.id) ?? []);
   const paths = own.flatMap((call) => {
     const parts = partsOfCall(db, call);
     return parts ? [parts] : [];
@@ -71,7 +72,8 @@ function asksNear(db: ScipDatabase, place: Place): Ask[] {
   const messages = own.flatMap(({ key }) => sentBy(db).get(key) ?? []);
   return [...asksForPaths(db, paths, false), ...messages.map(asAsk)];
 }
-const HANDED = createPerDbCache<number, readonly TextCall[]>(1024);
+/** What calls of a file hand on, with those calls. */
+const HANDED = createPerDbCache<number, ReadonlyMap<string, readonly TextCall[]>>(1024);
 
 const sentBy = (db: ScipDatabase): ReadonlyMap<string, readonly TextCall[]> =>
   SENT.get(db, () => groupBy(sent(db), ({ key }) => key));

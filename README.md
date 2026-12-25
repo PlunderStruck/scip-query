@@ -44,7 +44,7 @@ What it sets off, in the order of the code
      …
 ```
 
-That took 0.1 seconds in the repository of Vue, and no file had to be opened.
+That took 0.2 seconds in the repository of Vue, and no file had to be opened.
 
 It goes on where the code says no more than a text: from `fetch('/api/pay')` to the route that answers it, also when that is a file of Next.js or Expo Router, from a link to its page, and from an event or a job [to what waits for it](docs/HOW_IT_WORKS.md#requests-links-events-and-jobs).
 
@@ -90,9 +90,9 @@ There are [13 commands](docs/COMMAND_REFERENCE.md). [What to ask when](docs/AGEN
 | ----------------------------------------------- | -----: | --------: | ----------: | -----: | ------: | -------------------: |
 | [Express](https://github.com/expressjs/express) |    142 |    22,046 |      0.13 s | 0.06 s |  0.06 s |               0.13 s |
 | [Vue](https://github.com/vuejs/core)            |    534 |   178,987 |       0.3 s | 0.10 s |  0.14 s |               0.15 s |
-| [VS Code](https://github.com/microsoft/vscode)  | 16,343 | 5,953,179 |       5.9 s |  1.1 s |   0.5 s |                0.4 s |
+| [VS Code](https://github.com/microsoft/vscode)  | 16,343 | 5,953,179 |       5.9 s |  1.1 s |   0.7 s |                0.4 s |
 
-These are times for the whole command, on 16 threads of a Linux server. In VS Code, `trace` takes 0.5 seconds for a typical function and 2.3 for a method that is called everywhere. The commands that look at the whole project take longer there: `review` 1.0 s, `health` 1.4 s, `similar` 2.0 s, `dead` 6.7 s.
+These are times for the whole command, on 16 threads of a Linux server. In VS Code, `trace` takes 0.7 seconds for a typical function, and up to 4 where a large part of the project leads to it. The commands that look at the whole project take longer there: `review` 1.0 s, `health` 1.4 s, `similar` 2.0 s, `dead` 6.7 s.
 
 ## Short enough to read
 
