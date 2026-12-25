@@ -1,6 +1,7 @@
 /** Files that import each other, taken apart into the code that could stand in another file. */
 import type { ScipDatabase } from '../../storage/db.js';
 import type { FileImport } from '../../storage/file-imports.js';
+import { isGenerated } from '../../analysis/generated.js';
 import { moduleDeclarations, type ModuleDeclaration } from '../../analysis/module-declarations.js';
 import { moduleUses, type Brought, type RunningUse } from '../../analysis/module-uses.js';
 import { packageOf } from '../../symbols/symbol-lookup.js';
@@ -15,7 +16,7 @@ import { joined, type UnitEdge } from './joined-units.js';
 export interface SourceUnit {
   file: number;
   parts: UnitPart[];
-  /** Code that has to stay where it is. */
+  /** Code that has to stay where it is, as all that a tool writes. */
   stays: boolean;
   /** The unit of the class that a static member is of. */
   within: number | null;
@@ -91,7 +92,7 @@ class UnitBuilder {
 
   constructor(
     private readonly db: ScipDatabase,
-    files: readonly string[],
+    private readonly files: readonly string[],
   ) {
     this.#files = files.map((path, file) => this.#takeApart(path, file));
   }
@@ -102,7 +103,12 @@ class UnitBuilder {
   }
 
   #add(file: number, part?: UnitPart): number {
-    this.#units.push({ file, parts: part ? [part] : [], stays: !part, within: null });
+    this.#units.push({
+      file,
+      parts: part ? [part] : [],
+      stays: !part || isGenerated(this.db, this.files[file]!),
+      within: null,
+    });
     this.#needs.push(new Map());
     return this.#units.length - 1;
   }

@@ -72,7 +72,7 @@ export class IndexEditor {
     });
     const documentId = this.nextDocument++;
     const own = document.own === null ? null : ids[document.own];
-    documentRow.run(documentId, document.path, document.language, null, null, own, null, null);
+    documentRow.run(documentId, document.path, document.language, null, null, own, null, null, null);
     if (document.imports.length) this.imports.push({ document: documentId, imports: document.imports });
     const { bodies } = document;
     for (let at = 0; at < bodies.length; at += 5)
@@ -111,7 +111,7 @@ export class IndexEditor {
       const idOf = this.translation(read);
       const rows = source
         .prepare(
-          `SELECT id, relative_path AS path, language, hash, face, symbol_id AS symbol, loose, settings FROM documents
+          `SELECT id, relative_path AS path, language, hash, face, symbol_id AS symbol, loose, settings, made FROM documents
            WHERE hash IS ${documents === 'engine' ? 'NOT NULL' : 'NULL'}`,
         )
         .all() as DocumentRow[];
@@ -139,8 +139,18 @@ export class IndexEditor {
     this.take(row.path);
     this.indexed.add(row.path);
     const documentId = this.nextDocument++;
-    const { path, language, hash, face, symbol, loose, settings } = row;
-    this.statements.documentRow.run(documentId, path, language, hash, face, symbol && idOf(symbol), loose, settings);
+    const { path, language, hash, face, symbol, loose, settings, made } = row;
+    this.statements.documentRow.run(
+      documentId,
+      path,
+      language,
+      hash,
+      face,
+      symbol && idOf(symbol),
+      loose,
+      settings,
+      made,
+    );
     this.adoptRows(row, documentId, read, idOf);
     this.adoptChunks(row, documentId, read, idOf);
   }
@@ -278,6 +288,7 @@ interface DocumentRow {
   symbol: number | null;
   loose: string | null;
   settings: string | null;
+  made: 1 | null;
 }
 
 interface ChunkRow {
@@ -308,8 +319,8 @@ type Statements = ReturnType<typeof prepareStatements>;
 
 const prepareStatements = (db: Database.Database) => ({
   documentRow: db.prepare(
-    `INSERT INTO documents (id, relative_path, language, hash, face, symbol_id, loose, settings)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO documents (id, relative_path, language, hash, face, symbol_id, loose, settings, made)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ),
   chunk: db.prepare(
     `INSERT INTO chunks (id, document_id, chunk_index, start_line, end_line, occurrences) VALUES (?, ?, ?, ?, ?, ?)`,

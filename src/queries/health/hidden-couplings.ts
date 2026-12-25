@@ -29,7 +29,7 @@ export function hiddenCouplings(db: ScipDatabase, commits: readonly Commit[]): C
     graph.get(first)?.has(second) === true || graph.get(second)?.has(first) === true;
   const declared = (db.config.declaredCouplings ?? []).map(({ files }) => new Set(files));
   const isWanted = (file: string): boolean =>
-    !changesWithEverything(file) && !PROSE.test(file) && classifyFile(file) !== 'test';
+    !changesWithEverything(db, file) && !PROSE.test(file) && classifyFile(file) !== 'test';
   return changedTogether(commits, isWanted)
     .filter(
       ({ files, together, changes, weight }) =>

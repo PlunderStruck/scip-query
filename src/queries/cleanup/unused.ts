@@ -225,7 +225,7 @@ export class ProjectUse {
     this.#ids = new Map(documents.map(({ id, file }) => [file, id]));
     this.#fileSymbols = new Map(documents.map(({ symbol, file }) => [file, symbol]));
     const files = [...this.#ids.keys()].filter((file) => CODE_FILE.test(file));
-    const roles = new Map(files.map((file) => [file, sourceRole(file, db.config.architecture)]));
+    const roles = new Map(files.map((file) => [file, sourceRole(db, file)]));
     this.#imports = projectImports(db).filter(({ target }) => target !== null);
     const named = namedFilePairs(db);
 
@@ -305,7 +305,7 @@ export class ProjectUse {
   /** Whether the project itself imports what a package offers, so that those imports tell all, or would have to. */
   #isOfferedHere(file: string, { folder, isNamed }: Offer): boolean {
     const isOutside = (user: string): boolean =>
-      folder !== '' && !user.startsWith(`${folder}/`) && sourceRole(user, this.db.config.architecture) === null;
+      folder !== '' && !user.startsWith(`${folder}/`) && sourceRole(this.db, user) !== 'test';
     return !isNamed || this.importersOf(file).some(isOutside);
   }
 

@@ -51,7 +51,7 @@ export function unusedByReference(db: ScipDatabase): UnusedDeclaration[] {
 
 function isCandidate(db: ScipDatabase, definition: IndexedDefinition, configured: EntryRoots): boolean {
   const { relativePath: file, symbol, leaf, startLine, startChar = 0 } = definition;
-  if (!(isFunctionLikeSymbol(symbol) || symbol.endsWith('.')) || sourceRole(file, db.config.architecture)) return false;
+  if (!(isFunctionLikeSymbol(symbol) || symbol.endsWith('.')) || sourceRole(db, file)) return false;
   if (configured.hasFile(file) || configured.hasSymbol(symbol)) return false;
   // Run by the system, by `new`, or by an operator.
   if (leaf === 'main' || leaf === '<constructor>' || /^__.+__$/.test(leaf)) return false;

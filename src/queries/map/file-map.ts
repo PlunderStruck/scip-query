@@ -63,7 +63,7 @@ export function fileMap(db: ScipDatabase, file: string): FileMap {
     declarations: outline(db, file).map(withUsers),
     imports: connected(db, 'forward', file),
     importedBy: connected(db, 'reverse', file),
-    history: fileHistory(db.config.projectRoot, file, (other) => !changesWithEverything(other)),
+    history: fileHistory(db.config.projectRoot, file, (other) => !changesWithEverything(db, other)),
   };
 }
 

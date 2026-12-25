@@ -5,7 +5,8 @@ import { basename, join } from 'node:path';
 /** What one command has learned about the project's files, so it asks git once. */
 interface ProjectListing {
   files: Map<string, readonly string[]>;
-  canonicalRoots: Map<string, string>;
+  /** Where folders really are. */
+  folders: Map<string, string>;
 }
 
 const MAX_LISTING_BYTES = 100 * 1024 * 1024;
@@ -15,7 +16,7 @@ let active: ProjectListing | null = null;
 /** Start remembering listings; the returned function restores what was active before. */
 export function enterProjectListingCache(): () => void {
   const previous = active;
-  const entered: ProjectListing = { files: new Map(), canonicalRoots: new Map() };
+  const entered: ProjectListing = { files: new Map(), folders: new Map() };
   active = entered;
   return () => {
     if (active === entered) active = previous;
@@ -32,13 +33,13 @@ export function withProjectListingCache<T>(run: () => T): T {
   }
 }
 
-/** Keep one physical project-root identity for every file read in one command. */
-export function cachedCanonicalProjectRoot(projectRoot: string, load: () => string): string {
-  const known = active?.canonicalRoots.get(projectRoot);
+/** Where a folder really is, looked up once for all files that a command reads there. */
+export function physicalFolder(folder: string, lookUp: (folder: string) => string): string {
+  const known = active?.folders.get(folder);
   if (known !== undefined) return known;
-  const loaded = load();
-  active?.canonicalRoots.set(projectRoot, loaded);
-  return loaded;
+  const found = lookUp(folder);
+  active?.folders.set(folder, found);
+  return found;
 }
 
 /** The files people write: what git tracks or does not ignore, or what a walk finds without git. In no order. */

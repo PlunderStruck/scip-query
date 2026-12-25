@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { isGenerated } from './source-roles.js';
+import type { ScipDatabase } from '../storage/db.js';
+import { isGenerated } from './generated.js';
 
 export interface Commit {
   /** Unix time in seconds. */
@@ -17,7 +18,8 @@ const NOISE =
   /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|[^/]+[.-]lock(?:\.(?:ya?ml|json))?|bun\.lockb|\.SRCINFO|CHANGELOG(?:\.[a-z]+)?|[^/]+\.(?:map|tsbuildinfo))$|(?:^|\/)(?:dist|build|out|node_modules)\//i;
 
 /** Lock files, changelogs and generated files change with everything. */
-export const changesWithEverything = (file: string): boolean => NOISE.test(file) || isGenerated(file);
+export const changesWithEverything = (db: ScipDatabase, file: string): boolean =>
+  NOISE.test(file) || isGenerated(db, file);
 
 /** The latest commits, newest first, merges left out. Null when there is no git history. */
 export function latestCommits(projectRoot: string, count: number, file?: string): Commit[] | null {

@@ -1,12 +1,12 @@
 import { closeSync, fstatSync, lstatSync, openSync, realpathSync, type Stats } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   isPathInsideProject,
   normalizeSafeProjectRelativePath,
   UnsafeProjectPathError,
 } from '../domain/path-normalization.js';
 import { assertNonNegativeByteLimit, readFileDescriptorBytes } from './bounded-file.js';
-import { cachedCanonicalProjectRoot } from './project-listing.js';
+import { physicalFolder } from './project-listing.js';
 
 const DEFAULT_PROJECT_SOURCE_LIMIT_BYTES = 64 * 1024 * 1024;
 
@@ -57,22 +57,20 @@ export function resolveProjectFile(
   opts: ProjectFileReadOptions = {},
 ): ResolvedProjectFile {
   const relativePath = normalizeSafeProjectRelativePath(candidatePath);
-  const canonicalProjectRoot = cachedCanonicalProjectRoot(projectRoot, () => physicalPath(projectRoot));
-  const joinedPath = resolve(canonicalProjectRoot, ...relativePath.split('/'));
-  if (!isPathInsideProject(canonicalProjectRoot, joinedPath) || joinedPath === canonicalProjectRoot) {
+  const canonicalProjectRoot = physicalFolder(projectRoot, physicalPath);
+  const checked = (path: string): string => {
+    if (isPathInsideProject(canonicalProjectRoot, path) && path !== canonicalProjectRoot) return path;
     throw new UnsafeProjectPathError(candidatePath, 'outside-project');
+  };
+  const { path, stat } = physicalFile(checked(resolve(canonicalProjectRoot, ...relativePath.split('/'))));
+  const absolutePath = checked(path);
+  if (!stat.isFile()) throw new UnsafeProjectPathError(candidatePath, 'not-a-file');
+  const maxBytes = opts.maxBytes ?? DEFAULT_PROJECT_SOURCE_LIMIT_BYTES;
+  assertNonNegativeByteLimit(maxBytes);
+  if (stat.size > maxBytes) {
+    throw new InputTooLargeError(opts.inputKind ?? 'project file', relativePath, stat.size, maxBytes);
   }
-
-  const absolutePath = physicalPath(joinedPath);
-  if (!isPathInsideProject(canonicalProjectRoot, absolutePath) || absolutePath === canonicalProjectRoot) {
-    throw new UnsafeProjectPathError(candidatePath, 'outside-project');
-  }
-
-  const stat = lstatSync(absolutePath);
-  if (!stat.isFile()) {
-    throw new UnsafeProjectPathError(candidatePath, 'not-a-file');
-  }
-  const resolvedFile = {
+  return {
     projectRoot: canonicalProjectRoot,
     relativePath,
     absolutePath,
@@ -81,17 +79,15 @@ export function resolveProjectFile(
     device: stat.dev,
     inode: stat.ino,
   };
-  const maxBytes = opts.maxBytes ?? DEFAULT_PROJECT_SOURCE_LIMIT_BYTES;
-  assertNonNegativeByteLimit(maxBytes);
-  if (resolvedFile.size > maxBytes) {
-    throw new InputTooLargeError(
-      opts.inputKind ?? 'project file',
-      resolvedFile.relativePath,
-      resolvedFile.size,
-      maxBytes,
-    );
-  }
-  return resolvedFile;
+}
+
+/** Where a file really is. Files of one folder share the way there, so only a link takes a look of its own. */
+function physicalFile(path: string): { path: string; stat: Stats } {
+  const place = join(physicalFolder(dirname(path), physicalPath), basename(path));
+  const stat = lstatSync(place);
+  if (!stat.isSymbolicLink()) return { path: place, stat };
+  const target = physicalPath(place);
+  return { path: target, stat: lstatSync(target) };
 }
 
 /** Times to read a file that somebody is writing at the same moment. */

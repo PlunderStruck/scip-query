@@ -9,7 +9,8 @@ const DOCUMENTS: str = "CREATE TABLE documents (
   face INTEGER,
   symbol_id INTEGER,
   loose TEXT,
-  settings TEXT
+  settings TEXT,
+  made INTEGER
 )"
 const CHUNKS: str = "CREATE TABLE chunks (
   id INTEGER PRIMARY KEY,
@@ -412,6 +413,7 @@ fn fill(p: project.Program, docs: Vec<Doc>, names: Names, hashes: Vec<u64>, disk
         if d.loose.len() == 0 { row.none() } else { row.text(d.loose) }
         let read = p.configs[u.config.to_u64()].sources
         if read.len() == 0 { row.none() } else { row.text(std.bytes.of_str(read[0])) }
+        if d.made { row.int(1) } else { row.none() }
         row.into(mut out)
         documents.add(mut w, disk, id, out)
 

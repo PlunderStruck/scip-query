@@ -16,7 +16,7 @@ interface Load {
 const LATE: ReadonlySet<string> = new Set(['dynamic-import', 'late-require']);
 
 export function runTimeLoads(db: ScipDatabase): Load[] {
-  const isTest = (file: string): boolean => sourceRole(file, db.config.architecture) !== null;
+  const isTest = (file: string): boolean => sourceRole(db, file) === 'test';
   return [
     ...projectImports(db)
       .filter(({ typesOnly, form }) => !typesOnly && form !== 'type-import')

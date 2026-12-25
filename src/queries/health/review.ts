@@ -87,9 +87,8 @@ export function review(db: ScipDatabase, { base = 'HEAD', coverage, ...selection
   const isPresent = new Set(present);
   const sources = new Set([...present, ...before.files]);
   const files = changes.all.filter((file) => sources.has(file) && scope.has(file));
-  const covers = ({ file, target }: FileImport): boolean => scope.covers(file) && (!target || scope.covers(target));
-  const imports = everyImport.filter(covers);
-  const oldImports = before.imports.filter(covers);
+  const imports = scope.importsAmong(everyImport);
+  const oldImports = scope.importsAmong(before.imports);
   const functions = functionChanges(
     before.functions.filter(({ file }) => scope.has(file)),
     functionsIn(db, files),
@@ -110,7 +109,7 @@ export function review(db: ScipDatabase, { base = 'HEAD', coverage, ...selection
     ...compared(brokenImportFindings(oldImports.filter(isBuilt)), brokenImportFindings(imports.filter(isBuilt))).map(
       (finding) => withFormerTarget(finding, oldImports),
     ),
-    ...cycleChanges(oldImports, imports),
+    ...cycleChanges(scope.loadsAmong(before.imports), scope.loadsAmong(everyImport), scope),
     ...compared(
       architectureFindings(before.files, before.imports, architecture),
       architectureFindings(present, everyImport, architecture),
@@ -291,8 +290,13 @@ function functionsShaped(db: ScipDatabase, like: readonly FunctionRow[]): Functi
 }
 
 /** Circles are the same one when they share a file. Those a change left as they were are not reported. */
-function cycleChanges(before: readonly FileImport[], after: readonly FileImport[]): ReviewFinding[] {
-  const [former, present] = [loadCycles(before), loadCycles(after)];
+function cycleChanges(
+  before: readonly FileImport[],
+  after: readonly FileImport[],
+  scope: SourceScope,
+): ReviewFinding[] {
+  const covered = ({ files }: DependencyCycle): boolean => files.some((file) => scope.covers(file));
+  const [former, present] = [loadCycles(before).filter(covered), loadCycles(after).filter(covered)];
   const shares = (one: DependencyCycle) => (other: DependencyCycle) =>
     one.files.some((file) => other.files.includes(file));
   const known = new Set(before.map(({ file, target }) => `${file}\n${target}`));

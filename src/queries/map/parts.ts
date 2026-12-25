@@ -1,3 +1,4 @@
+import { isGenerated } from '../../analysis/generated.js';
 import { groupBy } from '../../domain/group-by.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { fileGraph } from '../../symbols/file-dep-graph.js';
@@ -19,14 +20,17 @@ export interface MapLink {
   files: number;
 }
 
-/** How the parts depend on each other. Files that belong to no part are left out, as users too. */
+/**
+ * How the parts depend on each other. Files that belong to no part are left out, as users too. What a tool wrote links
+ * parts as well, such as an index file, but nobody asks what is in there.
+ */
 export function partsOf(db: ScipDatabase, files: readonly string[], partOf: (file: string) => string | null) {
   const links = new Links();
   for (const [file, targets] of fileGraph(db)) {
     const from = partOf(file);
     if (from !== null) for (const target of targets) links.add(from, partOf(target));
   }
-  const offers = offersOf(db, partOf);
+  const offers = offersOf(db, (file) => (isGenerated(db, file) ? null : partOf(file)));
   return [...groupBy(files, (file) => partOf(file)!)]
     .map(
       ([name, members]): MapPart => ({
@@ -88,9 +92,11 @@ export const MOST_PARTS = 30;
 
 /**
  * Divides files by folder. The largest part is divided further until all parts
- * are of a similar size or there are too many to read.
+ * are of a similar size or there are too many to read. Another file belongs to
+ * the part of its folder, or else to the folder that would be a part.
  */
 export function folderParts(files: readonly string[], most = MOST_PARTS): (file: string) => string {
+  if (files.length === 0) return (file) => steps(file, 1);
   let parts: Folder[] = [{ depth: 0, files }];
   const fair = Math.max(1, files.length / Math.max(1, most));
   for (;;) {
@@ -102,7 +108,19 @@ export function folderParts(files: readonly string[], most = MOST_PARTS): (file:
     parts = [...parts.slice(0, at), ...divided(parts[at]!), ...parts.slice(at + 1)];
   }
   const names = new Map(parts.flatMap((part) => part.files.map((file) => [file, folderName(part)])));
-  return (file) => names.get(file) ?? file.split('/')[0]!;
+  const folders = new Map(parts.map((part) => [folderKey(part), folderName(part)]));
+  return (file) => names.get(file) ?? placeAmong(folders, file);
+}
+
+function placeAmong(folders: ReadonlyMap<string, string>, file: string): string {
+  const last = file.split('/').length - 1;
+  for (let depth = last; depth >= 0; depth--) {
+    const folder = steps(file, depth);
+    const [whole, direct] = [folders.get(folder), folders.get(`${folder}/*`)];
+    if (whole !== undefined) return whole;
+    if (direct !== undefined) return depth === last ? direct : steps(file, depth + 1);
+  }
+  return steps(file, 1);
 }
 
 interface Folder {
@@ -119,6 +137,8 @@ const folderName = ({ depth, loose, files }: Folder): string =>
   files.length === 1
     ? files[0]!
     : [...files[0]!.split('/').slice(0, depth), ...(loose ? [depth === 0 ? './*' : '*'] : [])].join('/') || '.';
+
+const folderKey = ({ depth, loose, files }: Folder): string => `${steps(files[0]!, depth)}${loose ? '/*' : ''}`;
 
 /** The folders inside one, and the files that are in none of them as one more part. */
 function divided({ depth, files }: Folder): Folder[] {

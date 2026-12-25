@@ -64,7 +64,7 @@ export function health(db: ScipDatabase, { coverage, only, ...selection }: Healt
   const documents = engineDocuments(db);
   const files = documents.filter(({ path }) => scope.has(path));
   const everyImport = projectImports(db);
-  const imports = everyImport.filter(({ file, target }) => scope.covers(file) && (!target || scope.covers(target)));
+  const imports = scope.importsAmong(everyImport);
   const unbuilt = unbuiltImports(db.config.projectRoot, imports);
   const complex = functionsWhere(
     db,
@@ -79,7 +79,8 @@ export function health(db: ScipDatabase, { coverage, only, ...selection }: Healt
         coverage,
       )
     : undefined;
-  const circles = loadCycles(imports).filter((circle) => circle.files.some((file) => scope.has(file)));
+  const loads = scope.loadsAmong(everyImport);
+  const circles = loadCycles(loads).filter((circle) => circle.files.some((file) => scope.has(file)));
   const all = [
     ...brokenImportFindings(imports.filter((one) => !unbuilt.has(one))),
     ...architectureFindings(
@@ -87,7 +88,7 @@ export function health(db: ScipDatabase, { coverage, only, ...selection }: Healt
       everyImport,
       db.config.architecture,
     ),
-    ...circles.map((circle) => cycleFinding(circle, wayOut(db, circle.files, imports))),
+    ...circles.map((circle) => cycleFinding(circle, wayOut(db, circle.files, loads))),
     ...complexityFindings(
       complex.filter(({ file }) => scope.has(file)),
       (row) => complexityPoints(db, row),
