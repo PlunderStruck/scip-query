@@ -159,6 +159,20 @@ test.skipIf(process.platform === 'win32')(
           }
         },
       ),
+      // A link to a folder with nothing in it but a link that leads nowhere.
+      {
+        examples: [
+          [
+            ['a/two.py', 'a/one.py'],
+            [
+              ['w', 1],
+              ['x.py', 0],
+              ['b/y.py', 6],
+            ],
+            false,
+          ],
+        ],
+      },
     );
   },
 );

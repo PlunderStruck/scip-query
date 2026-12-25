@@ -144,6 +144,7 @@ export function checkWithTools(root: string, edits: FileEdits, checkers: readonl
 /** Copies the files that are there. Links lead to the copies, or out of the project as they did. */
 function copyProject(root: string, copy: string): void {
   const home = realpathSync(root);
+  const linkedFolders: string[] = [];
   for (const file of [...projectFiles(root), ...linkedSources(root).keys()]) {
     const [from, to] = [join(home, file), join(copy, file)];
     const found = statSync(from, { throwIfNoEntry: false });
@@ -155,8 +156,11 @@ function copyProject(root: string, copy: string): void {
       const path = relative(home, real);
       const isOutside = path.startsWith('..') || isAbsolute(path) || !lstatSync(from).isSymbolicLink();
       symlinkSync(isOutside ? real : join(copy, path), to, 'junction');
+      if (found.isDirectory() && !isOutside) linkedFolders.push(join(copy, path));
     } else copyFileSync(from, to, constants.COPYFILE_FICLONE);
   }
+  // One without files to copy is not there yet, and a checker may stop at a link that leads to nothing.
+  for (const folder of linkedFolders) mkdirSync(folder, { recursive: true });
 }
 
 function errorsOf(checker: ProjectChecker, folder: string): CheckerError[] {
