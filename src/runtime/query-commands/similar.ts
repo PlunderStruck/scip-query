@@ -10,6 +10,7 @@ import {
 } from '../../queries/health/similar.js';
 import { resolveTarget } from '../../symbols/target.js';
 import type { ScipDatabase } from '../../storage/db.js';
+import { filesAt } from '../../storage/scip-documents.js';
 import type { FunctionRow } from '../../storage/function-rows.js';
 import { nothingFits, resolveSymbol } from '../../symbols/symbol-lookup.js';
 import { nameInFile } from '../../symbols/symbol-parser.js';
@@ -21,7 +22,6 @@ import {
   optionalStringArg,
   queryCommand,
   rowLimit,
-  stringOptionValue,
 } from '../command-kit/command-execution.js';
 import { linesFromOne } from '../command-kit/json-output.js';
 import { fewNames, more } from './file-tree.js';
@@ -49,14 +49,13 @@ export const similarCommandDescriptor: CommandDescriptor = queryCommand<SimilarR
     command: 'similar [target] [other]',
     group: 'Clean up',
     description:
-      'Near-copies in the project, what resembles one symbol or the functions of one file, or two functions side by side',
+      'Near-copies in the project or a folder, what resembles one symbol or the functions of a file, or two functions side by side',
     options: [
       option(
         '--min-similarity <n>',
         'Least share of code in common, 0-1 (default 0.8, or 0.65 with a target)',
         parseShare,
       ),
-      option('-s, --scope <path>', 'Only files at or below this path; without a target, groups with a function there'),
       option('--include-tests', 'Also tests, fixtures and benchmarks'),
       option('--include-generated', 'Also generated files and copies of other projects'),
       option('-n, --limit <n>', 'Groups (default 20), or rows per function (default 5)', parsePositiveInteger),
@@ -64,6 +63,7 @@ export const similarCommandDescriptor: CommandDescriptor = queryCommand<SimilarR
     ],
     examples: [
       'scip-query similar',
+      'scip-query similar src/payments',
       'scip-query similar src/new-helper.ts',
       'scip-query similar createReader openReader',
     ],
@@ -74,13 +74,13 @@ export const similarCommandDescriptor: CommandDescriptor = queryCommand<SimilarR
       if (target && other) return { mode: 'pair', comparison: compareFunctions(db, target, other) };
       const options = {
         least: numberOptionValue(opts, 'minSimilarity'),
-        scope: stringOptionValue(opts, 'scope'),
         includeTests: booleanOptionValue(opts, 'includeTests'),
         includeGenerated: booleanOptionValue(opts, 'includeGenerated'),
       };
-      return target
-        ? { mode: 'target', functions: similarTo(db, target, options) }
-        : { mode: 'project', groups: nearCopies(db, options) };
+      const isPlace = target === undefined || filesAt(db, target).length > 1;
+      return isPlace
+        ? { mode: 'project', groups: nearCopies(db, { ...options, paths: target ? [target] : [] }) }
+        : { mode: 'target', functions: similarTo(db, target, options) };
     },
     toJson: (result) => linesFromOne(similarForJson(result)),
     after: (result) => {

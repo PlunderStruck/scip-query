@@ -1,8 +1,18 @@
 /**
  * `qualifier`: `ns` in `ns.member`, where the use is of the member.
  * `key`: a property where a value is made, as `name` in `{ name: 1 }` or `<Tag name="1">`.
+ * `type`: only a type says it, so that nothing is left of it when the code runs.
  */
-export type UseForm = 'call' | 'construct' | 'render' | 'import' | 'export' | 'qualifier' | 'key' | 'reference';
+export type UseForm =
+  | 'call'
+  | 'construct'
+  | 'render'
+  | 'import'
+  | 'export'
+  | 'qualifier'
+  | 'key'
+  | 'type'
+  | 'reference';
 
 export interface OccurrenceSpan {
   startLine: number;
@@ -84,6 +94,7 @@ const FORMS: readonly (UseForm | undefined)[] = [
   'export',
   'qualifier',
   'key',
+  'type',
 ];
 
 function readChunk(bytes: Uint8Array, wanted?: (symbol: number | string) => boolean): StoredOccurrence[] {

@@ -177,10 +177,13 @@ const EXPORTS: u32 = 6
 const QUALIFIES: u32 = 7
 /// `name` in `{ name: … }` or `<Tag name={…}>`, for a property that a type declares.
 const NAMES_KEY: u32 = 8
+/// Only a type says it, which is gone when the code runs.
+const TYPES_IT: u32 = 9
 
 /// How the name or path of a module is used. As a plain mention its whole content goes somewhere.
 fn module_use(u: project.Unit, node: u32, use_: u32) -> u32 {
     let nodes = u.tree.nodes
+    if use_ == TYPES_IT { return module_use(u, node, MENTIONS_IT) }
     let up = nodes[u.bound.parent[node.to_u64()].to_u64()]
     // `import * as ns` and then `export { ns }` or `export default ns`.
     if use_ == EXPORTS && nodes[node.to_u64()].kind is .Ident && up.kind is .ExportSpecifier | .ExportAssignment { return MENTIONS_IT }
@@ -211,6 +214,7 @@ fn use_of(u: project.Unit, node: u32) -> u32 {
         if hands_out(u, node) { return EXPORTS }
     }
     while nodes[up.to_u64()].kind is .Paren | .NonNull || (nodes[up.to_u64()].kind is .Access && nodes[at.to_u64()].role is .Name) { at = up; up = u.bound.parent[at.to_u64()] }
+    if in_type(u, node) { return TYPES_IT }
     if !(nodes[at.to_u64()].role is .Expr | .Name) { return MENTIONS_IT }
     let called = nodes[at.to_u64()].role is .Expr
     match nodes[up.to_u64()].kind {
@@ -218,6 +222,21 @@ fn use_of(u: project.Unit, node: u32) -> u32 {
         .New => if called { CONSTRUCTS } else { MENTIONS_IT },
         .JsxOpening | .JsxSelfClosing => RENDERS,
         _ => MENTIONS_IT,
+    }
+}
+
+/// Whether a name, or the last of `ns.name`, stands in a type.
+fn in_type(u: project.Unit, node: u32) -> bool {
+    let nodes = u.tree.nodes
+    let up = u.bound.parent[node.to_u64()]
+    while nodes[up.to_u64()].kind is .Access | .QualifiedName | .ComputedName { up = u.bound.parent[up.to_u64()] }
+    match nodes[up.to_u64()].kind {
+        .TypeReference | .TypeQuery | .TypePredicate | .ImportType | .PropertySignature | .MethodSignature => true,
+        .ExpressionWithTypeArguments => {
+            let heritage = u.bound.parent[up.to_u64()]
+            nodes[heritage.to_u64()].has(ts.GLOBAL) || nodes[u.bound.parent[heritage.to_u64()].to_u64()].kind is .Interface
+        }
+        _ => false,
     }
 }
 

@@ -1,0 +1,115 @@
+{
+  "acceptedAt": "2026-12-25T04:23:30.725Z",
+  "automaticClassification": "breaking",
+  "baselineDigest": "e103e6ec2688222a20d5b952247fa15062680ee95bf97dae8a8a35dc18e57b55",
+  "changes": [
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "ArchitectureCoverage changed from interface ArchitectureCoverage { scope?: string; brokenImports?: { file: string; line: number; specifier: string; }[]; totalFiles: number; mappedFiles: number; unmappedFiles: st... to interface ArchitectureCoverage { brokenImports?: { file: string; line: number; specifier: string; }[]; totalFiles: number; mappedFiles: number; unmappedFiles: string[]; ambiguou....",
+      "target": "./queries:ArchitectureCoverage"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "Finding changed from interface Finding { id: string; rule: FindingRule; evidence: 'derived' | 'candidate'; summary: string; sites: FindingSite[]; score: number; details: string[]; files?: string[]; ... to interface Finding { id: string; rule: FindingRule; evidence: 'derived' | 'candidate'; summary: string; sites: FindingSite[]; score: number; details: string[]; files?: string[]; ....",
+      "target": "./queries:Finding"
+    },
+    {
+      "classification": "additive",
+      "kind": "signature-changed",
+      "message": "HealthOptions changed from interface HealthOptions extends SourceSelection { coverage?: string; } to interface HealthOptions extends SourceSelection { coverage?: string; only?: FindingRule; }.",
+      "target": "./queries:HealthOptions"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "architecture changed from declare function architecture(db: ScipDatabase, opts?: { scope?: string; }): ArchitectureReport; to declare function architecture(db: ScipDatabase): ArchitectureReport;.",
+      "target": "./queries:architecture"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "dead changed from declare function dead(db: ScipDatabase, { scope, published: ownUsesOnly }?: { scope?: string; published?: boolean; }): DeadCode; to declare function dead(db: ScipDatabase, { paths, published: ownUsesOnly }?: { paths?: readonly string[]; published?: boolean; }): DeadCode;.",
+      "target": "./queries:dead"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "health changed from declare function health(db: ScipDatabase, { coverage, ...selection }?: HealthOptions): HealthReport; to declare function health(db: ScipDatabase, { coverage, only, ...selection }?: HealthOptions): HealthReport;.",
+      "target": "./queries:health"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "ArchitectureCoverage changed from interface ArchitectureCoverage { scope?: string; brokenImports?: { file: string; line: number; specifier: string; }[]; totalFiles: number; mappedFiles: number; unmappedFiles: st... to interface ArchitectureCoverage { brokenImports?: { file: string; line: number; specifier: string; }[]; totalFiles: number; mappedFiles: number; unmappedFiles: string[]; ambiguou....",
+      "target": "./queries/architecture:ArchitectureCoverage"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "analyzeArchitectureGraph changed from declare function analyzeArchitectureGraph(fileGraph: ReadonlyMap<string, ReadonlySet<string>>, indexedFiles: readonly string[], config?: ArchitectureConfig, opts?: { isModuleHie... to declare function analyzeArchitectureGraph(fileGraph: ReadonlyMap<string, ReadonlySet<string>>, indexedFiles: readonly string[], config?: ArchitectureConfig, opts?: { isModuleHie....",
+      "target": "./queries/architecture:analyzeArchitectureGraph"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "architecture changed from declare function architecture(db: ScipDatabase, opts?: { scope?: string; }): ArchitectureReport; to declare function architecture(db: ScipDatabase): ArchitectureReport;.",
+      "target": "./queries/architecture:architecture"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "dead changed from declare function dead(db: ScipDatabase, { scope, published: ownUsesOnly }?: { scope?: string; published?: boolean; }): DeadCode; to declare function dead(db: ScipDatabase, { paths, published: ownUsesOnly }?: { paths?: readonly string[]; published?: boolean; }): DeadCode;.",
+      "target": "./queries/dead:dead"
+    },
+    {
+      "classification": "additive",
+      "kind": "signature-changed",
+      "message": "HealthOptions changed from interface HealthOptions extends SourceSelection { coverage?: string; } to interface HealthOptions extends SourceSelection { coverage?: string; only?: FindingRule; }.",
+      "target": "./queries/health:HealthOptions"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "SourceSelection changed from interface SourceSelection { scope?: string; includeTests?: boolean; includeGenerated?: boolean; } to interface SourceSelection { paths?: readonly string[]; includeTests?: boolean; includeGenerated?: boolean; }.",
+      "target": "./queries/health:SourceSelection"
+    },
+    {
+      "classification": "breaking",
+      "kind": "signature-changed",
+      "message": "health changed from declare function health(db: ScipDatabase, { coverage, ...selection }?: HealthOptions): HealthReport; to declare function health(db: ScipDatabase, { coverage, only, ...selection }?: HealthOptions): HealthReport;.",
+      "target": "./queries/health:health"
+    },
+    {
+      "classification": "uncertain",
+      "kind": "entry-declaration-changed",
+      "message": "Referenced declarations changed for ./queries/refs; review their variance and runtime meaning.",
+      "target": "./queries/refs"
+    },
+    {
+      "classification": "breaking",
+      "kind": "referenced-signature-changed",
+      "message": "d changed from declare function dead(db: ScipDatabase, { scope, published: ownUsesOnly }?: { scope?: string; published?: boolean; }): DeadCode; to declare function dead(db: ScipDatabase, { paths, published: ownUsesOnly }?: { paths?: readonly string[]; published?: boolean; }): DeadCode;.",
+      "target": "dead-<hash>.d.ts:d"
+    },
+    {
+      "classification": "breaking",
+      "kind": "referenced-signature-changed",
+      "message": "S changed from interface SourceSelection { scope?: string; includeTests?: boolean; includeGenerated?: boolean; } to interface SourceSelection { paths?: readonly string[]; includeTests?: boolean; includeGenerated?: boolean; }.",
+      "target": "source-roles-<hash>.d.ts:S"
+    },
+    {
+      "classification": "breaking",
+      "kind": "referenced-signature-changed",
+      "message": "F changed from interface Finding { id: string; rule: FindingRule; evidence: 'derived' | 'candidate'; summary: string; sites: FindingSite[]; score: number; details: string[]; files?: string[]; ... to interface Finding { id: string; rule: FindingRule; evidence: 'derived' | 'candidate'; summary: string; sites: FindingSite[]; score: number; details: string[]; files?: string[]; ....",
+      "target": "suppressions-<hash>.d.ts:F"
+    }
+  ],
+  "classification": "breaking",
+  "kind": "scip-query-api-acceptance",
+  "packageVersion": "0.27.0",
+  "previousDigest": "3ce0ab40526bbe5bb218cd1535c5241459e5509d47c38d52cd478f2ba393675e",
+  "reason": "Reports take paths instead of one scope, and the finding of a circle says what ends it instead of which imports to cut",
+  "schemaVersion": 1
+}

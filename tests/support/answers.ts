@@ -84,7 +84,8 @@ function namesIn(
 
 /** What the answer says it leaves out: `… 12 more files (--full)`, `a, b, … 4 more`, `Nothing names 3 more declarations` and `Repeated code: 9, the worst 5`. */
 export const leftOut = (answer: string): number =>
-  [...answer.matchAll(/(?:…|^Nothing names) (\d+) more\b|: (\d+), the worst (\d+)$/gm)].reduce(
-    (sum, [, more, all, worst]) => sum + (more ? Number(more) : Number(all) - Number(worst)),
-    0,
-  );
+  [
+    ...answer.matchAll(
+      /(?:…|^Nothing names) (\d+) more\b|: (\d+), the worst (\d+)(?: \(--only [\w-]+\)|\. Every step: .*)?$/gm,
+    ),
+  ].reduce((sum, [, more, all, worst]) => sum + (more ? Number(more) : Number(all) - Number(worst)), 0);

@@ -1,7 +1,9 @@
 import fc from 'fast-check';
 import ts from 'typescript';
 import { expect, test } from 'vitest';
+import type { ScipDatabase } from '../../src/storage/db.js';
 import { projectImports } from '../../src/storage/file-imports.js';
+import { fileOccurrences } from '../../src/storage/scip-occurrences.js';
 import { type Files, withProject } from '../support/project.js';
 
 const LIBRARY = `export class Klass { one = 1; static made() { return new Klass(); } }
@@ -124,7 +126,33 @@ function linesFor(extension: string, name: string): string[] {
   return uses.filter((line) => extension !== 'js' || IN_SCRIPTS.test(line)).map((line) => line.replaceAll('$', name));
 }
 
-test('imports that the TypeScript compiler drops count as imports of types only', async () => {
+/** Parts of the compiler that its types keep quiet about. */
+const { getTouchingPropertyName, isPartOfTypeNode, isPartOfTypeQuery } = ts as unknown as {
+  getTouchingPropertyName(source: ts.SourceFile, position: number): ts.Node;
+  isPartOfTypeNode(node: ts.Node): boolean;
+  isPartOfTypeQuery(node: ts.Node): boolean;
+};
+
+/** Whether the compiler takes a name for a part of a type, also as `[name]: …` in one. */
+function isInType(source: ts.SourceFile, line: number, character: number): boolean {
+  let node = getTouchingPropertyName(source, source.getPositionOfLineAndCharacter(line, character));
+  while (ts.isQualifiedName(node.parent) || ts.isPropertyAccessExpression(node.parent)) node = node.parent;
+  const isKey = ts.isComputedPropertyName(node.parent) && ts.isTypeElement(node.parent.parent);
+  return isKey || isPartOfTypeNode(node) || isPartOfTypeQuery(node);
+}
+
+/** Uses of names that others declare, apart from where a file only passes them on. */
+function checkForms(db: ScipDatabase, file: string, text: string): void {
+  const kind = file.endsWith('x') ? ts.ScriptKind.TSX : file.endsWith('.js') ? ts.ScriptKind.JSX : ts.ScriptKind.TS;
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.ESNext, true, kind);
+  for (const { form, symbol, startLine, startChar } of fileOccurrences(db, file)!) {
+    if (!form || ['import', 'export', 'qualifier'].includes(form) || symbol.endsWith('/')) continue;
+    const where = `${file}:${startLine + 1}:${startChar + 1} in\n${text}`;
+    expect(form === 'type', where).toBe(isInType(source, startLine, startChar));
+  }
+}
+
+test('imports that the TypeScript compiler drops count as imports of types only, and names in types as types', async () => {
   await fc.assert(
     fc.asyncProperty(plans, async ({ imports, uses, extension, keeps }) => {
       const isScript = extension === 'js';
@@ -151,6 +179,7 @@ test('imports that the TypeScript compiler drops count as imports of types only'
         [file]: text,
       };
       await withProject(files, (db) => {
+        checkForms(db, file, text);
         const own = projectImports(db).filter((one) => one.file === file && one.form === 'import');
         const found = own
           .filter(({ typesOnly }) => !typesOnly)

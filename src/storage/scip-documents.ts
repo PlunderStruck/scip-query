@@ -14,21 +14,31 @@ export function indexedDocumentPaths(db: ScipDatabase): readonly string[] {
 }
 
 /**
- * What a command is limited to: files at a path or below it. The path can leave
- * out the folders above it when it means nothing else. `others` are files that
- * count too although the index does not have them.
+ * What a command is limited to: files at one of the paths or below it, or every
+ * file when there are none. A path can leave out the folders above it when it
+ * means nothing else. `others` are files that count too although the index does
+ * not have them.
  */
 export function pathScope(
   db: ScipDatabase,
-  text: string | undefined,
+  texts: readonly string[] = [],
   others: readonly string[] = [],
 ): (file: string) => boolean {
-  if (text === undefined) return () => true;
-  const paths = projectPaths(db, text);
-  const covering = [...paths.map(isBelow), ...paths.map((path) => (file: string) => `/${file}/`.includes(`/${path}/`))];
-  for (const covers of covering) if (indexedDocumentPaths(db).some(covers) || others.some(covers)) return covers;
-  throw new Error(`No indexed file is at '${text}' or below it.`);
+  if (texts.length === 0) return () => true;
+  const all = [...indexedDocumentPaths(db), ...others];
+  const places = texts.map((text) => {
+    const paths = projectPaths(db, text);
+    const covers = [...paths.map(isBelow), ...paths.map(isInside)].find((one) => all.some(one));
+    if (!covers) throw new Error(`No indexed file is at '${text}' or below it.`);
+    return covers;
+  });
+  return (file) => places.some((covers) => covers(file));
 }
+
+const isInside =
+  (path: string) =>
+  (file: string): boolean =>
+    `/${file}/`.includes(`/${path}/`);
 
 const isBelow =
   (path: string) =>

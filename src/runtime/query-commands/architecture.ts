@@ -2,7 +2,7 @@ import { count } from '../../domain/wording.js';
 import * as queries from '../../queries/index.js';
 import type { ArchitectureFileEdge, ArchitectureReport } from '../../queries/graph/architecture.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
-import { booleanOptionValue, queryCommand, stringOptionValue } from '../command-kit/command-execution.js';
+import { booleanOptionValue, queryCommand } from '../command-kit/command-execution.js';
 import { option } from '../command-kit/command-spec-builders.js';
 import { FILES, fewFiles, more } from './file-tree.js';
 import { sections } from '../command-kit/render.js';
@@ -26,14 +26,11 @@ export const architectureCommandDescriptor: CommandDescriptor = queryCommand(
     command: 'architecture',
     group: 'Clean up',
     description: 'Whether the project keeps the boundaries and dependency rules in its .scipquery.json',
-    options: [
-      option('-s, --scope <path>', 'Only files at or below this path'),
-      option('--full', 'Print every row, and every dependency between boundaries'),
-    ],
+    options: [option('--full', 'Print every row, and every dependency between boundaries')],
     examples: ['scip-query architecture'],
   },
   {
-    query: ({ db, opts }) => queries.architecture(db, { scope: stringOptionValue(opts, 'scope') }),
+    query: ({ db }) => queries.architecture(db),
     text: (report, { opts }) => {
       const { configured, coverage, boundaries } = report;
       if (!configured) return ['No boundaries are declared. Add architecture.boundaries to .scipquery.json.'];
@@ -41,11 +38,8 @@ export const architectureCommandDescriptor: CommandDescriptor = queryCommand(
       const found = findingSections(report, full).filter(({ rows }) => rows.length > 0);
       const broken = found.filter(({ rule }) => rule !== undefined);
       const files = `${count(coverage.totalFiles, 'file')}, ${coverage.mappedFiles} of them in ${count(boundaries.length, 'boundary', 'boundaries')}`;
-      const partly = coverage.scope
-        ? ` Only files at or below ${coverage.scope}, so circles and unused permissions were not judged.`
-        : '';
       return sections(
-        [`The declared architecture ${broken.length > 0 ? 'does not hold' : 'holds'}: ${files}.${partly}`],
+        [`The declared architecture ${broken.length > 0 ? 'does not hold' : 'holds'}: ${files}.`],
         ...broken.map((section) => sectionRows(section, full)),
         ...found.filter(({ rule }) => rule === undefined).map((section) => sectionRows(section, full)),
       );

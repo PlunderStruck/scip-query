@@ -1,7 +1,10 @@
+import { groupBy } from '../../domain/group-by.js';
 import { count } from '../../domain/wording.js';
 import { health, type HealthReport } from '../../queries/health/health.js';
 import { classifyFile } from '../../domain/file-kind.js';
 import { review, type FunctionChange, type ReviewReport } from '../../queries/health/review.js';
+import type { Detour } from '../../queries/graph/code-units.js';
+import type { Layer, MovedCode, LoopUse, Spot, WayOut } from '../../queries/graph/untangle.js';
 import type { CoverageUse } from '../../queries/health/coverage.js';
 import { FINDING_RULES, type Finding, type FindingRule } from '../../queries/health/finding.js';
 import { COMPLEXITY_LIMITS } from '../../queries/health/findings.js';
@@ -9,27 +12,31 @@ import type { LeftOut, SourceSelection } from '../../queries/health/health.js';
 import type { SuppressionDecision } from '../../queries/health/suppressions.js';
 import { isUnnamed, type FunctionRow } from '../../storage/function-rows.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
-import { option, parsePositiveInteger } from '../command-kit/command-spec-builders.js';
+import { option, parseOneOf, parsePositiveInteger } from '../command-kit/command-spec-builders.js';
 import {
   booleanOptionValue,
   queryCommand,
   rowLimit,
+  stringArrayArg,
   stringOptionValue,
   type CommandOptions,
 } from '../command-kit/command-execution.js';
 import { commonFolder, fewEntries, fewFiles, fewNames, fewRows, fileTree, FILES, more, perFile } from './file-tree.js';
 import { sections, titled } from '../command-kit/render.js';
 
+/** Findings printed for each rule, and for one alone. */
+const WORST_FINDINGS = 5;
+const MANY_FINDINGS = 40;
+
 const SELECTION_OPTIONS = [
-  option('-s, --scope <path>', 'Only files at or below this path'),
   option('--include-tests', 'Also tests, fixtures and benchmarks'),
   option('--include-generated', 'Also generated files and copies of other projects'),
   option('--coverage <path>', 'The coverage-final.json of a test run, to find complex functions with too few tests'),
 ];
 
-function selectionFrom(opts: CommandOptions): SourceSelection & { coverage?: string } {
+function selectionFrom(args: readonly unknown[], opts: CommandOptions): SourceSelection & { coverage?: string } {
   return {
-    scope: stringOptionValue(opts, 'scope'),
+    paths: stringArrayArg(args, 0),
     includeTests: booleanOptionValue(opts, 'includeTests'),
     includeGenerated: booleanOptionValue(opts, 'includeGenerated'),
     coverage: stringOptionValue(opts, 'coverage'),
@@ -139,21 +146,30 @@ const coverageSummary = ({ measuredFunctions, outdated, unmeasured }: CoverageUs
 export const healthCommandDescriptor: CommandDescriptor = queryCommand(
   {
     id: 'health',
-    command: 'health',
+    command: 'health [paths...]',
     group: 'Clean up',
     description:
       'Where the project is a mess and what to fix first: complex files, import circles, repeated code, broken rules',
     options: [
+      option('--only <rule>', `Only one kind of finding: ${FINDING_RULES.join(', ')}`, parseOneOf(FINDING_RULES)),
       ...SELECTION_OPTIONS,
-      option('-n, --limit <n>', 'Findings per rule (default 5)', parsePositiveInteger),
+      option(
+        '-n, --limit <n>',
+        `Findings per rule (default ${WORST_FINDINGS}, or ${MANY_FINDINGS} with --only)`,
+        parsePositiveInteger,
+      ),
       option('--full', 'Print every finding and what makes it up'),
       option('--check', 'Exit 1 when a finding follows from the code alone and is not suppressed'),
     ],
-    examples: ['scip-query health', 'scip-query health --scope src/queries --full'],
+    examples: [
+      'scip-query health',
+      'scip-query health src/payments src/orders',
+      'scip-query health --only dependency-cycle --full',
+    ],
   },
   {
-    query: ({ db, opts }) => {
-      const report = health(db, selectionFrom(opts));
+    query: ({ db, args, opts }) => {
+      const report = health(db, { ...selectionFrom(args, opts), only: onlyRule(opts) });
       if (booleanOptionValue(opts, 'check') && report.blocking.length > 0) process.exitCode = 1;
       return report;
     },
@@ -161,7 +177,14 @@ export const healthCommandDescriptor: CommandDescriptor = queryCommand(
       const { files, functions, leftOut, findings: all, blocking, suppressions, coverage } = report;
       const full = booleanOptionValue(opts, 'full');
       const findings = openFindings(all, suppressions, full);
-      const limit = rowLimit(opts, 5);
+      const only = onlyRule(opts);
+      const limit = rowLimit(opts, only ? MANY_FINDINGS : WORST_FINDINGS);
+      const failing =
+        blocking.length > 0 && booleanOptionValue(opts, 'check')
+          ? [`--check fails on ${blocking.length} of these.`]
+          : [];
+      if (only)
+        return sections(findings.length > 0 ? ruleRows(only, findings, limit, full) : ['No findings.'], failing);
       const skipped = (Object.keys(LEFT_OUT) as LeftOut[]).filter((reason) => leftOut[reason] > 0);
       return sections(
         [
@@ -175,13 +198,7 @@ export const healthCommandDescriptor: CommandDescriptor = queryCommand(
         startingRows(report, limit),
         ...FINDING_RULES.map((rule) => {
           const group = findings.filter((finding) => finding.rule === rule);
-          const omitted = group.length > limit ? `, the worst ${limit}` : '';
-          return titled(
-            `${RULE_TITLES[rule]}: ${group.length}${omitted}`,
-            rule === 'dependency-cycle'
-              ? group.slice(0, limit).flatMap((finding) => circleRows(finding, full))
-              : findingRows(group.slice(0, limit), full, summaryBelowTitle),
-          );
+          return ruleRows(rule, group, limit, full, `--only ${rule}`);
         }),
         titled(
           `Files that commits keep changing together although nothing connects them: ${report.hiddenCouplings.length}`,
@@ -190,20 +207,36 @@ export const healthCommandDescriptor: CommandDescriptor = queryCommand(
             ...more(report.hiddenCouplings.length - limit, 'pair'),
           ],
         ),
-        [
-          ...suppressionRows(suppressions, full),
-          ...(blocking.length > 0 && booleanOptionValue(opts, 'check')
-            ? [`--check fails on ${blocking.length} of these.`]
-            : []),
-        ],
+        [...suppressionRows(suppressions, full), ...failing],
       );
     },
   },
 );
 
-/** Names of functions, and imports to cut, printed for one file or circle before `--full`. */
+const onlyRule = (opts: CommandOptions): FindingRule | undefined =>
+  FINDING_RULES.find((rule) => rule === stringOptionValue(opts, 'only'));
+
+/** The findings of one rule, worst first. `section` is what prints the others too. */
+function ruleRows(
+  rule: FindingRule,
+  findings: readonly Finding[],
+  limit: number,
+  full: boolean,
+  section?: string,
+): string[] {
+  const shown = findings.slice(0, limit);
+  const isCircle = rule === 'dependency-cycle';
+  const all = section && !isCircle ? ` (${section})` : '';
+  const omitted = findings.length > limit ? `, the worst ${limit}${all}` : '';
+  const steps = isCircle && !full ? `. Every step: ${section ? `${section} ` : ''}--full` : '';
+  return titled(
+    `${RULE_TITLES[rule]}: ${findings.length}${omitted}${steps}`,
+    isCircle ? shown.flatMap((finding) => circleRows(finding, full)) : findingRows(shown, full, summaryBelowTitle),
+  );
+}
+
+/** Names of functions printed for one file before `--full`. */
 const WORST = 3;
-const CUTS = 3;
 
 /** The files to untangle first, with what is wrong with each. */
 function startingRows({ startWith, commits }: HealthReport, limit: number): string[] {
@@ -225,23 +258,76 @@ function startingRows({ startWith, commits }: HealthReport, limit: number): stri
   ]);
 }
 
-/** A circle with the shortest way around, and the imports to cut so that nothing is left of it. */
+/** A circle with the shortest way around, and what to do so that nothing is left of it. */
 function circleRows(finding: Finding, full: boolean): string[] {
-  const { id, sites, files = [], cuts = [] } = finding;
+  const { id, sites, files = [], wayOut } = finding;
   const folder = commonFolder(files);
-  const short = (file: string): string => file.slice(folder.length);
+  const short = (file: string): string => (file.startsWith(folder) ? file.slice(folder.length) : file);
   const around = [...sites.map(({ file, line }) => `${short(file)}:${line}`), short(sites[0]!.file)].join(' → ');
-  const shown = cuts.slice(0, full ? undefined : CUTS);
   return [
     `  ${files.length} files${folder ? ` in ${folder}` : ''}${files.length > sites.length ? ', the shortest way around' : ''}: ${around}`,
-    `    Cut ${cuts.length > 1 ? `${cuts.length} imports and nothing is left of it, first` : 'one import and nothing is left of it'}:`,
-    ...shown.map(({ from, to, line, names, left }) => {
-      const brings = names.length > 0 ? ` (${fewNames(names, full ? Infinity : WORST)})` : '';
-      return `      ${short(from)}:${line} → ${short(to)}${brings}${left ? `, leaves ${left} files in circles` : ''}`;
-    }),
-    ...more(cuts.length - shown.length, 'import', '      '),
-    ...(full ? [...(files.length > sites.length ? fewFiles(files, Infinity, '    ') : []), `    id ${id}`] : []),
+    ...(wayOut ? wayOutRows(wayOut, short, full).map((row) => `    ${row}`) : []),
+    // With moves, the files stand in their order there.
+    ...(full && wayOut?.layers.length === 0 && files.length > sites.length ? fewFiles(files, Infinity, '    ') : []),
+    ...(full ? [`    id ${id}`] : []),
   ];
+}
+
+const lineRange = ({ startLine, endLine }: { startLine: number; endLine: number }): string =>
+  startLine === endLine ? `${startLine}` : `${startLine}-${endLine}`;
+
+type Shorten = (file: string) => string;
+
+function wayOutRows({ detours, loops, layers }: WayOut, short: Shorten, full: boolean): string[] {
+  const limit = full ? Infinity : STEPS;
+  const few = (rows: readonly string[]): string[] => [
+    ...rows.slice(0, limit).map((row) => `  ${row}`),
+    ...(rows.length > limit ? [`  … ${rows.length - limit} more`] : []),
+  ];
+  const moves = layers.flatMap(({ takes }) => takes);
+  const steps = [
+    titled(
+      `Point ${count(detours.length, 'import')} at the files that declare what they bring:`,
+      few(detours.map((one) => detourRow(one, short))),
+    ),
+    titled(
+      `Give up ${count(loops.length, 'use')} of code that needs itself across files, as by handing in what it uses:`,
+      few(loops.map((one) => loopRow(one, short))),
+    ),
+    titled(
+      `Move ${count(moves.length, 'declaration')}, ${count(moves.reduce(addLines, 0), 'line')}, so that each file needs only those above it:`,
+      few(layers.flatMap((layer) => layerRow(layer, short, full))),
+    ),
+  ];
+  return steps.flat();
+}
+
+/** Steps of each kind printed for a circle before `--full`. */
+const STEPS = 3;
+
+const addLines = (sum: number, { startLine, endLine }: MovedCode): number => sum + endLine - startLine + 1;
+
+const spot = ({ file, line, name }: Spot, short: Shorten): string => `${name || 'code'} (${short(file)}:${line})`;
+
+const loopRow = ({ from, to }: LoopUse, short: Shorten): string =>
+  from.name || to.name
+    ? `${spot(from, short)} uses ${spot(to, short)}`
+    : `${short(from.file)}:${from.line} imports ${short(to.file)}`;
+
+const detourRow = ({ from, line, through, to }: Detour, short: Shorten): string =>
+  `${short(from)}:${line} ${short(through)}${to.length > 0 ? ` → ${to.map(short).join(', ')}` : ' (import type)'}`;
+
+/** A file with what moves there. Those that take nothing only say where the others stand. */
+function layerRow({ file, takes }: Layer, short: Shorten, full: boolean): string[] {
+  if (takes.length === 0) return full ? [short(file!)] : [];
+  const from = [...groupBy(takes, (one) => one.file)].map(([source, own]) => {
+    const names = own.map(
+      ({ name, without, ...lines }) =>
+        `${name} ${lineRange(lines)}${without ? ` without ${without.map((one) => one.slice(name.length)).join(', ')}` : ''}`,
+    );
+    return `${fewNames(names, full ? Infinity : WORST)} from ${short(source)}`;
+  });
+  return [`${file === null ? '(new file)' : short(file)} ← ${from.join('; ')}`];
 }
 
 function couplingRow({ files: [first, second], changes, together, last }: HealthReport['hiddenCouplings'][number]) {
@@ -258,7 +344,7 @@ const CHANGE_TITLES = { new: 'New findings', worse: 'Worse than before', fixed: 
 export const reviewCommandDescriptor: CommandDescriptor = queryCommand(
   {
     id: 'review',
-    command: 'review',
+    command: 'review [paths...]',
     group: 'Before and after a change',
     description: 'What the current changes did to functions, findings and imports, compared with a Git commit',
     options: [
@@ -271,8 +357,8 @@ export const reviewCommandDescriptor: CommandDescriptor = queryCommand(
     examples: ['scip-query review', 'scip-query review --base main'],
   },
   {
-    query: ({ db, opts }) => {
-      const report = review(db, { ...selectionFrom(opts), base: stringOptionValue(opts, 'base') });
+    query: ({ db, args, opts }) => {
+      const report = review(db, { ...selectionFrom(args, opts), base: stringOptionValue(opts, 'base') });
       if (booleanOptionValue(opts, 'check') && report.blocking.length > 0) process.exitCode = 1;
       return report;
     },

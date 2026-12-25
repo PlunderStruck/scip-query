@@ -25,7 +25,7 @@ test('a command answers the same in every folder of a project, about paths from 
         await runCli(project, ['map']);
         const same = [['map'], ['map', file], ['map', posix.dirname(file)], ['trace', selector], ['refs', selector]];
         await Promise.all([
-          ...[...same, ['code', `${file}:1-2`], ['health'], ['dead', '--scope', file]].map(async (argv) => {
+          ...[...same, ['code', `${file}:1-2`], ['health'], ['dead', file]].map(async (argv) => {
             const [here, there] = await Promise.all([runCli(project, argv), runCli(inside, argv)]);
             expect(there, argv.join(' ')).toEqual(here);
           }),
@@ -33,7 +33,8 @@ test('a command answers the same in every folder of a project, about paths from 
             ['map', file],
             ['map', folder],
             ['similar', file],
-            ['dead', '--scope', posix.dirname(file)],
+            ['dead', posix.dirname(file)],
+            ['health', posix.dirname(file)],
           ].map(async (argv) => {
             const near = [...argv.slice(0, -1), posix.relative(folder, argv.at(-1)!) || '.', '--result-only'];
             const [here, there] = await Promise.all([

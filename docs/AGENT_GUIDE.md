@@ -63,14 +63,17 @@ It does not run your code. Run the type check and the tests as well. If the proj
 
 ```bash
 scip-query health
-scip-query health --scope src/payments
+scip-query health src/payments
+scip-query health --only dependency-cycle --full
 ```
 
 `health` says where to begin: files that are hard to follow and change often come first, because they cost the most time. Then it lists what is wrong, each with its place:
 
-- Files that import each other in a circle, with the imports to cut, in the order that gets rid of most files first.
+- Files that import each other in a circle, and [what ends it](FINDINGS.md#the-way-out-of-a-circle): which imports to point at another file and which declarations to move where, with their lines.
 - Functions that are too complex, functions that are written twice, and imports that lead nowhere.
 - Files that commits keep changing together although no import connects them: a schema and the code that repeats it, a command and its documentation.
+
+The answer shows the worst of each kind. `--only <rule>` prints one kind, and with `--full` everything about it.
 
 A good order of work is to take out first and to change later, because what is gone needs no untangling:
 

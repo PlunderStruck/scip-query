@@ -141,7 +141,7 @@ test('dead lists exactly what never runs, in a scope too, and the rest compiles 
     const isInScope = (file: string): boolean => !scope || file === scope || file.startsWith(`${scope}/`);
 
     const db = project.open(root.config);
-    const found = dead(db, { scope });
+    const found = dead(db, { paths: scope === undefined ? [] : [scope] });
     const goneFiles = new Set(found.files.map(({ file }) => file));
     const gone = units.filter(
       ({ file, startLine, nameLine }) =>

@@ -31,6 +31,7 @@ const USE_PRIORITY: Readonly<Record<SymbolReference['form'], number>> = {
   key: 1,
   reference: 1,
   qualifier: 1,
+  type: 1,
   export: 2,
   import: 3,
 };

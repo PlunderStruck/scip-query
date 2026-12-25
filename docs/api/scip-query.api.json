@@ -1,5 +1,5 @@
 {
-  "digest": "3ce0ab40526bbe5bb218cd1535c5241459e5509d47c38d52cd478f2ba393675e",
+  "digest": "e103e6ec2688222a20d5b952247fa15062680ee95bf97dae8a8a35dc18e57b55",
   "kind": "scip-query-api-manifest",
   "schemaVersion": 1,
   "surface": {
@@ -41,7 +41,7 @@
           {
             "kind": "function",
             "name": "architecture",
-            "signature": "declare function architecture(db: ScipDatabase, opts?: {\n    scope?: string;\n}): ArchitectureReport;"
+            "signature": "declare function architecture(db: ScipDatabase): ArchitectureReport;"
           },
           {
             "kind": "type",
@@ -61,7 +61,7 @@
           {
             "kind": "type",
             "name": "ArchitectureCoverage",
-            "signature": "interface ArchitectureCoverage {\n    scope?: string;\n    brokenImports?: {\n        file: string;\n        line: number;\n        specifier: string;\n    }[];\n    totalFiles: number;\n    mappedFiles: number;\n    unmappedFiles: string[];\n    ambiguousFiles: ArchitectureAmbiguousFile[];\n}"
+            "signature": "interface ArchitectureCoverage {\n    brokenImports?: {\n        file: string;\n        line: number;\n        specifier: string;\n    }[];\n    totalFiles: number;\n    mappedFiles: number;\n    unmappedFiles: string[];\n    ambiguousFiles: ArchitectureAmbiguousFile[];\n}"
           },
           {
             "kind": "type",
@@ -141,7 +141,7 @@
           {
             "kind": "function",
             "name": "dead",
-            "signature": "declare function dead(db: ScipDatabase, { scope, published: ownUsesOnly }?: {\n    scope?: string;\n    published?: boolean;\n}): DeadCode;"
+            "signature": "declare function dead(db: ScipDatabase, { paths, published: ownUsesOnly }?: {\n    paths?: readonly string[];\n    published?: boolean;\n}): DeadCode;"
           },
           {
             "kind": "type",
@@ -161,7 +161,7 @@
           {
             "kind": "type",
             "name": "Finding",
-            "signature": "interface Finding {\n    id: string;\n    rule: FindingRule;\n    evidence: 'derived' | 'candidate';\n    summary: string;\n    sites: FindingSite[];\n    score: number;\n    details: string[];\n    files?: string[];\n    cuts?: CircleCut[];\n}"
+            "signature": "interface Finding {\n    id: string;\n    rule: FindingRule;\n    evidence: 'derived' | 'candidate';\n    summary: string;\n    sites: FindingSite[];\n    score: number;\n    details: string[];\n    files?: string[];\n    wayOut?: WayOut;\n}"
           },
           {
             "kind": "type",
@@ -181,12 +181,12 @@
           {
             "kind": "function",
             "name": "health",
-            "signature": "declare function health(db: ScipDatabase, { coverage, ...selection }?: HealthOptions): HealthReport;"
+            "signature": "declare function health(db: ScipDatabase, { coverage, only, ...selection }?: HealthOptions): HealthReport;"
           },
           {
             "kind": "type",
             "name": "HealthOptions",
-            "signature": "interface HealthOptions extends SourceSelection {\n    coverage?: string;\n}"
+            "signature": "interface HealthOptions extends SourceSelection {\n    coverage?: string;\n    only?: FindingRule;\n}"
           },
           {
             "kind": "type",
@@ -372,17 +372,17 @@
         "types": "dist/queries/index.d.ts"
       },
       "./queries/architecture": {
-        "declaration": "import { A as ArchitectureConfig } from \"../config-types-<hash>.js\";\n\nimport { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface TestBoundaryViolation {\n    testFile: string;\n    ownerBoundary: string | null;\n    importedFile: string;\n    importedBoundary: string;\n    reason: 'outside-owner-policy' | 'unowned-test';\n}\n\ntype ArchitecturePolicyStatus = 'allowed' | 'forbidden' | 'undeclared';\n\ninterface ArchitectureFileEdge {\n    fromFile: string;\n    toFile: string;\n}\n\ninterface ArchitectureBoundaryEdge {\n    from: string;\n    to: string;\n    policyStatus: ArchitecturePolicyStatus;\n    fileEdgeCount: number;\n    importerCount: number;\n    importedFileCount: number;\n    examples: ArchitectureFileEdge[];\n    fragile: boolean;\n}\n\ninterface ArchitectureBoundarySummary {\n    name: string;\n    paths: string[];\n    fileCount: number;\n    dependencyPolicyDeclared: boolean;\n}\n\ninterface ArchitectureAmbiguousFile {\n    file: string;\n    boundaries: string[];\n}\n\ninterface ArchitectureReciprocalPair {\n    boundaries: [\n        string,\n        string\n    ];\n    forward: ArchitectureBoundaryEdge;\n    reverse: ArchitectureBoundaryEdge;\n}\n\ninterface ArchitectureCycle {\n    fileCycleMembers?: string[];\n    origin?: 'contains-file-cycle' | 'grouping-only';\n    boundaries: string[];\n    internalEdges: ArchitectureBoundaryEdge[];\n    narrowestEdges: ArchitectureBoundaryEdge[];\n    violatesPolicy: boolean;\n}\n\ninterface ArchitectureCoverage {\n    scope?: string;\n    brokenImports?: {\n        file: string;\n        line: number;\n        specifier: string;\n    }[];\n    totalFiles: number;\n    mappedFiles: number;\n    unmappedFiles: string[];\n    ambiguousFiles: ArchitectureAmbiguousFile[];\n}\n\ninterface ArchitecturePolicyCoverage {\n    declaredRows: number;\n    totalBoundaries: number;\n    missingRows: string[];\n    requiresCompletePolicy: boolean;\n    requiresCompleteCoverage?: boolean;\n    requiresMinimalPolicy: boolean;\n}\n\ninterface ArchitectureStaleAllowance {\n    from: string;\n    to: string;\n}\n\ninterface ArchitectureBoundaryLimit {\n    boundary: string;\n    kind: 'fan-out' | 'files';\n    observed: number;\n    limit: number;\n}\n\ninterface ArchitectureSubUnitEdge {\n    from: string;\n    to: string;\n    fileEdgeCount: number;\n    examples: ArchitectureFileEdge[];\n}\n\ninterface ArchitectureCoarseBoundary {\n    boundary: string;\n    violatesPolicy: boolean;\n    subUnits: string[];\n    internalEdges: ArchitectureSubUnitEdge[];\n    narrowestEdges: ArchitectureSubUnitEdge[];\n}\n\ninterface ArchitectureReport {\n    testDependencies: number;\n    configured: boolean;\n    boundaries: ArchitectureBoundarySummary[];\n    edges: ArchitectureBoundaryEdge[];\n    forbiddenEdges: ArchitectureBoundaryEdge[];\n    testEdges?: ArchitectureBoundaryEdge[];\n    testForbiddenEdges?: ArchitectureBoundaryEdge[];\n    reciprocalPairs: ArchitectureReciprocalPair[];\n    cycles: ArchitectureCycle[];\n    coarseBoundaries: ArchitectureCoarseBoundary[];\n    staleAllowances: ArchitectureStaleAllowance[];\n    boundaryLimits: ArchitectureBoundaryLimit[];\n    fragileEdges: ArchitectureBoundaryEdge[];\n    testBoundaryViolations: TestBoundaryViolation[];\n    coverage: ArchitectureCoverage;\n    policyCoverage: ArchitecturePolicyCoverage;\n}\n\ndeclare function analyzeArchitectureGraph(fileGraph: ReadonlyMap<string, ReadonlySet<string>>, indexedFiles: readonly string[], config?: ArchitectureConfig, opts?: {\n    isModuleHierarchyFile?: (file: string) => boolean;\n    testBoundaryViolations?: TestBoundaryViolation[];\n    scope?: string;\n}): ArchitectureReport;\n\ndeclare function architecture(db: ScipDatabase, opts?: {\n    scope?: string;\n}): ArchitectureReport;\n\ndeclare function architectureFindingIdentities(report: ArchitectureReport): string[];\n\ndeclare const testFiles: (files: readonly string[], config?: ArchitectureConfig) => ReadonlySet<string>;\n\nexport { analyzeArchitectureGraph, architecture, type ArchitectureAmbiguousFile, type ArchitectureBoundaryEdge, type ArchitectureBoundarySummary, type ArchitectureCoverage, type ArchitectureCycle, type ArchitectureFileEdge, architectureFindingIdentities, type ArchitecturePolicyStatus, type ArchitectureReciprocalPair, type ArchitectureReport, testFiles };\n",
+        "declaration": "import { A as ArchitectureConfig } from \"../config-types-<hash>.js\";\n\nimport { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface TestBoundaryViolation {\n    testFile: string;\n    ownerBoundary: string | null;\n    importedFile: string;\n    importedBoundary: string;\n    reason: 'outside-owner-policy' | 'unowned-test';\n}\n\ntype ArchitecturePolicyStatus = 'allowed' | 'forbidden' | 'undeclared';\n\ninterface ArchitectureFileEdge {\n    fromFile: string;\n    toFile: string;\n}\n\ninterface ArchitectureBoundaryEdge {\n    from: string;\n    to: string;\n    policyStatus: ArchitecturePolicyStatus;\n    fileEdgeCount: number;\n    importerCount: number;\n    importedFileCount: number;\n    examples: ArchitectureFileEdge[];\n    fragile: boolean;\n}\n\ninterface ArchitectureBoundarySummary {\n    name: string;\n    paths: string[];\n    fileCount: number;\n    dependencyPolicyDeclared: boolean;\n}\n\ninterface ArchitectureAmbiguousFile {\n    file: string;\n    boundaries: string[];\n}\n\ninterface ArchitectureReciprocalPair {\n    boundaries: [\n        string,\n        string\n    ];\n    forward: ArchitectureBoundaryEdge;\n    reverse: ArchitectureBoundaryEdge;\n}\n\ninterface ArchitectureCycle {\n    fileCycleMembers?: string[];\n    origin?: 'contains-file-cycle' | 'grouping-only';\n    boundaries: string[];\n    internalEdges: ArchitectureBoundaryEdge[];\n    narrowestEdges: ArchitectureBoundaryEdge[];\n    violatesPolicy: boolean;\n}\n\ninterface ArchitectureCoverage {\n    brokenImports?: {\n        file: string;\n        line: number;\n        specifier: string;\n    }[];\n    totalFiles: number;\n    mappedFiles: number;\n    unmappedFiles: string[];\n    ambiguousFiles: ArchitectureAmbiguousFile[];\n}\n\ninterface ArchitecturePolicyCoverage {\n    declaredRows: number;\n    totalBoundaries: number;\n    missingRows: string[];\n    requiresCompletePolicy: boolean;\n    requiresCompleteCoverage?: boolean;\n    requiresMinimalPolicy: boolean;\n}\n\ninterface ArchitectureStaleAllowance {\n    from: string;\n    to: string;\n}\n\ninterface ArchitectureBoundaryLimit {\n    boundary: string;\n    kind: 'fan-out' | 'files';\n    observed: number;\n    limit: number;\n}\n\ninterface ArchitectureSubUnitEdge {\n    from: string;\n    to: string;\n    fileEdgeCount: number;\n    examples: ArchitectureFileEdge[];\n}\n\ninterface ArchitectureCoarseBoundary {\n    boundary: string;\n    violatesPolicy: boolean;\n    subUnits: string[];\n    internalEdges: ArchitectureSubUnitEdge[];\n    narrowestEdges: ArchitectureSubUnitEdge[];\n}\n\ninterface ArchitectureReport {\n    testDependencies: number;\n    configured: boolean;\n    boundaries: ArchitectureBoundarySummary[];\n    edges: ArchitectureBoundaryEdge[];\n    forbiddenEdges: ArchitectureBoundaryEdge[];\n    testEdges?: ArchitectureBoundaryEdge[];\n    testForbiddenEdges?: ArchitectureBoundaryEdge[];\n    reciprocalPairs: ArchitectureReciprocalPair[];\n    cycles: ArchitectureCycle[];\n    coarseBoundaries: ArchitectureCoarseBoundary[];\n    staleAllowances: ArchitectureStaleAllowance[];\n    boundaryLimits: ArchitectureBoundaryLimit[];\n    fragileEdges: ArchitectureBoundaryEdge[];\n    testBoundaryViolations: TestBoundaryViolation[];\n    coverage: ArchitectureCoverage;\n    policyCoverage: ArchitecturePolicyCoverage;\n}\n\ndeclare function analyzeArchitectureGraph(fileGraph: ReadonlyMap<string, ReadonlySet<string>>, indexedFiles: readonly string[], config?: ArchitectureConfig, opts?: {\n    isModuleHierarchyFile?: (file: string) => boolean;\n    testBoundaryViolations?: TestBoundaryViolation[];\n}): ArchitectureReport;\n\ndeclare function architecture(db: ScipDatabase): ArchitectureReport;\n\ndeclare function architectureFindingIdentities(report: ArchitectureReport): string[];\n\ndeclare const testFiles: (files: readonly string[], config?: ArchitectureConfig) => ReadonlySet<string>;\n\nexport { analyzeArchitectureGraph, architecture, type ArchitectureAmbiguousFile, type ArchitectureBoundaryEdge, type ArchitectureBoundarySummary, type ArchitectureCoverage, type ArchitectureCycle, type ArchitectureFileEdge, architectureFindingIdentities, type ArchitecturePolicyStatus, type ArchitectureReciprocalPair, type ArchitectureReport, testFiles };\n",
         "exports": [
           {
             "kind": "function",
             "name": "analyzeArchitectureGraph",
-            "signature": "declare function analyzeArchitectureGraph(fileGraph: ReadonlyMap<string, ReadonlySet<string>>, indexedFiles: readonly string[], config?: ArchitectureConfig, opts?: {\n    isModuleHierarchyFile?: (file: string) => boolean;\n    testBoundaryViolations?: TestBoundaryViolation[];\n    scope?: string;\n}): ArchitectureReport;"
+            "signature": "declare function analyzeArchitectureGraph(fileGraph: ReadonlyMap<string, ReadonlySet<string>>, indexedFiles: readonly string[], config?: ArchitectureConfig, opts?: {\n    isModuleHierarchyFile?: (file: string) => boolean;\n    testBoundaryViolations?: TestBoundaryViolation[];\n}): ArchitectureReport;"
           },
           {
             "kind": "function",
             "name": "architecture",
-            "signature": "declare function architecture(db: ScipDatabase, opts?: {\n    scope?: string;\n}): ArchitectureReport;"
+            "signature": "declare function architecture(db: ScipDatabase): ArchitectureReport;"
           },
           {
             "kind": "type",
@@ -402,7 +402,7 @@
           {
             "kind": "type",
             "name": "ArchitectureCoverage",
-            "signature": "interface ArchitectureCoverage {\n    scope?: string;\n    brokenImports?: {\n        file: string;\n        line: number;\n        specifier: string;\n    }[];\n    totalFiles: number;\n    mappedFiles: number;\n    unmappedFiles: string[];\n    ambiguousFiles: ArchitectureAmbiguousFile[];\n}"
+            "signature": "interface ArchitectureCoverage {\n    brokenImports?: {\n        file: string;\n        line: number;\n        specifier: string;\n    }[];\n    totalFiles: number;\n    mappedFiles: number;\n    unmappedFiles: string[];\n    ambiguousFiles: ArchitectureAmbiguousFile[];\n}"
           },
           {
             "kind": "type",
@@ -469,7 +469,7 @@
           {
             "kind": "function",
             "name": "dead",
-            "signature": "declare function dead(db: ScipDatabase, { scope, published: ownUsesOnly }?: {\n    scope?: string;\n    published?: boolean;\n}): DeadCode;"
+            "signature": "declare function dead(db: ScipDatabase, { paths, published: ownUsesOnly }?: {\n    paths?: readonly string[];\n    published?: boolean;\n}): DeadCode;"
           },
           {
             "kind": "type",
@@ -485,7 +485,7 @@
         "types": "dist/queries/dead.d.ts"
       },
       "./queries/health": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { C as ChangedTogether } from \"../git-history-<hash>.js\";\n\nimport { C as CoverageUse, F as Finding, S as SuppressionDecision } from \"../suppressions-<hash>.js\";\n\nimport { L as LeftOut, S as SourceSelection } from \"../source-roles-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface StartingPoint {\n    file: string;\n    changes: number;\n    usedBy: number;\n    complex: string[];\n    circle: number;\n    repeated: number;\n}\n\ninterface HealthOptions extends SourceSelection {\n    coverage?: string;\n}\n\ninterface HealthReport {\n    files: number;\n    functions: number;\n    leftOut: Record<LeftOut, number>;\n    findings: Finding[];\n    startWith: StartingPoint[];\n    hiddenCouplings: ChangedTogether[];\n    commits: number | null;\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    coverage?: CoverageUse;\n}\n\ndeclare function health(db: ScipDatabase, { coverage, ...selection }?: HealthOptions): HealthReport;\n\ndeclare function engineDocuments(db: ScipDatabase): {\n    path: string;\n    functions: number;\n}[];\n\nexport { engineDocuments, health, type HealthOptions, type HealthReport, LeftOut, SourceSelection };\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { C as ChangedTogether } from \"../git-history-<hash>.js\";\n\nimport { C as CoverageUse, F as Finding, a as FindingRule, S as SuppressionDecision } from \"../suppressions-<hash>.js\";\n\nimport { L as LeftOut, S as SourceSelection } from \"../source-roles-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ninterface StartingPoint {\n    file: string;\n    changes: number;\n    usedBy: number;\n    complex: string[];\n    circle: number;\n    repeated: number;\n}\n\ninterface HealthOptions extends SourceSelection {\n    coverage?: string;\n    only?: FindingRule;\n}\n\ninterface HealthReport {\n    files: number;\n    functions: number;\n    leftOut: Record<LeftOut, number>;\n    findings: Finding[];\n    startWith: StartingPoint[];\n    hiddenCouplings: ChangedTogether[];\n    commits: number | null;\n    blocking: string[];\n    suppressions: SuppressionDecision[];\n    coverage?: CoverageUse;\n}\n\ndeclare function health(db: ScipDatabase, { coverage, only, ...selection }?: HealthOptions): HealthReport;\n\ndeclare function engineDocuments(db: ScipDatabase): {\n    path: string;\n    functions: number;\n}[];\n\nexport { engineDocuments, health, type HealthOptions, type HealthReport, LeftOut, SourceSelection };\n",
         "exports": [
           {
             "kind": "function",
@@ -495,12 +495,12 @@
           {
             "kind": "function",
             "name": "health",
-            "signature": "declare function health(db: ScipDatabase, { coverage, ...selection }?: HealthOptions): HealthReport;"
+            "signature": "declare function health(db: ScipDatabase, { coverage, only, ...selection }?: HealthOptions): HealthReport;"
           },
           {
             "kind": "type",
             "name": "HealthOptions",
-            "signature": "interface HealthOptions extends SourceSelection {\n    coverage?: string;\n}"
+            "signature": "interface HealthOptions extends SourceSelection {\n    coverage?: string;\n    only?: FindingRule;\n}"
           },
           {
             "kind": "type",
@@ -515,7 +515,7 @@
           {
             "kind": "type",
             "name": "SourceSelection",
-            "signature": "interface SourceSelection {\n    scope?: string;\n    includeTests?: boolean;\n    includeGenerated?: boolean;\n}"
+            "signature": "interface SourceSelection {\n    paths?: readonly string[];\n    includeTests?: boolean;\n    includeGenerated?: boolean;\n}"
           }
         ],
         "types": "dist/queries/health.d.ts"
@@ -542,7 +542,7 @@
         "types": "dist/queries/map.d.ts"
       },
       "./queries/refs": {
-        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ntype UseForm = 'call' | 'construct' | 'render' | 'import' | 'export' | 'qualifier' | 'key' | 'reference';\n\ninterface SymbolReference {\n    file: string;\n    documentId: number;\n    line: number;\n    character: number;\n    form: UseForm;\n    owner: SymbolMatch | null;\n}\n\ninterface RefResult {\n    relativePath: string;\n    line: number;\n    code: string;\n    evidence?: 'indexed-occurrence' | 'indexed-definition';\n    use?: SymbolReference['form'];\n    enclosing?: string;\n}\n\ndeclare function refs(db: ScipDatabase, symbolPattern: string): RefResult[];\n\ndeclare function possibleRefs(db: ScipDatabase, symbolPattern: string): {\n    relativePath: string;\n    line: number;\n}[];\n\ninterface RelatedMember {\n    symbol: string | null;\n    shortName: string;\n    file: string;\n    line: number;\n    place: 'above' | 'below';\n    uses: number;\n}\n\ndeclare function relatedMembers(db: ScipDatabase, symbolPattern: string): RelatedMember[];\n\nexport { possibleRefs, type RefResult, refs, type RelatedMember, relatedMembers };\n",
+        "declaration": "import { S as ScipDatabase } from \"../db-<hash>.js\";\n\nimport { b as SymbolMatch } from \"../symbol-types-<hash>.js\";\n\nimport \"../config-types-<hash>.js\";\n\nimport \"../index-record-<hash>.js\";\n\ntype UseForm = 'call' | 'construct' | 'render' | 'import' | 'export' | 'qualifier' | 'key' | 'type' | 'reference';\n\ninterface SymbolReference {\n    file: string;\n    documentId: number;\n    line: number;\n    character: number;\n    form: UseForm;\n    owner: SymbolMatch | null;\n}\n\ninterface RefResult {\n    relativePath: string;\n    line: number;\n    code: string;\n    evidence?: 'indexed-occurrence' | 'indexed-definition';\n    use?: SymbolReference['form'];\n    enclosing?: string;\n}\n\ndeclare function refs(db: ScipDatabase, symbolPattern: string): RefResult[];\n\ndeclare function possibleRefs(db: ScipDatabase, symbolPattern: string): {\n    relativePath: string;\n    line: number;\n}[];\n\ninterface RelatedMember {\n    symbol: string | null;\n    shortName: string;\n    file: string;\n    line: number;\n    place: 'above' | 'below';\n    uses: number;\n}\n\ndeclare function relatedMembers(db: ScipDatabase, symbolPattern: string): RelatedMember[];\n\nexport { possibleRefs, type RefResult, refs, type RelatedMember, relatedMembers };\n",
         "exports": [
           {
             "kind": "function",
@@ -793,7 +793,7 @@
         "module": "db-<hash>.d.ts"
       },
       {
-        "declaration": "import { S as ScipDatabase } from \"./db-<hash>.js\";\n\ninterface Mention {\n    file: string;\n    line: number;\n}\n\ninterface UnusedFile {\n    file: string;\n    loc: number;\n    importedBy: string[];\n}\n\ninterface UnusedDeclaration {\n    file: string;\n    startLine: number;\n    endLine: number;\n    loc: number;\n    symbol: string;\n    symbolId: number;\n    name: string;\n    exported: boolean;\n}\n\ninterface RemovableFile {\n    file: string;\n    loc: number;\n    usedBy: string[];\n}\n\ninterface RemovableDeclaration extends UnusedDeclaration {\n    usedBy: string[];\n}\n\ninterface UnreadDeclaration extends UnusedDeclaration {\n    runs: string;\n}\n\ninterface Removable {\n    files: RemovableFile[];\n    declarations: RemovableDeclaration[];\n    unread: UnreadDeclaration[];\n    published: UnusedDeclaration[];\n}\n\ninterface MentionedFile {\n    file: string;\n    loc: number;\n    mention: Mention;\n}\n\ninterface DeadCode extends Removable {\n    mentionedFiles: MentionedFile[];\n    testOnlyFiles: UnusedFile[];\n    testOnlyDeclarations: UnusedDeclaration[];\n    needlessExports: UnusedDeclaration[];\n    openPackages: string[];\n    unknownLoads: Array<{\n        file: string;\n        line: number;\n    }>;\n}\n\ndeclare function dead(db: ScipDatabase, { scope, published: ownUsesOnly }?: {\n    scope?: string;\n    published?: boolean;\n}): DeadCode;\n\nexport { type RemovableDeclaration as a, type RemovableFile as b, type UnusedFile as c, dead as d, type DeadCode as D, type MentionedFile as M, type Removable as R, type UnusedDeclaration as U };\n",
+        "declaration": "import { S as ScipDatabase } from \"./db-<hash>.js\";\n\ninterface Mention {\n    file: string;\n    line: number;\n}\n\ninterface UnusedFile {\n    file: string;\n    loc: number;\n    importedBy: string[];\n}\n\ninterface UnusedDeclaration {\n    file: string;\n    startLine: number;\n    endLine: number;\n    loc: number;\n    symbol: string;\n    symbolId: number;\n    name: string;\n    exported: boolean;\n}\n\ninterface RemovableFile {\n    file: string;\n    loc: number;\n    usedBy: string[];\n}\n\ninterface RemovableDeclaration extends UnusedDeclaration {\n    usedBy: string[];\n}\n\ninterface UnreadDeclaration extends UnusedDeclaration {\n    runs: string;\n}\n\ninterface Removable {\n    files: RemovableFile[];\n    declarations: RemovableDeclaration[];\n    unread: UnreadDeclaration[];\n    published: UnusedDeclaration[];\n}\n\ninterface MentionedFile {\n    file: string;\n    loc: number;\n    mention: Mention;\n}\n\ninterface DeadCode extends Removable {\n    mentionedFiles: MentionedFile[];\n    testOnlyFiles: UnusedFile[];\n    testOnlyDeclarations: UnusedDeclaration[];\n    needlessExports: UnusedDeclaration[];\n    openPackages: string[];\n    unknownLoads: Array<{\n        file: string;\n        line: number;\n    }>;\n}\n\ndeclare function dead(db: ScipDatabase, { paths, published: ownUsesOnly }?: {\n    paths?: readonly string[];\n    published?: boolean;\n}): DeadCode;\n\nexport { type RemovableDeclaration as a, type RemovableFile as b, type UnusedFile as c, dead as d, type DeadCode as D, type MentionedFile as M, type Removable as R, type UnusedDeclaration as U };\n",
         "module": "dead-<hash>.d.ts"
       },
       {
@@ -817,11 +817,11 @@
         "module": "similar-<hash>.d.ts"
       },
       {
-        "declaration": "interface SourceSelection {\n    scope?: string;\n    includeTests?: boolean;\n    includeGenerated?: boolean;\n}\n\ntype LeftOut = 'test' | 'generated';\n\nexport type { LeftOut as L, SourceSelection as S };\n",
+        "declaration": "interface SourceSelection {\n    paths?: readonly string[];\n    includeTests?: boolean;\n    includeGenerated?: boolean;\n}\n\ntype LeftOut = 'test' | 'generated';\n\nexport type { LeftOut as L, SourceSelection as S };\n",
         "module": "source-roles-<hash>.d.ts"
       },
       {
-        "declaration": "interface CircleCut {\n    from: string;\n    to: string;\n    line: number;\n    names: string[];\n    left?: number;\n}\n\ninterface FindingSite {\n    file: string;\n    line: number;\n    name?: string;\n}\n\ntype FindingRule = 'broken-dependency' | 'architecture' | 'dependency-cycle' | 'duplication' | 'crap' | 'unfinished' | 'complexity';\n\ninterface Finding {\n    id: string;\n    rule: FindingRule;\n    evidence: 'derived' | 'candidate';\n    summary: string;\n    sites: FindingSite[];\n    score: number;\n    details: string[];\n    files?: string[];\n    cuts?: CircleCut[];\n}\n\ninterface CoverageUse {\n    measuredFunctions: number;\n    outdated: string[];\n    unmeasured: string[];\n}\n\ntype SuppressionVerdict = {\n    kind: 'accepted';\n} | {\n    kind: 'expired' | 'outdated' | 'incomplete';\n    reasons: string[];\n};\n\ninterface SuppressionDecision {\n    id?: string;\n    check?: string;\n    file?: string;\n    outcome: SuppressionVerdict['kind'] | 'unmatched';\n    reasons: string[];\n}\n\nexport type { FindingRule as a, FindingSite as b, CoverageUse as C, Finding as F, SuppressionDecision as S };\n",
+        "declaration": "interface Detour {\n    from: string;\n    line: number;\n    through: string;\n    to: string[];\n}\n\ninterface WayOut {\n    detours: Detour[];\n    loops: LoopUse[];\n    layers: Layer[];\n}\n\ninterface LoopUse {\n    from: Spot;\n    to: Spot;\n}\n\ninterface Spot {\n    file: string;\n    line: number;\n    name: string;\n}\n\ninterface Layer {\n    file: string | null;\n    takes: MovedCode[];\n}\n\ninterface MovedCode {\n    file: string;\n    name: string;\n    startLine: number;\n    endLine: number;\n    without?: string[];\n}\n\ninterface FindingSite {\n    file: string;\n    line: number;\n    name?: string;\n}\n\ntype FindingRule = 'broken-dependency' | 'architecture' | 'dependency-cycle' | 'duplication' | 'crap' | 'unfinished' | 'complexity';\n\ninterface Finding {\n    id: string;\n    rule: FindingRule;\n    evidence: 'derived' | 'candidate';\n    summary: string;\n    sites: FindingSite[];\n    score: number;\n    details: string[];\n    files?: string[];\n    wayOut?: WayOut;\n}\n\ninterface CoverageUse {\n    measuredFunctions: number;\n    outdated: string[];\n    unmeasured: string[];\n}\n\ntype SuppressionVerdict = {\n    kind: 'accepted';\n} | {\n    kind: 'expired' | 'outdated' | 'incomplete';\n    reasons: string[];\n};\n\ninterface SuppressionDecision {\n    id?: string;\n    check?: string;\n    file?: string;\n    outcome: SuppressionVerdict['kind'] | 'unmatched';\n    reasons: string[];\n}\n\nexport type { FindingRule as a, FindingSite as b, CoverageUse as C, Finding as F, SuppressionDecision as S };\n",
         "module": "suppressions-<hash>.d.ts"
       },
       {

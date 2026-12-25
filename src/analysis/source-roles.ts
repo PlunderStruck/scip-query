@@ -5,8 +5,8 @@ import type { ScipDatabase } from '../storage/db.js';
 import { pathScope } from '../storage/scip-documents.js';
 
 export interface SourceSelection {
-  /** Only files at or below this path, which must exist. A folder that is left out by default counts when named here. */
-  scope?: string;
+  /** Only files at or below these paths, which must exist. A folder that is left out by default counts when named here. */
+  paths?: readonly string[];
   includeTests?: boolean;
   /** Also generated files, and copies of other projects. */
   includeGenerated?: boolean;
@@ -52,7 +52,7 @@ export class SourceScope {
     others?: readonly string[],
   ) {
     this.#architecture = db.config.architecture;
-    this.#isBelow = pathScope(db, selection.scope, others);
+    this.#isBelow = pathScope(db, selection.paths, others);
   }
 
   /** Whether findings about the file are wanted. */
@@ -68,7 +68,8 @@ export class SourceScope {
     const selected =
       role === null ||
       (role === 'test' ? this.selection.includeTests : this.selection.includeGenerated) === true ||
-      (this.#isBelow(file) && sourceRole(`${this.selection.scope}/`, this.#architecture) === role);
+      (this.#isBelow(file) &&
+        (this.selection.paths ?? []).some((path) => sourceRole(`${path}/`, this.#architecture) === role));
     if (!selected) this.leftOut[role!]++;
     this.#selected.set(file, selected);
     return selected;

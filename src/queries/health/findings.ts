@@ -3,8 +3,8 @@ import type { ArchitectureConfig } from '../../domain/config-types.js';
 import type { FileImport } from '../../storage/file-imports.js';
 import { FUNCTION_TRAITS, type ComplexityPoint, type FunctionRow } from '../../storage/function-rows.js';
 import { analyzeArchitectureGraph, testFiles, type ArchitectureReport } from '../graph/architecture.js';
-import type { CircleCut } from '../graph/circle-cuts.js';
 import { importGraph, type DependencyCycle } from '../graph/cycles.js';
+import type { WayOut } from '../graph/untangle.js';
 import { nameInFile } from '../../symbols/symbol-parser.js';
 import { architectureBoundaryForFile } from '../../domain/architecture-config.js';
 import { LEAST_COPIED_TOKENS, type Copy } from './copies.js';
@@ -128,7 +128,7 @@ export function groupByShape(functions: Iterable<FunctionRow>): Map<number, Func
   return groups;
 }
 
-export const cycleFinding = ({ files, steps }: DependencyCycle, cuts?: readonly CircleCut[]): Finding => ({
+export const cycleFinding = ({ files, steps }: DependencyCycle, wayOut?: WayOut): Finding => ({
   id: `dependency-cycle:${files.length > 4 ? `${files[0]}+${files.length - 1}` : files.join('+')}`,
   rule: 'dependency-cycle',
   evidence: 'derived',
@@ -137,7 +137,16 @@ export const cycleFinding = ({ files, steps }: DependencyCycle, cuts?: readonly 
   score: files.length,
   details: [],
   files,
-  ...(cuts ? { cuts: cuts.map((cut) => ({ ...cut, line: cut.line + 1 })) } : {}),
+  ...(wayOut ? { wayOut: countedFromOne(wayOut) } : {}),
+});
+
+const countedFromOne = ({ detours, loops, layers }: WayOut): WayOut => ({
+  detours: detours.map((one) => ({ ...one, line: one.line + 1 })),
+  loops: loops.map(({ from, to }) => ({ from: { ...from, line: from.line + 1 }, to: { ...to, line: to.line + 1 } })),
+  layers: layers.map(({ file, takes }) => ({
+    file,
+    takes: takes.map((one) => ({ ...one, startLine: one.startLine + 1, endLine: one.endLine + 1 })),
+  })),
 });
 
 export function brokenImportFindings(imports: readonly FileImport[]): Finding[] {

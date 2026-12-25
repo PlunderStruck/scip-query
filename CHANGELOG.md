@@ -9,7 +9,7 @@ This version replaces most of the tool. It has 13 commands instead of 81, one fo
 ### Two things it is for
 
 - **To find your way.** `map` shows the parts of a project or a folder and how they depend on each other, or what a file declares and who uses that. `trace` follows one thing through the whole system: everything that leads to it and everything it sets off, step by step and across files, or the way from one place to another. `refs` lists the lines that use a symbol, with their code, and `code` prints single declarations.
-- **To untangle it.** `health` says where the project is a mess and what to fix first, names the imports to cut for each import circle, and finds files that commits keep changing together. `similar` finds what is written twice, `dead` takes out what nobody uses, `architecture` keeps the rules between the parts, and `review` says what a change did to all of that.
+- **To untangle it.** `health` says where the project is a mess and what to fix first, says for each import circle which declarations to move where so that nothing is left of it, and finds files that commits keep changing together. `similar` finds what is written twice, `dead` takes out what nobody uses, `architecture` keeps the rules between the parts, and `review` says what a change did to all of that.
 
 ### Indexing
 
@@ -52,6 +52,8 @@ This version replaces most of the tool. It has 13 commands instead of 81, one fo
 - `trace <from> <to>` shows the longer ways too, as far as there is room, and all of them with `--full`. The shortest way is often a detour, such as the one an error takes. A call through an interface counts as one step to what stands behind it.
 - The overloads of a function are one declaration, with the number of them behind the first.
 - An import whose names are only used as types counts as a type import, as the compiler has it. Circles that are closed only by such imports, by an `import()` or by a `require()` inside a function do no harm and are not reported anymore. In VS Code that leaves 24 circles of 130.
+- For each circle of imports `health` says what ends it: which imports to point at the file that declares the name, which declarations to move where, with their lines, and which uses have to go. It looks for the fewest lines to move. We checked the steps for all 179 circles of three or more files, up to 157, in 37 public projects with the TypeScript compiler: in 177 nothing was left of the circle. The other two are the same folder twice in one repository, which `health` mixes up.
+- `health --only <rule>` prints all findings of one kind.
 - Files that a path put together leads to count as used: ``import(`./pages/${name}.js`)``, `require('./' + name)`, `import.meta.glob` and `require.context`.
 - `map <file>` nests declarations as the file does, with the number of files that use each.
 - `review` lists the files that use what a change touched.
@@ -96,7 +98,7 @@ Times of whole commands in a project with 17,000 files, before and after: a full
 
 **JSON.** The wrapper has `schemaVersion` 2, with the fields `kind`, `schemaVersion`, `producer`, `command`, `args`, `options` and `result`. Lines count from one everywhere. Several results have a new shape. [JSON output](docs/CLI_JSON_OUTPUT.md) describes them.
 
-**Scopes.** `--scope`, and the folder that `dead` takes, mean the same everywhere: the files at a path or below it. It used to be any text in the path for some commands. A scope without files is an error now, where it used to look like a clean result.
+**Scopes.** `--scope` is gone. `health`, `review`, `similar` and `dead` take files and folders after their name, as in `scip-query health src/payments`. They mean the files at a path or below it, where some commands used to look for the text anywhere in a path. A path without files is an error now, where it used to look like a clean result.
 
 **Exit codes.** A command that cannot find its target exits with 1.
 
@@ -104,7 +106,7 @@ Times of whole commands in a project with 17,000 files, before and after: a full
 
 **Agents.** `setup` writes a new, shorter block into `AGENTS.md`. Run it once after the update. It does not install a skill anymore, because an agent that reads both pays twice for the same. `setup --global` installs the one skill that is left, `scip-query`, for projects without that block, and removes the links to the old ones. They mostly described how to think and not how to use the tool. The hook that checks the architecture when an agent stops is only installed where the project keeps its rules already, and stays silent when the index is not up to date.
 
-**The TypeScript API.** It has one function for each command, under the names of the new commands. A definition has no `kind` anymore, which was always empty for TypeScript. `affected`, `callGraph`, `coChange`, `cycles`, `deps`, `rdeps`, `diffImpact`, `diffImpactPlan`, `repositoryContext`, `system`, `codeBatch`, `initProjectConfig`, `readBaseContents`, `createBaseContentReader`, `ProjectIndex`, `symbols`, `graphEvidence`, `testQuality`, `stats`, `dependenceSlice`, `createGitignoreFilter`, `checkArchitectureBaseline`, `ScipDatabase.db` and the types for receipts, claims, bindings and sessions are gone. [TypeScript API](docs/API.md) shows how to use the rest.
+**The TypeScript API.** It has one function for each command, under the names of the new commands. `scope` is `paths` now, a list. A definition has no `kind` anymore, which was always empty for TypeScript. `affected`, `callGraph`, `coChange`, `cycles`, `deps`, `rdeps`, `diffImpact`, `diffImpactPlan`, `repositoryContext`, `system`, `codeBatch`, `initProjectConfig`, `readBaseContents`, `createBaseContentReader`, `ProjectIndex`, `symbols`, `graphEvidence`, `testQuality`, `stats`, `dependenceSlice`, `createGitignoreFilter`, `checkArchitectureBaseline`, `ScipDatabase.db` and the types for receipts, claims, bindings and sessions are gone. [TypeScript API](docs/API.md) shows how to use the rest.
 
 ### Smaller changes
 

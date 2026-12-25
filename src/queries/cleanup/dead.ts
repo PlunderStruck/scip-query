@@ -31,15 +31,15 @@ export interface DeadCode extends Removable {
 
 /**
  * Code nothing in use needs, with what only that code needed. Rust, Python and others only appear under
- * `declarations`. `scope` limits where it starts. With `published`, users of published packages do not count.
+ * `declarations`. `paths` limit where it starts. With `published`, users of published packages do not count.
  */
 export function dead(
   db: ScipDatabase,
-  { scope, published: ownUsesOnly = false }: { scope?: string; published?: boolean } = {},
+  { paths, published: ownUsesOnly = false }: { paths?: readonly string[]; published?: boolean } = {},
 ): DeadCode {
-  const inScope = pathScope(db, scope);
+  const inScope = pathScope(db, paths);
   const project = new ProjectUse(db, { published: ownUsesOnly });
-  const { files, declarations, unread, published } = removable(db, project, scope);
+  const { files, declarations, unread, published } = removable(db, project, paths);
   const { testOnlyFiles, testOnlyDeclarations, needlessExports } = project.halfUsed();
   const gone = new Set<string | number>([
     ...files.map(({ file }) => file),

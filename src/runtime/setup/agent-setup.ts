@@ -80,7 +80,7 @@ When you change something:
 
 To clean up:
 
-- \`scip-query health\` says where the code is a mess and what to fix first, with the imports to cut for each circle.
+- \`scip-query health\` says where the code is a mess and what to fix first. \`health <folder>\` keeps to a folder. \`health --only dependency-cycle --full\` has every step that ends a circle of imports: which declarations to move where, by name and lines.
 - \`scip-query dead\` lists what nothing uses, and \`scip-query dead --patch | git apply\` takes it out once the compiler finds nothing missing.
 - Fix a finding or accept it with \`scip-query suppress\` and the reason, and commit the record it writes. Do not raise limits or widen architecture rules to silence one.
 

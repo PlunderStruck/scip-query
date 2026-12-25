@@ -1,6 +1,6 @@
-/** Collect values into insertion-ordered buckets keyed by a derived string. */
-export function groupBy<T>(values: readonly T[], keyFor: (value: T) => string): Map<string, T[]> {
-  const grouped = new Map<string, T[]>();
+/** Collect values into insertion-ordered buckets by a derived key. */
+export function groupBy<T, Key>(values: Iterable<T>, keyFor: (value: T) => Key): Map<Key, T[]> {
+  const grouped = new Map<Key, T[]>();
   for (const value of values) {
     const key = keyFor(value);
     const bucket = grouped.get(key) ?? [];

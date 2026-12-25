@@ -191,20 +191,22 @@ const ANSWERS: Answer[] = [
       ...[...rest.declarations, ...unread, ...testOnlyDeclarations, ...needlessExports].map(declared),
     ],
   },
-  {
-    argv: ['health'],
-    said: (rows) =>
-      findingsIn(rows).map((row) => {
-        const [, amount, folder = '', way] =
-          /^(\d+) files(?: in (\S+))?(?:, the shortest way around)?: (.*) → \S+$/.exec(row) ?? [];
-        return way ? `${amount} files: ${way.split(' → ').map((step) => folder + step)}` : row;
-      }),
-    known: ({ findings }) =>
-      findings.map((one: any) =>
-        one.rule === 'dependency-cycle' ? `${one.files.length} files: ${one.sites.map(siteOf)}` : findingOf(one),
-      ),
-    besides: /… \d+ more(?: (?:places?|files?|imports?) \(--full\)$|\))/gm,
-  },
+  ...[[], ['--only', 'dependency-cycle'], ['--only', 'complexity', '--limit', '4']].map(
+    (only): Answer => ({
+      argv: ['health', ...only],
+      said: (rows) =>
+        findingsIn(rows).map((row) => {
+          const [, amount, folder = '', way] =
+            /^(\d+) files(?: in (\S+))?(?:, the shortest way around)?: (.*) → \S+$/.exec(row) ?? [];
+          return way ? `${amount} files: ${way.split(' → ').map((step) => folder + step)}` : row;
+        }),
+      known: ({ findings }) =>
+        findings.map((one: any) =>
+          one.rule === 'dependency-cycle' ? `${one.files.length} files: ${one.sites.map(siteOf)}` : findingOf(one),
+        ),
+      besides: /… \d+ more(?: (?:places?|files?) \(--full\)$|\)|$)/gm,
+    }),
+  ),
   {
     argv: ['review'],
     said: (rows) => {

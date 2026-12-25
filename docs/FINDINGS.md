@@ -22,7 +22,7 @@ scip-query review --base origin/main --check
 
 ## What is looked at
 
-Code that ships. Tests, fixtures and benchmarks are left out unless you add `--include-tests`, and generated or vendored files unless you add `--include-generated`. The answer says how many files that was. `--scope <path>` narrows it to a folder, and `--full` prints every row and what makes up each finding.
+Code that ships. Tests, fixtures and benchmarks are left out unless you add `--include-tests`, and generated or vendored files unless you add `--include-generated`. The answer says how many files that was. Paths after the command narrow it to files and folders, `--only <rule>` to one kind of finding, and `--full` prints every row and what makes up each finding.
 
 These two commands read TypeScript and JavaScript only.
 
@@ -38,7 +38,27 @@ A function inside another one counts on its own, not for the one around it.
 
 **An import circle** matters when it is needed while the modules load. Circles that exist only through types, or through an `import()` or a `require()` inside a function, do no harm and are left out. An import whose names are only used as types counts as a type import, also without the word `type`, because the compiler takes it out.
 
-For each circle `health` names the imports to cut. The first one gets the most files out of the circle, and after the last one nothing is left of it.
+## The way out of a circle
+
+For each circle `health` says what to do so that nothing is left of it. `scip-query health --only dependency-cycle --full` prints every step:
+
+```console
+Files that import each other in a circle: 2
+  2 files in src/shop/: cart.ts:1 → price.ts:1 → cart.ts
+    Move 1 declaration, 3 lines, so that each file needs only those above it:
+      cart.ts ← renderPrice 10-12 from price.ts
+    id dependency-cycle:src/shop/cart.ts+src/shop/price.ts
+  2 files in src/shop/: index.ts:3 → order.ts:2 → index.ts
+    Point 1 import at the files that declare what they bring:
+      order.ts:2 index.ts → cart.ts
+    id dependency-cycle:src/shop/index.ts+src/shop/order.ts
+```
+
+- **Imports to point somewhere else.** They go through a file that only passes a name on, such as an `index.ts`. Many circles exist only because of those. `(import type)` after one means that it brings only types and the word `type` ends it.
+- **Uses to give up.** A function in one file calls one in another, and that one calls the first. When both are short, the plan puts them into one file. When they are not, it names the use that has to go: hand in what the function calls as a parameter, for example.
+- **Declarations to move,** with the lines they have now. When there are several files, they stand in an order in which each needs only those above it. `(new file)` holds what belongs together there and has no place yet. `without` names static members of a class that stay behind.
+
+The plan moves as few lines as it can find, and only what is declared at the top level of a file or as a static member of a class. What a file runs when it loads stays where it is.
 
 ## What to start with
 

@@ -1,4 +1,4 @@
-import type { CircleCut } from '../graph/circle-cuts.js';
+import type { WayOut } from '../graph/untangle.js';
 
 export interface FindingSite {
   file: string;
@@ -28,8 +28,8 @@ export interface Finding {
   details: string[];
   /** Every file of a circle, of which `sites` have only the shortest way around. */
   files?: string[];
-  /** Imports of a circle whose removal leaves none, the most telling first. */
-  cuts?: CircleCut[];
+  /** What ends a circle. Lines count from one here as well. */
+  wayOut?: WayOut;
 }
 
 /** Most certain first. */

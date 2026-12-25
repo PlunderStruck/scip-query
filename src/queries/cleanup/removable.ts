@@ -37,8 +37,8 @@ export interface Removable {
   published: UnusedDeclaration[];
 }
 
-/** `scope` limits what it starts from. What only that needed goes with it, wherever it is. */
-export function removable(db: ScipDatabase, project: ProjectUse, scope: string | undefined): Removable {
+/** `paths` limit what it starts from. What only that needed goes with it, wherever it is. */
+export function removable(db: ScipDatabase, project: ProjectUse, paths: readonly string[] = []): Removable {
   const pieces: Piece[] = [
     ...project.unusedFiles.map((file) => ({ file })),
     ...project.parts().map((part) => ({
@@ -55,8 +55,8 @@ export function removable(db: ScipDatabase, project: ProjectUse, scope: string |
   const published = onlyPublished(project, graph, new Set(live));
   const unread = keepIntended(project, graph, live, project.open);
 
-  const inScope = pathScope(db, scope);
-  if (scope !== undefined) {
+  const inScope = pathScope(db, paths);
+  if (paths.length > 0) {
     // Whatever else is unused stays, and with it what that needs.
     const going = new Set<Piece>();
     graph.spread(

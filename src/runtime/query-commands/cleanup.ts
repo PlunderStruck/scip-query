@@ -6,7 +6,7 @@ import { cleanupPatch, verifyCleanup, type CleanupVerification } from '../cleanu
 import type { FileEdits } from '../cleanup/kept-loads.js';
 import type { CommandDescriptor } from '../command-kit/command-descriptor-types.js';
 import { option } from '../command-kit/command-spec-builders.js';
-import { booleanOptionValue, optionalStringArg, queryCommand } from '../command-kit/command-execution.js';
+import { booleanOptionValue, queryCommand, stringArrayArg } from '../command-kit/command-execution.js';
 import { fewEntries, fewNames, fewRows } from './file-tree.js';
 import { linesFromOne } from '../command-kit/json-output.js';
 import { displayRange, sections, titled } from '../command-kit/render.js';
@@ -26,7 +26,7 @@ interface DeadReport {
 const deadCommandDescriptor = queryCommand<DeadReport>(
   {
     id: 'dead',
-    command: 'dead [scope]',
+    command: 'dead [paths...]',
     group: 'Clean up',
     description: 'Files and code nothing uses, with all that only they needed, and what only tests use',
     options: [
@@ -39,7 +39,7 @@ const deadCommandDescriptor = queryCommand<DeadReport>(
   },
   {
     query: ({ db, args, opts }) => {
-      const found = dead(db, { scope: optionalStringArg(args, 0), published: booleanOptionValue(opts, 'published') });
+      const found = dead(db, { paths: stringArrayArg(args, 0), published: booleanOptionValue(opts, 'published') });
       if (!booleanOptionValue(opts, 'patch') || isAllUsed(found)) return { found };
       const removal = { ...verifyCleanup(db, found), db };
       if (!removal.verification.ok) process.exitCode = 1;

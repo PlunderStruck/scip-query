@@ -2,13 +2,13 @@ import type { ScipDatabase } from '../../storage/db.js';
 import { projectImports, type FileImport } from '../../storage/file-imports.js';
 import { complexityPoints, FUNCTION_TRAITS, functionsWhere, type FunctionRow } from '../../storage/function-rows.js';
 import { latestCommits, type ChangedTogether } from '../../analysis/git-history.js';
-import { circleCuts } from '../graph/circle-cuts.js';
 import { loadCycles } from '../graph/cycles.js';
+import { wayOut } from '../graph/untangle.js';
 import { hiddenCouplings } from './hidden-couplings.js';
 import { startingPoints, type StartingPoint } from './starting-points.js';
 import { LEAST_COPIED_TOKENS, outermost } from './copies.js';
 import { functionCoverage, type CoverageUse } from './coverage.js';
-import { byImportance, type Finding } from './finding.js';
+import { byImportance, type Finding, type FindingRule } from './finding.js';
 import {
   architectureFindings,
   brokenImportFindings,
@@ -28,6 +28,8 @@ export type { LeftOut, SourceSelection } from '../../analysis/source-roles.js';
 export interface HealthOptions extends SourceSelection {
   /** The `coverage-final.json` of a test run. Without one the report says nothing about untested code. */
   coverage?: string;
+  /** The only kind of finding to report. */
+  only?: FindingRule;
 }
 
 export interface HealthReport {
@@ -54,7 +56,7 @@ const COMMITS = 2_000;
 const FEW_COMMITS = 20;
 
 /** What is wrong, risky or hard to follow in the TypeScript and JavaScript of a project. */
-export function health(db: ScipDatabase, { coverage, ...selection }: HealthOptions = {}): HealthReport {
+export function health(db: ScipDatabase, { coverage, only, ...selection }: HealthOptions = {}): HealthReport {
   const scope = new SourceScope(db, selection);
   const documents = engineDocuments(db);
   const files = documents.filter(({ path }) => scope.has(path));
@@ -74,15 +76,14 @@ export function health(db: ScipDatabase, { coverage, ...selection }: HealthOptio
       )
     : undefined;
   const circles = loadCycles(imports).filter((circle) => circle.files.some((file) => scope.has(file)));
-  const cuts = circleCuts(db, circles, imports);
-  const findings = [
+  const all = [
     ...brokenImportFindings(imports),
     ...architectureFindings(
       documents.map(({ path }) => path),
       everyImport,
       db.config.architecture,
     ),
-    ...circles.map((circle, at) => cycleFinding(circle, cuts[at])),
+    ...circles.map((circle) => cycleFinding(circle, wayOut(db, circle.files, imports))),
     ...complexityFindings(
       complex.filter(({ file }) => scope.has(file)),
       (row) => complexityPoints(db, row),
@@ -98,10 +99,11 @@ export function health(db: ScipDatabase, { coverage, ...selection }: HealthOptio
   ]
     .filter(({ sites }) => sites.length === 0 || sites.some(({ file }) => scope.has(file)))
     .sort(byImportance);
-  const { decisions, accepted } = judgeSuppressions(db, findings);
+  const { decisions, accepted } = judgeSuppressions(db, all);
   const history = latestCommits(db.config.projectRoot, COMMITS);
   const commits = history && history.length >= FEW_COMMITS ? history : null;
-  const open = findings.filter(({ id }) => !accepted.has(id));
+  const open = all.filter(({ id }) => !accepted.has(id));
+  const findings = only ? all.filter(({ rule }) => rule === only) : all;
   return {
     files: files.length,
     functions: files.reduce((sum, { functions }) => sum + functions, 0),

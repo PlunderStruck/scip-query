@@ -3,7 +3,7 @@ import { stronglyConnectedComponents } from '../../analysis/strongly-connected-c
 import type { ArchitectureConfig } from '../../domain/config-types.js';
 import { matchesPathGlob } from '../../domain/path-glob.js';
 import type { ScipDatabase } from '../../storage/db.js';
-import { indexedDocumentPaths, pathScope } from '../../storage/scip-documents.js';
+import { indexedDocumentPaths } from '../../storage/scip-documents.js';
 import { getDefinitionsForFile } from '../../symbols/definition-catalog.js';
 import { testBoundaryViolations, type TestBoundaryViolation } from './test-boundary-policy.js';
 import { fileGraph } from '../../symbols/file-dep-graph.js';
@@ -61,8 +61,6 @@ export interface ArchitectureCycle {
 }
 
 export interface ArchitectureCoverage {
-  /** Only files at or below this path were looked at, so circles and unused allowances were not. */
-  scope?: string;
   /** Imports that lead to no file. The policy says nothing about unused allowances of the boundaries they are in. */
   brokenImports?: { file: string; line: number; specifier: string }[];
   totalFiles: number;
@@ -166,10 +164,8 @@ export function analyzeArchitectureGraph(
   opts: {
     isModuleHierarchyFile?: (file: string) => boolean;
     testBoundaryViolations?: TestBoundaryViolation[];
-    scope?: string;
   } = {},
 ): ArchitectureReport {
-  const scopeCoverage = opts.scope ? { scope: opts.scope } : {};
   const allImports = fileGraph;
   const allFiles = allGraphFiles(fileGraph, indexedFiles);
   const tests = testFiles(allFiles, config);
@@ -191,7 +187,6 @@ export function analyzeArchitectureGraph(
       fragileEdges: [],
       testBoundaryViolations: [],
       coverage: {
-        ...scopeCoverage,
         totalFiles: allFiles.length,
         mappedFiles: 0,
         unmappedFiles: allFiles,
@@ -273,7 +268,7 @@ export function analyzeArchitectureGraph(
     forbiddenEdges: enforcedEdges.filter((edge) => edge.policyStatus === 'forbidden'),
     reciprocalPairs,
     cycles,
-    staleAllowances: opts.scope ? [] : staleAllowances(config, [...enforcedEdges, ...testEdges], filesByBoundary),
+    staleAllowances: staleAllowances(config, [...enforcedEdges, ...testEdges], filesByBoundary),
     boundaryLimits: boundaryLimits(config, enforcedEdges, filesByBoundary),
     fragileEdges: enforcedEdges.filter((edge) => edge.fragile),
     testBoundaryViolations: opts.testBoundaryViolations ?? [],
@@ -285,7 +280,6 @@ export function analyzeArchitectureGraph(
       (name) => config.boundaries.find((boundary) => boundary.name === name)?.subUnits ?? 'directory',
     ),
     coverage: {
-      ...scopeCoverage,
       totalFiles: mappedFiles + unmappedFiles.length + ambiguousFiles.length,
       mappedFiles,
       unmappedFiles,
@@ -348,13 +342,9 @@ function reciprocalArchitecturePairs(
 }
 
 /** Build and analyze the current project's import dependency graph. */
-export function architecture(db: ScipDatabase, opts: { scope?: string } = {}): ArchitectureReport {
-  const indexedFiles = indexedDocumentPaths(db);
-  const inScope = pathScope(db, opts.scope);
-  const files = indexedFiles.filter(inScope);
-  const graph = new Map([...fileGraph(db)].filter(([file]) => inScope(file)));
-  const report = analyzeArchitectureGraph(graph, files, db.config.architecture, {
-    scope: opts.scope,
+export function architecture(db: ScipDatabase): ArchitectureReport {
+  const files = indexedDocumentPaths(db);
+  const report = analyzeArchitectureGraph(fileGraph(db), files, db.config.architecture, {
     isModuleHierarchyFile: (file) => isModuleHierarchyFile(db, file),
     testBoundaryViolations: testBoundaryViolations(
       db,
@@ -365,7 +355,7 @@ export function architecture(db: ScipDatabase, opts: { scope?: string } = {}): A
   });
   qualifyBrokenImports(
     report,
-    projectImports(db).filter(({ file, destination }) => destination === 'nowhere' && inScope(file)),
+    projectImports(db).filter(({ destination }) => destination === 'nowhere'),
     db.config.architecture,
   );
   return report;

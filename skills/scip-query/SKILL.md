@@ -49,10 +49,11 @@ Stop when you can say what starts it, what decides, what it changes and what com
 
 ## Untangle code
 
-1. `health` names the files to start with, the imports to cut for each circle, and files that change together although nothing connects them. `health --scope <folder>` keeps to one folder.
+1. `health` names the files to start with, what ends each circle of imports, and files that change together although nothing connects them. `health <folder>` keeps to a folder, and `health --only <rule>` prints all findings of one kind.
 2. Take out first what nobody needs: `dead --patch | git apply`. Every line gone is one less to untangle.
-3. Work on one file at a time. `map <file>` shows who depends on what in it, which is where it can be split. `similar <file>` finds the copies to join.
-4. After each step, `review`, the type check and the tests. `review` compares with `HEAD`; add `--base <commit>` for committed work. It does not run the code.
+3. For a circle, take the steps of `health --only dependency-cycle --full` in their order: point imports at the file that declares the name, give up the uses that go around, move the declarations. When all are done, no circle is left. A new file gets one name for what goes there together.
+4. Work on one file at a time. `map <file>` shows who depends on what in it, which is where it can be split. `similar <file>` finds the copies to join.
+5. After each step, `review`, the type check and the tests. `review` compares with `HEAD`; add `--base <commit>` for committed work. It does not run the code.
 
 Fix a finding, or accept it with a reason and commit the record this writes:
 

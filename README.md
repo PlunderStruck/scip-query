@@ -71,14 +71,14 @@ There is nothing to configure and nothing to keep running. Every command first b
 | Which lines use it?                                             | `scip-query refs chargeCard`        |
 | What did my change make worse, and which files could it affect? | `scip-query review`                 |
 
-| To untangle it                                                              | Command                                |
-| --------------------------------------------------------------------------- | -------------------------------------- |
-| Where is the mess, and what do I fix first?                                 | `scip-query health`                    |
-| Which imports do I cut, so that files stop importing each other in circles? | `scip-query health`                    |
-| What is written twice?                                                      | `scip-query similar`                   |
-| What does nobody use?                                                       | `scip-query dead`                      |
-| Remove it, with everything only it needed                                   | `scip-query dead --patch \| git apply` |
-| Does the code keep our dependency rules?                                    | `scip-query architecture`              |
+| To untangle it                                                            | Command                                     |
+| ------------------------------------------------------------------------- | ------------------------------------------- |
+| Where is the mess, and what do I fix first?                               | `scip-query health`                         |
+| What do I move where, so that files stop importing each other in circles? | `scip-query health --only dependency-cycle` |
+| What is written twice?                                                    | `scip-query similar`                        |
+| What does nobody use?                                                     | `scip-query dead`                           |
+| Remove it, with everything only it needed                                 | `scip-query dead --patch \| git apply`      |
+| Does the code keep our dependency rules?                                  | `scip-query architecture`                   |
 
 There are [13 commands](docs/COMMAND_REFERENCE.md). [What to ask when](docs/AGENT_GUIDE.md) goes through them by situation. All of them print short text for agents and people, and [JSON](docs/CLI_JSON_OUTPUT.md) for programs.
 

@@ -74,14 +74,13 @@ scip-query code '/api/pay' src/web.ts:10-40
 
 ## Before and after a change
 
-### `review`
+### `review [paths...]`
 
 What the current changes did to functions, findings and imports, compared with a Git commit.
 
 | Option                | What it does                                                                         |
 | --------------------- | ------------------------------------------------------------------------------------ |
 | `--base <ref>`        | Commit to compare the working tree with (default HEAD)                               |
-| `-s, --scope <path>`  | Only files at or below this path                                                     |
 | `--include-tests`     | Also tests, fixtures and benchmarks                                                  |
 | `--include-generated` | Also generated files and copies of other projects                                    |
 | `--coverage <path>`   | The coverage-final.json of a test run, to find complex functions with too few tests  |
@@ -96,45 +95,46 @@ scip-query review --base main
 
 ## Clean up
 
-### `health`
+### `health [paths...]`
 
 Where the project is a mess and what to fix first: complex files, import circles, repeated code, broken rules.
 
-| Option                | What it does                                                                        |
-| --------------------- | ----------------------------------------------------------------------------------- |
-| `-s, --scope <path>`  | Only files at or below this path                                                    |
-| `--include-tests`     | Also tests, fixtures and benchmarks                                                 |
-| `--include-generated` | Also generated files and copies of other projects                                   |
-| `--coverage <path>`   | The coverage-final.json of a test run, to find complex functions with too few tests |
-| `-n, --limit <n>`     | Findings per rule (default 5)                                                       |
-| `--full`              | Print every finding and what makes it up                                            |
-| `--check`             | Exit 1 when a finding follows from the code alone and is not suppressed             |
+| Option                | What it does                                                                                                           |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `--only <rule>`       | Only one kind of finding: broken-dependency, architecture, dependency-cycle, complexity, crap, unfinished, duplication |
+| `--include-tests`     | Also tests, fixtures and benchmarks                                                                                    |
+| `--include-generated` | Also generated files and copies of other projects                                                                      |
+| `--coverage <path>`   | The coverage-final.json of a test run, to find complex functions with too few tests                                    |
+| `-n, --limit <n>`     | Findings per rule (default 5, or 40 with --only)                                                                       |
+| `--full`              | Print every finding and what makes it up                                                                               |
+| `--check`             | Exit 1 when a finding follows from the code alone and is not suppressed                                                |
 
 ```bash
 scip-query health
-scip-query health --scope src/queries --full
+scip-query health src/payments src/orders
+scip-query health --only dependency-cycle --full
 ```
 
 ### `similar [target] [other]`
 
-Near-copies in the project, what resembles one symbol or the functions of one file, or two functions side by side.
+Near-copies in the project or a folder, what resembles one symbol or the functions of a file, or two functions side by side.
 
-| Option                 | What it does                                                                     |
-| ---------------------- | -------------------------------------------------------------------------------- |
-| `--min-similarity <n>` | Least share of code in common, 0-1 (default 0.8, or 0.65 with a target)          |
-| `-s, --scope <path>`   | Only files at or below this path; without a target, groups with a function there |
-| `--include-tests`      | Also tests, fixtures and benchmarks                                              |
-| `--include-generated`  | Also generated files and copies of other projects                                |
-| `-n, --limit <n>`      | Groups (default 20), or rows per function (default 5)                            |
-| `--full`               | Print every group and every function                                             |
+| Option                 | What it does                                                            |
+| ---------------------- | ----------------------------------------------------------------------- |
+| `--min-similarity <n>` | Least share of code in common, 0-1 (default 0.8, or 0.65 with a target) |
+| `--include-tests`      | Also tests, fixtures and benchmarks                                     |
+| `--include-generated`  | Also generated files and copies of other projects                       |
+| `-n, --limit <n>`      | Groups (default 20), or rows per function (default 5)                   |
+| `--full`               | Print every group and every function                                    |
 
 ```bash
 scip-query similar
+scip-query similar src/payments
 scip-query similar src/new-helper.ts
 scip-query similar createReader openReader
 ```
 
-### `dead [scope]`
+### `dead [paths...]`
 
 Files and code nothing uses, with all that only they needed, and what only tests use.
 
@@ -154,10 +154,9 @@ scip-query dead src/legacy --patch | git apply
 
 Whether the project keeps the boundaries and dependency rules in its .scipquery.json.
 
-| Option               | What it does                                             |
-| -------------------- | -------------------------------------------------------- |
-| `-s, --scope <path>` | Only files at or below this path                         |
-| `--full`             | Print every row, and every dependency between boundaries |
+| Option   | What it does                                             |
+| -------- | -------------------------------------------------------- |
+| `--full` | Print every row, and every dependency between boundaries |
 
 ```bash
 scip-query architecture

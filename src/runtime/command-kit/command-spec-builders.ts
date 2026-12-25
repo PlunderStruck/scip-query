@@ -19,6 +19,14 @@ export const parseShare: CommandOptionParser = (value) => {
   return parsed;
 };
 
+/** One of a few words. */
+export const parseOneOf =
+  (words: readonly string[]): CommandOptionParser =>
+  (value) => {
+    if (words.includes(value)) return value;
+    throw new InvalidArgumentError(`Expected one of ${words.join(', ')}, got "${value}".`);
+  };
+
 export function option(
   flags: string,
   description: string,
