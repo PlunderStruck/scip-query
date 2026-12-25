@@ -15,8 +15,6 @@ import { placeNotice } from './symbol-resolution.js';
 const LINES = 400;
 /** Fewer lines than this show too little of something long. */
 const FEW_LINES = 20;
-/** Declarations printed instead of source that is too long. */
-const DECLARATIONS = 150;
 
 export const codeCommandDescriptor = queryCommand<CodeResult>(
   {
@@ -58,7 +56,7 @@ function sourceRows(db: ScipDatabase, { symbol, name, file, startLine, endLine, 
   if (inside.length === 0) return [title, ...numbered, ...more(lines.length - room, 'line')];
   return [
     `${title}  (${count(lines.length, 'line')}, too long to print. What it declares; ask for one by its name or lines, or for all with --full)`,
-    ...declarationRows(inside, DECLARATIONS, name),
+    ...declarationRows(inside, false, name),
   ];
 }
 

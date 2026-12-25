@@ -124,7 +124,7 @@ Near-copies in the project or a folder, what resembles one symbol or the functio
 | `--min-similarity <n>` | Least share of code in common, 0-1 (default 0.8, or 0.65 with a target) |
 | `--include-tests`      | Also tests, fixtures and benchmarks                                     |
 | `--include-generated`  | Also generated files and copies of other projects                       |
-| `-n, --limit <n>`      | Groups (default 20), or rows per function (default 5)                   |
+| `-n, --limit <n>`      | Groups (default 15), or rows per function (default 5, or 3 for a file)  |
 | `--full`               | Print every group and every function                                    |
 
 ```bash
@@ -143,7 +143,7 @@ Files and code nothing uses, with all that only they needed, and what only tests
 | `--patch`     | Print a patch for git apply that takes it out, once the compiler finds nothing missing |
 | `--exports`   | Also exports only their own file uses                                                  |
 | `--published` | Also what published packages offer and nothing here uses                               |
-| `--full`      | Print every row, not the 30 largest of each kind, and what used each of them           |
+| `--full`      | Print every row, not only the largest of each kind, and what used each of them         |
 
 ```bash
 scip-query dead

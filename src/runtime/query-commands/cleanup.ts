@@ -13,8 +13,8 @@ import { fewEntries, fewNames, fewRows } from './file-tree.js';
 import { linesFromOne } from '../command-kit/json-output.js';
 import { displayRange, sections, titled } from '../command-kit/render.js';
 
-/** Rows printed per section before `--full`. */
-const ROWS = 30;
+/** Rows printed before `--full` of the files and of the declarations that can go, and of each other kind. */
+const [ROWS, OTHER_ROWS] = [30, 15];
 
 /** Names of files that use another one, with `--full`, and places listed in a note. */
 const FEW = 3;
@@ -35,7 +35,7 @@ const deadCommandDescriptor = queryCommand<DeadReport>(
       option('--patch', 'Print a patch for git apply that takes it out, once the compiler finds nothing missing'),
       option('--exports', 'Also exports only their own file uses'),
       option('--published', 'Also what published packages offer and nothing here uses'),
-      option('--full', `Print every row, not the ${ROWS} largest of each kind, and what used each of them`),
+      option('--full', 'Print every row, not only the largest of each kind, and what used each of them'),
     ],
     examples: ['scip-query dead', 'scip-query dead src/legacy --patch | git apply'],
   },
@@ -81,21 +81,22 @@ interface View {
 
 const listed = (found: DeadCode, { full, exports }: View): string[] => {
   const { testOnlyFiles, testOnlyDeclarations, needlessExports } = found;
+  const limit = full ? Infinity : OTHER_ROWS;
   return sections(
     removableRows(found, full),
-    mentionedRows(found.mentionedFiles, full),
+    mentionedRows(found.mentionedFiles, limit),
     full ? unreadRows(found.unread) : [],
     titled(
       `${count(testOnlyFiles.length, 'file')} only tests use, each with its lines, ${size(testOnlyFiles)} in all`,
-      fileRows(testOnlyFiles, full, ({ importedBy }) => importedBy),
+      fileRows(testOnlyFiles, limit, ({ importedBy }) => (full ? importedBy : [])),
     ),
     titled(
       `${count(testOnlyDeclarations.length, 'declaration')} only tests use, ${size(testOnlyDeclarations)} in all`,
-      declarationRows(testOnlyDeclarations, full),
+      declarationRows(testOnlyDeclarations, limit),
     ),
     titled(
       `${count(needlessExports.length, 'export')} only their own file uses`,
-      declarationRows(exports ? needlessExports : [], full),
+      declarationRows(exports ? needlessExports : [], full ? Infinity : ROWS),
     ),
   );
 };
@@ -135,17 +136,19 @@ const summary = ({ files, declarations }: DeadCode): string =>
 function removableRows(found: DeadCode, full: boolean): string[] {
   if (isAllUsed(found)) return [];
   const { files, declarations } = found;
+  const limit = full ? Infinity : ROWS;
+  const users = ({ usedBy }: { usedBy: readonly string[] }): readonly string[] => (full ? usedBy : []);
   return [
     `Nothing uses ${summary(found)}${files.length > 0 ? '. Files with their lines:' : ':'}`,
-    ...fileRows(files, full, ({ usedBy }) => usedBy),
-    ...declarationRows(declarations, full, ({ usedBy }) => usedBy),
+    ...fileRows(files, limit, users),
+    ...declarationRows(declarations, limit, users),
   ];
 }
 
-const mentionedRows = (files: DeadCode['mentionedFiles'], full: boolean): string[] =>
+const mentionedRows = (files: DeadCode['mentionedFiles'], limit: number): string[] =>
   titled(
     `${count(files.length, 'file')} nothing imports, but something names`,
-    fewEntries(full ? files.map(mentionedRow) : byFolder(files), full ? Infinity : ROWS),
+    fewEntries(limit === Infinity ? files.map(mentionedRow) : byFolder(files), limit),
   );
 
 type Mentioned = DeadCode['mentionedFiles'][number];
@@ -191,31 +194,30 @@ function whatTheyRun(unread: DeadCode['unread']): string {
   );
 }
 
-const usedBy = (names: readonly string[], full: boolean): string =>
-  full && names.length > 0 ? `  only used by ${fewNames(names, FEW)}` : '';
+const usedBy = (names: readonly string[]): string => (names.length > 0 ? `  only used by ${fewNames(names, FEW)}` : '');
 
 /** The largest files, each with its number of lines. */
 const fileRows = <T extends { file: string; loc: number }>(
   files: readonly T[],
-  full: boolean,
+  limit: number,
   users: (row: T) => readonly string[],
 ): string[] =>
   fewEntries(
-    files.map((row) => ({ file: row.file, text: `${row.loc}${usedBy(users(row), full)}` })),
-    full ? Infinity : ROWS,
+    files.map((row) => ({ file: row.file, text: `${row.loc}${usedBy(users(row))}` })),
+    limit,
   );
 
 const declarationRows = <T extends UnusedDeclaration>(
   declarations: readonly T[],
-  full: boolean,
+  limit: number,
   users: (row: T) => readonly string[] = () => [],
 ): string[] =>
   fewRows(
     declarations,
-    full ? Infinity : ROWS,
+    limit,
     'declaration',
     ({ file }) => file,
-    (row) => `${displayRange(row.startLine, row.endLine)} ${row.name}${usedBy(users(row), full)}`,
+    (row) => `${displayRange(row.startLine, row.endLine)} ${row.name}${usedBy(users(row))}`,
   );
 
 /** Who else may use some of it. */

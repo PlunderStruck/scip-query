@@ -113,11 +113,13 @@ const rangesIn = (nodes: any[]): string[] =>
     ...rangesIn(children),
   ]);
 
-/** `src/a.ts:12 name` anywhere in a line, and `src/: a.ts:12 name, b.ts:4 other`. */
+/** `src/a.ts:12 name` in the rows below a title, which may end with the folder they are all in: `120 in src/`. */
 function places(text: string): string[] {
+  let folder = '';
   return text.split('\n').flatMap((line) => {
-    const [, folder = ''] = /^\s*(\S+\/): /.exec(line) ?? [];
-    return [...line.matchAll(/([\w./-]+\.\w+:\d+)(?: (\w+))?/g)].map(([, place]) => `${folder}${place}`);
+    const found = [...line.matchAll(/([\w./-]+\.\w+:\d+) \w/g)].map(([, place]) => `${folder}${place}`);
+    if (found.length === 0) [, folder = ''] = / in (\S+\/)$/.exec(line) ?? [];
+    return found;
   });
 }
 const siteOf = ({ file, line }: any): string => `${file}:${line}`;
@@ -267,6 +269,24 @@ const ANSWERS: Answer[] = [
     known: (groups) =>
       groups.flatMap(({ first, copies }: any) => [first, ...copies].map((one) => `${one.file}:${one.startLine}`)),
   },
+  {
+    argv: ['similar', 'src/hard.ts'],
+    said: (_rows, text) => [...text.matchAll(/^ {2}(\d+-\d+ \w+)$/gm)].map(([, one]) => one!),
+    known: (functions) =>
+      functions
+        .filter(({ copies, sameCalls }: any) => copies.length + sameCalls.length > 0)
+        .map(({ startLine, endLine, name }: any) => `${startLine}-${endLine} ${name}`),
+    besides: / more functions? \(--full\)$/gm,
+  },
+  {
+    argv: ['similar', 'src/hard.ts', '--full'],
+    full: [],
+    said: (_rows, text) => places(text),
+    known: (functions) =>
+      functions.flatMap(({ copies, sameCalls }: any) =>
+        [...copies, ...sameCalls].map((one) => `${one.file}:${one.startLine}`),
+      ),
+  },
 ];
 
 /** What is in one list and not in the other, counting repeats. */
@@ -391,15 +411,18 @@ test('an answer stays short however large the project is', async () => {
       ['doctor'],
     ];
     // All of them at once leave vitest no time to answer its own test process on a small machine.
-    const answers: { argv: string[]; length: number }[] = [];
+    const answers: { argv: string[]; out: string }[] = [];
     const left = questions.values();
     const askOn = async (): Promise<void> => {
-      for (const argv of left) answers.push({ argv, length: (await runCli(project, argv)).out.length });
+      for (const argv of left) answers.push({ argv, out: (await runCli(project, argv)).out });
     };
     await Promise.all(Array.from({ length: 4 }, askOn));
     // About 2,500 tokens, and 6,000 for somebody who asks for source.
-    const tooLong = answers.filter(({ argv, length }) => length > (argv[0] === 'code' ? 25_000 : 10_000));
-    expect(tooLong).toEqual([]);
-    expect(answers.filter(({ length }) => length === 0)).toEqual([]);
+    const tooLong = answers.filter(({ argv, out }) => out.length > (argv[0] === 'code' ? 25_000 : 10_000));
+    expect(tooLong.map(({ argv, out }) => [...argv, out.length])).toEqual([]);
+    expect(answers.filter(({ out }) => out.length === 0)).toEqual([]);
+    // What most files use is the last thing to leave out.
+    const [hub] = answers.filter(({ argv }) => argv[0] === 'map' && argv[1] === HUB);
+    expect(hub!.out).toMatch(/^ {2}\d+-\d+ function hub\(input: number\): number \(\d{4}\)$/m);
   });
 });

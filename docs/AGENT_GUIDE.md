@@ -122,7 +122,7 @@ What it sets off, in the order of the code
 - `?` marks a call through an interface or a base class, where something else may run.
 - `*`, `^` and `+3` say that steps are left out here: because the whole project uses that function, because its steps stand elsewhere in the tree, or because the answer got long. The last lines of the answer explain the marks it uses.
 - In lists, a folder stands once with its files below it. The most important rows come first, and tests last.
-- `… 40 more files (--full)` says what is left out and how to get it. A default answer is at most about 2,500 tokens long, and 6,000 when it prints source.
+- `… 40 more files (--full)` says what is left out and how to get it. A default answer is at most about 3,000 tokens long, and 6,000 when it prints source.
 
 ## Name a symbol
 

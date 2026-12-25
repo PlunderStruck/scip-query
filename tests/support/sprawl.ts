@@ -30,7 +30,7 @@ export const sizes: fc.Arbitrary<Sizes> = fc.record({
   unusedFunctions: fc.nat(60),
   circles: fc.nat(15),
   copies: fc.nat(30),
-  complex: fc.nat(12),
+  complex: fc.nat(20),
   broken: fc.nat(12),
 });
 

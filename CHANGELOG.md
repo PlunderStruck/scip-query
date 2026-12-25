@@ -80,13 +80,13 @@ This version replaces most of the tool. It has 13 commands instead of 81, one fo
 ### Output
 
 - Answers are short. They name a folder once with its files below it, put the most important rows first and tests last, and leave out what no reader needs.
-- There are no pages to turn anymore. A list that gets long ends with how much more there is, and `--full` prints it. No answer is longer than about 2,500 tokens, or 6,000 with source, however large the project is.
+- There are no pages to turn anymore. A list that gets long ends with how much more there is, and `--full` prints it. No answer is longer than about 3,000 tokens, or 6,000 with source, however large the project is.
 - Building the first index as part of a question prints one line, or two when a language is left out. `doctor` says how to get what is missing.
 - JSON always holds the whole answer. In `trace`, `site` names the file and line of each call.
 
 ### Speed
 
-Times of whole commands in a project with 17,000 files, before and after: a full index 11 minutes and 4.6 s, `dead` 45 s and 3.5 s, `health` 44 s and 1.1 s, `similar` 113 s and 1.5 s, `architecture` 27 s and 0.6 s, and `affected`, now `trace`, 93 s and 0.5 s. `context`, which could hang, is `map` and `trace` now. `map` takes 0.9 s.
+Times of whole commands in a project with 17,000 files, before and after: a full index 11 minutes and 4.4 s, `dead` 45 s and 3.5 s, `health` 44 s and 1.0 s, `similar` 113 s and 1.4 s, `architecture` 27 s and 0.6 s, and `affected`, now `trace`, 93 s and 0.3 s. `context`, which could hang, is `map` and `trace` now. `map` takes 0.9 s.
 
 ### What you may have to change
 

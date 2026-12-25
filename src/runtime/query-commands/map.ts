@@ -10,13 +10,12 @@ import { sections, titled } from '../command-kit/render.js';
 import { declarationRows } from './declaration-rows.js';
 import { fewEntries, fewFiles, fewNames, more } from './file-tree.js';
 
-/** Printed before `--full`: parts, dependencies of each, names each is known for, pairs, files and declarations. */
+/** Printed before `--full`: parts, dependencies of each, names each is known for, pairs and files. */
 const PARTS = 40;
 const LINKS = 5;
 const NAMES = 5;
 const PAIRS = 8;
-const FILES = 30;
-const DECLARATIONS = 150;
+const FILES = 20;
 const STARTS_SHOWN = 12;
 
 export const mapCommandDescriptor: CommandDescriptor = queryCommand<PartsMap | FileMap>(
@@ -160,7 +159,7 @@ function fileText({ file, lines, declarations, imports, importedBy, history }: F
       ...(declarations.length > 0
         ? [
             `Lines, what it declares (how many other files use it${throughBase(declarations) ? ', ?n through an interface or base class' : ''})`,
-            ...declarationRows(declarations, full ? Infinity : DECLARATIONS),
+            ...declarationRows(declarations, full),
           ]
         : ['It declares nothing.']),
     ],
