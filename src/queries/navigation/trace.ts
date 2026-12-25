@@ -111,19 +111,15 @@ export function trace(
   };
 }
 
-/** Components end a way up, so each function on it may have some of its own. */
+/** Components end a way up, so each function on it may have some of its own. The nearest come first. */
 function usedByComponents(db: ScipDatabase, from: Place, callers: readonly TraceNode[]): Trace['components'] {
   const names = new Map<string, string>();
   const add = ({ symbol, name }: { symbol: string | null; name: string }): void => {
     if (symbol && !names.has(symbol)) names.set(symbol, name);
   };
-  const addAll = (nodes: readonly TraceNode[]): void => {
-    nodes.forEach(add);
-    nodes.forEach((node) => addAll(node.next));
-  };
   if (from.kind === 'file') placesOf(db, from.documentId, from.file).inside.map(described).forEach(add);
   else add(described(from));
-  addAll(callers);
+  for (let step = callers; step.length > 0; step = step.flatMap(({ next }) => next)) step.forEach(add);
   const ids = db.symbolIds(names.keys());
   const uses = componentUses(
     db,

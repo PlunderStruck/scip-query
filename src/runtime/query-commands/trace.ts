@@ -109,14 +109,18 @@ function oneTrace(db: ScipDatabase, asked: string, found: Trace, limit: number):
   );
 }
 
-/** Components that use the code or what leads to it, each with the lines. */
+/** Components that use the code or what leads to it, each with the lines, for as many functions as there is room. */
 function componentRows(components: Trace['components'], limit: number): string[] {
-  const rows = components.flatMap(({ name, uses }) => {
+  const most = limit === Infinity ? Infinity : COMPONENTS;
+  const rows: string[] = [];
+  let omitted = 0;
+  for (const { name, uses } of components) {
     const files = linesPerFile(uses.filter(({ isImport }) => !isImport));
-    const most = limit === Infinity ? Infinity : COMPONENTS;
-    return files.length > 0 ? [`  ${name}`, ...fewEntries(files, most, '    ')] : [];
-  });
-  return titled('Used by components, found in their text', rows);
+    if (files.length === 0) continue;
+    if (rows.length < limit) rows.push(`  ${name}`, ...fewEntries(files, most, '    '));
+    else omitted += 1;
+  }
+  return titled('Used by components, found in their text', [...rows, ...more(omitted, 'function')]);
 }
 
 function waysBetween(

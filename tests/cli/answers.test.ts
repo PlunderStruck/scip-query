@@ -3,7 +3,7 @@ import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { leftOut, readAnswer, type Row } from '../support/answers.js';
 import { runCli } from '../support/cli.js';
-import { TestProject, withProject } from '../support/project.js';
+import { TestProject, withProject, type Files } from '../support/project.js';
 import { RUNS } from '../support/runs.js';
 import { HUB, MAIN, type Sizes, sizes, sprawl, worked } from '../support/sprawl.js';
 import { typedPrograms } from '../support/typed-program.js';
@@ -378,6 +378,20 @@ test('the code that refs prints is that of the lines it names, with the name in 
   );
 });
 
+/** Pages that each call forty of the functions which call the hub, so that every one of those has several. */
+function pagesUsing(files: Files, pages: number): Files {
+  const users = Object.keys(files).filter((file) => /user-of-the-hub-\d+\.ts$/.test(file));
+  const page = (at: number): string => {
+    const own = users.filter((_, index) => (index + at) % Math.ceil(users.length / 40) === 0);
+    const calls = own.map((file) => {
+      const name = `use${/(\d+)\.ts$/.exec(file)![1]}`;
+      return `import { ${name} } from '../${file.slice(4, -3)}';\n${name}();`;
+    });
+    return `<script setup lang="ts">\n${calls.join('\n')}\n</script>\n`;
+  };
+  return Object.fromEntries(Array.from({ length: pages }, (_, at) => [`src/pages/Page${at}.vue`, page(at)]));
+}
+
 test('an answer stays short however large the project is', async () => {
   const size: Sizes = {
     users: 1500,
@@ -393,7 +407,10 @@ test('an answer stays short however large the project is', async () => {
     broken: 90,
   };
   await withSprawl(size, async (project) => {
-    project.write({ 'src/long.ts': `export const long = '${'x'.repeat(60_000)}';\n`.repeat(3) });
+    project.write({
+      'src/long.ts': `export const long = '${'x'.repeat(60_000)}';\n`.repeat(3),
+      ...pagesUsing(project.files(), 300),
+    });
     const questions = [
       ...ANSWERS.map(({ argv }) => argv.filter((word) => word !== '--full')),
       ...[HUB, MAIN, 'src/copies/copy1.ts'].flatMap((file) => [
@@ -424,5 +441,12 @@ test('an answer stays short however large the project is', async () => {
     // What most files use is the last thing to leave out.
     const [hub] = answers.filter(({ argv }) => argv[0] === 'map' && argv[1] === HUB);
     expect(hub!.out).toMatch(/^ {2}\d+-\d+ function hub\(input: number\): number \(\d{4}\)$/m);
+    // Every function that components use is there, or counted.
+    const [traced] = answers.filter(({ argv }) => argv.join(' ') === 'trace hub');
+    const { components } = JSON.parse((await runCli(project, ['trace', 'hub', '--result-only'])).out).trace;
+    const [, shown = ''] = /^Used by components.*\n([^]*?)\n\n/m.exec(traced!.out) ?? [];
+    const functions = shown.match(/^ {2}\w+\(\)$/gm) ?? [];
+    expect(functions.length).toBeGreaterThan(2);
+    expect(functions.length + Number(/^ {2}… (\d+) more functions/m.exec(shown)?.[1] ?? 0)).toBe(components.length);
   });
 });
