@@ -50,7 +50,7 @@ npx vitest run tests/index/refresh.test.ts
 PROPERTY_RUNS=2000 npx vitest run tests/index/refresh.test.ts
 ```
 
-Each property tries 60 cases, or as many as `PROPERTY_RUNS` says. Every run tries new ones, so a run that passes is no proof. CI tries 2,000 of each once a week.
+Each property tries 60 cases, or as many as `PROPERTY_RUNS` says. Every run tries new ones, so a run that passes is no proof. To try 2,000 of each, start the workflow `Test` by hand on GitHub without naming a test, or run the whole suite with `PROPERTY_RUNS=2000` and `--testTimeout=20000000`, which takes hours.
 
 ## See a failure again
 

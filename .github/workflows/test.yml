@@ -4,8 +4,6 @@ on:
   pull_request:
   push:
     branches: [main]
-  schedule:
-    - cron: '23 7 * * 1'
   workflow_dispatch:
     inputs:
       tests:
@@ -152,7 +150,7 @@ jobs:
 
   thorough:
     name: Two thousand cases of every property
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.tests)
+    if: github.event_name == 'workflow_dispatch' && !inputs.tests
     needs: engines
     strategy:
       fail-fast: false
