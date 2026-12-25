@@ -1,7 +1,7 @@
 /** What leads to a place in the code and what it sets off, step by step across the project, and the way from one to another. */
 import { getSourceLines } from '../../source/source-text.js';
 import type { ScipDatabase } from '../../storage/db.js';
-import { isWithin, type Place } from '../../symbols/places.js';
+import { isWithin, placesOf, type Place } from '../../symbols/places.js';
 import { resolvePlace } from '../../symbols/place-lookup.js';
 import { stepsAbove } from '../../symbols/steps-above.js';
 import { stepsBelow } from '../../symbols/steps-below.js';
@@ -287,7 +287,8 @@ export function traceBetween(
     const [toSecond, toFirst] = [new Ways(db, to, from, along, room), new Ways(db, from, to, along, room)];
     if (toSecond.exist) return { ...between, relation: 'leads', start: between.from, ...toSecond.fromGoal() };
     if (toFirst.exist) return { ...between, relation: 'led', start: between.to, ...toFirst.fromGoal() };
-    const common = along === 'all' ? nearest(toFirst, toSecond) : null;
+    const isOne = isWithin(from, to) || isWithin(to, from);
+    const common = along === 'all' && !isOne ? nearest(toFirst, toSecond) : null;
     if (!common) continue;
     const ways = [...toFirst.shortestFrom(common), ...toSecond.shortestFrom(common)];
     return { ...between, relation: 'common', start: described(common), ways, complete: false };
@@ -352,8 +353,9 @@ class Ways {
     private readonly along: 'likely' | 'calls' | 'all',
     private readonly room: number,
   ) {
-    this.reached.set(end.id, { place: end, distance: 0, steps: [] });
-    let level = [end];
+    // Ways to a file or a class end at what they use of it.
+    let level = [end, ...(end.isFunction ? [] : placesIn(db, end))];
+    for (const place of level) this.reached.set(place.id, { place, distance: 0, steps: [] });
     for (let distance = 1; level.length > 0 && distance <= this.#longest; distance++) {
       const found = this.#oneFurther(level, distance);
       const starts = found.filter((one) => begins(one, goal));
@@ -376,7 +378,7 @@ class Ways {
     let targets = level.map((place) => ({ place, called: place }));
     while (targets.length > 0) {
       const members = targets.map(({ called }) => called);
-      const above = stepsAbove(this.db, members, { whole: distance === 1, apart: this.goal });
+      const above = stepsAbove(this.db, members, { apart: this.goal });
       const into = targets.flatMap(({ place, called }) =>
         above
           .get(called.id)!
@@ -489,6 +491,9 @@ class Ways {
       });
   }
 }
+
+const placesIn = (db: ScipDatabase, place: Place): Place[] =>
+  placesOf(db, place.documentId, place.file).inside.filter((one) => one.id !== place.id && isWithin(one, place));
 
 /** How a step is called that goes by a member of an interface or a base class. */
 const through = ({ name }: Place): Pick<Step, 'relationship' | 'through'> => ({

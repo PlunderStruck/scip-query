@@ -43,8 +43,9 @@ class Calls {
 
   name = (place: Place): string => place?.selector ?? MAIN;
 
-  /** The place that a row of a tree stands for. A class is none: nothing in it runs for `new Box()`. */
+  /** The place that a row of a tree stands for. A class is none: nothing in it runs for `new Box()`. Nor is a file that is loaded. */
   placeOf({ symbol, file, name }: TraceNode): Place | undefined {
+    if (name === file) return undefined;
     if (symbol) return this.program.unitOf(symbol);
     expect([file, name]).toEqual([MAIN, '(module level)']);
     return null;
@@ -217,6 +218,48 @@ test('trace between two places finds every way, or the shortest there is room fo
         // It ends nowhere but at the end, unless the rest stands elsewhere.
         for (const { place, node } of rowsOf(calls, from, some.ways))
           expect(node.next.length + node.omitted > 0).toBe(place !== end);
+      }
+  });
+});
+
+test('trace from a place to a file names what the ways end at in it', async () => {
+  await checkPrograms((program) => {
+    const calls = new Calls(program);
+    const isIn = (place: Place, file: string): boolean => (place?.file ?? MAIN) === file;
+    for (const first of program.units)
+      for (const file of new Set(program.units.map((unit) => unit.file))) {
+        if (isIn(first, file)) continue;
+        /** What is reached one call after the other, without going on from the file or coming back to the start. */
+        const reached = (from: readonly Place[], way: Way, isEnd: (place: Place) => boolean): Set<Place> => {
+          const found = new Set(from);
+          for (const place of found)
+            if (!isEnd(place)) for (const next of calls.around(place, way).keys()) if (next !== first) found.add(next);
+          return found;
+        };
+        const there = reached([first], 'down', (place) => isIn(place, file));
+        const inFile = program.units.filter((unit) => isIn(unit, file));
+        // Whatever is called from within the file is not on a way to it.
+        const leading = reached(
+          inFile.flatMap((unit) => [...calls.around(unit, 'up').keys()].filter((user) => !isIn(user, file))),
+          'up',
+          (place) => place === first || isIn(place, file),
+        );
+        const isOnWay = (place: Place): boolean => isIn(place, file) || leading.has(place);
+        const { relation, ways } = traceBetween(program.db, first.selector, file)!;
+        const edges = [...there].flatMap((place) =>
+          isIn(place, file)
+            ? []
+            : [...calls.around(place, 'down')].flatMap(([next, line]) =>
+                next !== first && isOnWay(next) ? [calls.edge(place, next, line)] : [],
+              ),
+        );
+        if (edges.length > 0) expect(relation).toBe('leads');
+        if (relation !== 'leads') continue;
+        // The others make something of a class in the file, which runs nothing there.
+        const rows = [...rowsOf(calls, first, ways)].filter(({ place }) => isOnWay(place));
+        expect(rows.map(({ under, place, node }) => calls.edge(under, place, node.site.line)).sort()).toEqual(
+          edges.sort(),
+        );
       }
   });
 });
