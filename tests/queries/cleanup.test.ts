@@ -2,6 +2,7 @@ import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import type { ScipQueryConfig } from '../../src/domain/types.js';
 import { dead } from '../../src/queries/cleanup/dead.js';
+import type { UnusedDeclaration } from '../../src/queries/cleanup/unused.js';
 import { removalEdits } from '../../src/runtime/cleanup/removal-edits.js';
 import { verifyCleanup } from '../../src/runtime/cleanup/verify.js';
 import { resolveSymbol } from '../../src/symbols/symbol-lookup.js';
@@ -172,6 +173,18 @@ test('dead lists exactly what never runs, in a scope too, and the rest compiles 
 const complaintsOf = (files: Files, options: Parameters<typeof complaints>[1]): Set<string> =>
   new Set(complaints(files, options).map((one) => one.replace(/:\d+ /, ' ')));
 
+/** What was to go and is there as before. */
+const stillThere = (declarations: readonly UnusedDeclaration[], before: Files, after: Files): string[] =>
+  declarations
+    .filter(({ file, startLine, endLine }) => {
+      const text = before[file]!.split('\n')
+        .slice(startLine, endLine + 1)
+        .join('\n');
+      const times = (files: Files): number => (files[file] ?? '').split(text).length;
+      return times(after) === times(before);
+    })
+    .map(({ file, name }) => `${file}/${name}`);
+
 test.each([
   ['TypeScript', typedPrograms, {}],
   ['TypeScript with values written out', filledPrograms, {}],
@@ -191,6 +204,7 @@ test.each([
           if (text === null) delete after[file];
           else after[file] = text;
         db.close();
+        expect(stillThere(found.declarations, files, after)).toEqual([]);
         const now = complaintsOf(after, { ...options, noUnusedLocals: true });
         // An import in a comment stays when nothing uses it anymore, and so does a value whose making does something.
         const staying = [

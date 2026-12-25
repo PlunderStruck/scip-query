@@ -1,5 +1,5 @@
 import type { ScipDatabase } from '../../storage/db.js';
-import { givenCalled, handedCalled } from '../../symbols/place-lookup.js';
+import { givenCalled, handedCalled, innerFunctions } from '../../symbols/place-lookup.js';
 import { librarySymbols, nearestNames, nothingFits, resolveSymbol } from '../../symbols/symbol-lookup.js';
 import { lookupName, nameInFile } from '../../symbols/symbol-parser.js';
 import type { SymbolMatch, SymbolResolution } from '../../domain/types.js';
@@ -60,7 +60,7 @@ export function placeNotice(
   { symbol, name, file, startLine }: { symbol: string | null; name: string; file: string; startLine: number },
 ): string[] {
   if (symbol !== null) return symbolNotice(db, asked);
-  const all = [...handedCalled(db, asked), ...givenCalled(db, asked)];
+  const all = [...handedCalled(db, asked), ...givenCalled(db, asked), ...innerFunctions(db, asked)];
   const others = all.filter((one) => one.file !== file || one.startLine !== startLine);
   if (others.length === 0 || name === file) return [];
   const places = others.slice(0, OTHERS).map((one) => `${one.name} (${one.file}:${displayLine(one.startLine)})`);

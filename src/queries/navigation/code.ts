@@ -3,7 +3,7 @@ import { getSourceLines, splitSearchableSourceLines, getSourceText } from '../..
 import { projectFileExists } from '../../source/project-file-boundary.js';
 import type { ScipDatabase } from '../../storage/db.js';
 import { projectPaths } from '../../storage/scip-documents.js';
-import { resolvePlace } from '../../symbols/place-lookup.js';
+import { innerFunctions, resolvePlace } from '../../symbols/place-lookup.js';
 
 export interface SourceCode {
   /** What was asked for. */
@@ -48,6 +48,10 @@ function declared(db: ScipDatabase, asked: string): SourceCode | null {
   const place = resolvePlace(db, asked);
   if (!place) return null;
   const { file, name, symbol, startLine, endLine, kind } = place;
+  const inner = innerFunctions(db, asked).find(
+    (one) => one.file === file && one.startLine !== startLine && one.symbolId !== symbol?.symbolId,
+  );
+  if (inner) return cut(db, { asked, symbol: null, ...inner });
   if (kind === 'file') return cut(db, { asked, symbol: null, name: file, file, startLine: 0, endLine });
   return cut(db, {
     ...{ asked, symbol: symbol?.symbol ?? null, name, file, endLine },

@@ -2,8 +2,10 @@ import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { code } from '../../src/queries/navigation/code.js';
 import { outline, type OutlineNode } from '../../src/queries/navigation/outline.js';
+import { functionsIn } from '../../src/storage/function-rows.js';
 import { checkPrograms, checkProgramsWith } from '../support/check-programs.js';
 import { isInClass } from '../support/program.js';
+import { withProject } from '../support/project.js';
 
 const COMMENTS: Readonly<Record<string, readonly string[]>> = {
   none: [],
@@ -77,4 +79,71 @@ test('outline lists every declaration once, methods below their class', async ()
       );
     }
   });
+});
+
+/** Functions inside each other, with every way to write one, each of which starts on a line of its own. */
+interface Nested {
+  form: keyof typeof FORMS;
+  name: string;
+  inside: Nested[];
+}
+
+const FORMS = {
+  declared: (name: string) => [`function ${name}(value: number) {`, '}'],
+  constant: (name: string) => [`const ${name} = (value: number) => {`, '};'],
+  wrapped: (name: string) => [`const ${name} = memo((value: number) => {`, '});'],
+  callback: () => ['numbers.forEach((value) => {', '});'],
+  handed: (name: string) => [`router.get('/${name}', (value: number) => {`, '});'],
+  method: (name: string) => [`class ${name}Box { ${name}(value: number) {`, '} }'],
+  property: (name: string) => [`const ${name}Table = { ${name}: (value: number) => {`, '} };'],
+  given: (name: string) => [`router.use({ ${name}(value: number) {`, '} });'],
+  atOnce: () => [';((value: number) => {', '})(1);'],
+} as const;
+
+const { nested } = fc.letrec<{ nested: Nested[]; one: Nested }>((tie) => ({
+  nested: fc.oneof({ maxDepth: 4 }, fc.constant<Nested[]>([]), fc.array(tie('one'), { maxLength: 4 })),
+  one: fc.record({
+    form: fc.constantFrom(...(Object.keys(FORMS) as (keyof typeof FORMS)[])),
+    name: fc.constantFrom('load', 'save', 'run', 'map'),
+    inside: tie('nested'),
+  }),
+}));
+
+function linesOf(functions: readonly Nested[], depth = 0): string[] {
+  const taken = new Set<string>();
+  return functions.flatMap(({ form, name, inside }) => {
+    const own = taken.has(name) ? `${name}${taken.size}` : name;
+    taken.add(own);
+    const [start, end] = FORMS[form](own);
+    const indent = '  '.repeat(depth);
+    return [`${indent}${start}`, `${indent}  total += value;`, ...linesOf(inside, depth + 1), `${indent}${end}`];
+  });
+}
+
+const HEAD = `declare const numbers: number[];
+declare const router: { get(path: string, run: (value: number) => void): void; use(one: object): void };
+declare const memo: <T>(run: T) => T;
+let total = 0;
+`;
+
+test('every function is found by the line and the name that reports give it', async () => {
+  const files = fc.dictionary(fc.constantFrom('src/one.ts', 'src/two.ts', 'src/load.ts'), nested, { minKeys: 1 });
+  await fc.assert(
+    fc.asyncProperty(files, async (programs) => {
+      const written = Object.entries(programs).map(([file, functions]) => [file, HEAD + linesOf(functions).join('\n')]);
+      await withProject(Object.fromEntries(written) as Record<string, string>, (db) => {
+        const rows = functionsIn(db, Object.keys(programs));
+        for (const { file, name, startLine, endLine } of rows) {
+          const [atLine] = code(db, [`${file}:${startLine + 1}`]).sources;
+          expect([atLine?.file, atLine?.startLine, atLine?.endLine]).toEqual([file, startLine, endLine]);
+          const [called] = code(db, [`${file}/${name}`]).sources;
+          const alike = rows.filter((one) => one.file === file && one.name === name).map((one) => one.startLine);
+          expect({ name, file: called?.file, isIt: alike.includes(called?.startLine ?? -1) }).toEqual({
+            ...{ name, file },
+            isIt: true,
+          });
+        }
+      });
+    }),
+  );
 });

@@ -151,10 +151,10 @@ interface NamePattern {
 
 function parsePattern(pattern: string): NamePattern {
   const trimmed = pattern.trim();
-  const parts = trimmed
-    .replace(/\([^()]*\)\.?$/, '')
-    .split(/[\s/\\.:#`]+/)
-    .filter((part) => part !== '' && part !== '{…}')
+  // `[Symbol.iterator]` is one name.
+  const written = trimmed.replace(/\([^()]*\)\.?$/, '').match(/(?:\[[^\]]*\]|[^\s/\\.:#`])+/g) ?? [];
+  const parts = written
+    .filter((part) => part !== '{…}')
     // As in `Store.<get>size` and `Store.<constructor>()`.
     .map((part) => part.replace(/^<[gs]et>/, '').replace(/^<(constructor)>$/, '$1'));
   return { name: parts.at(-1) ?? '', around: parts.slice(0, -1), callable: /\(\)\.?$/.test(trimmed) };

@@ -46,7 +46,7 @@ const ownNames = (source: TypeScript.SourceFile): string[] =>
 
 function doomedNodes(source: TypeScript.SourceFile, { declarations, names, modules }: SourceCuts) {
   const found = [
-    ...declarations.map((range) => declarationAt(source, range)),
+    ...declarations.flatMap((range) => declarationsAt(source, range)),
     ...names.map(({ line, char }) => listedNameAt(source, positionOf(source, line, char))),
     ...loadingStatements(source).flatMap(({ path, node }) => (modules.has(path) ? [node] : [])),
   ];
@@ -81,16 +81,23 @@ function positionOf(source: TypeScript.SourceFile, line: number, char: number): 
   return line < lines.length ? lines[line]! + char : source.end;
 }
 
-/** The outermost statement, member or list element that starts where the declaration does and ends with it. */
-function declarationAt(source: TypeScript.SourceFile, range: SourceRange): TypeScript.Node | undefined {
+/**
+ * The outermost statement, member or list element that starts where the declaration does and ends with it, or the row
+ * of them that overloads are.
+ */
+function declarationsAt(source: TypeScript.SourceFile, range: SourceRange): TypeScript.Node[] {
   const start = positionOf(source, range.startLine, range.startChar);
   const end = positionOf(source, range.endLine, range.endChar);
-  const search = (node: TypeScript.Node): TypeScript.Node | undefined => {
+  const search = (node: TypeScript.Node): TypeScript.Node[] | undefined => {
     if (node.pos > start || node.end < end) return undefined;
-    if (isRemovable(node) && node.getStart(source) === start) return node;
-    return ts.forEachChild(node, search);
+    if (isRemovable(node) && node.getStart(source) === start) return [node];
+    const row: TypeScript.Node[] = [];
+    ts.forEachChild(node, (child) => {
+      if (isRemovable(child) && child.getStart(source) >= start && child.end <= end) row.push(child);
+    });
+    return row[0]?.getStart(source) === start ? row : ts.forEachChild(node, search);
   };
-  return search(source);
+  return search(source) ?? [];
 }
 
 const isRemovable = (node: TypeScript.Node): boolean =>
